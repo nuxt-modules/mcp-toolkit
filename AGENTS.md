@@ -16,6 +16,7 @@ nuxt-mcp-toolkit/
 │   └── nuxt-mcp-toolkit/     # Main module (published as @nuxtjs/mcp-toolkit)
 ├── apps/
 │   ├── docs/                 # Documentation site (mcp-toolkit.nuxt.dev)
+│   ├── nitro-docs/           # Documentation site for nitro-mcp-toolkit (`pnpm dev:nitro-docs`)
 │   ├── playground/           # Development playground for testing
 │   ├── mcp-starter/        # Minimal MCP template (`pnpm dev:starter`)
 │   └── nitro-playground/   # Bare Nitro v3 app for nitro-mcp-toolkit (`pnpm dev:nitro`)
@@ -43,6 +44,9 @@ pnpm run dev
 # Start the docs site
 pnpm run dev:docs
 
+# Start the nitro-mcp-toolkit docs
+pnpm run dev:nitro-docs
+
 # Start the minimal MCP starter
 pnpm run dev:starter
 ```
@@ -58,6 +62,7 @@ Run from the repository root:
 | `pnpm probe:nitro` | Drive the Nitro playground with a real MCP client, from the CLI |
 | `pnpm dev:starter` | Start the minimal MCP starter app |
 | `pnpm dev:docs` | Start the documentation site |
+| `pnpm dev:nitro-docs` | Start the nitro-mcp-toolkit docs site (port 3001) |
 | `pnpm build` | Build all packages |
 | `pnpm build:module` | Build only the module |
 | `pnpm build:nitro` | Build only the Nitro toolkit |

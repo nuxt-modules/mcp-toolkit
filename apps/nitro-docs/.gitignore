@@ -1,0 +1,17 @@
+.output
+.data
+.nuxt
+.nitro
+.cache
+dist
+node_modules
+logs
+*.log
+.DS_Store
+.fleet
+.idea
+.eslintcache
+.env
+.env.*
+!.env.example
+.history

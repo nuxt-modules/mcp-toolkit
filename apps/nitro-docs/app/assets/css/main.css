@@ -1,0 +1,31 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+:root {
+  --ui-radius: 0;
+  --ui-bg: var(--color-white);
+}
+
+.dark {
+  --ui-bg: #060606;
+}
+
+.main-gradient {
+  @apply bg-linear-to-r from-inverted/45 to-inverted to-50% bg-clip-text text-transparent;
+}
+
+.chroma-text {
+  /* Nitro bolt gradient: #31B2F3 -> #F27CEC -> #FD6641 */
+  background-image: linear-gradient(90deg, #000000 0, #000000 33.33%, #31B2F3 42%, #F27CEC 50%, #FD6641 58%, transparent 66.67%, transparent);
+  background-size: 300% 100%;
+  background-position: 100% 0;
+  will-change: background-position;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+
+.dark .chroma-text {
+  background-image: linear-gradient(90deg, #ffffff 0, #ffffff 33.33%, #31B2F3 42%, #F27CEC 50%, #FD6641 58%, transparent 66.67%, transparent);
+}
