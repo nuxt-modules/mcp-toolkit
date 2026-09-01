@@ -62,7 +62,7 @@ Run from the repository root:
 | `pnpm probe:nitro` | Drive the Nitro playground with a real MCP client, from the CLI |
 | `pnpm dev:starter` | Start the minimal MCP starter app |
 | `pnpm dev:docs` | Start the documentation site |
-| `pnpm dev:nitro-docs` | Start the nitro-mcp-toolkit docs site (port 3001) |
+| `pnpm dev:nitro-docs` | Start the nitro-mcp-toolkit docs site |
 | `pnpm build` | Build all packages |
 | `pnpm build:module` | Build only the module |
 | `pnpm build:nitro` | Build only the Nitro toolkit |

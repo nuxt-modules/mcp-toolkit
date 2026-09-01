@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// Note: the WGSL is compiled into a running GPU loop at mount time, so
+// shader edits need this component to remount (or a page reload) to show up.
 import type { NitroShaderHandle } from '~/utils/nitro-shader'
 
 const canvas = useTemplateRef('canvas')

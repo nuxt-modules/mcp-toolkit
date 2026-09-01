@@ -2,7 +2,7 @@ import type { FrameLoopHandle, Gpu } from 'vgpu'
 import nitroShader from './nitro.wgsl'
 
 // A frame that looks good frozen, for prefers-reduced-motion
-const STATIC_TIME = 6
+const STATIC_TIME = 3
 
 export interface NitroShaderOptions {
   dark?: boolean
@@ -78,8 +78,9 @@ export function startNitroShader(
         slipstream.draw(canvasSurface)
       }
       else {
-        // The stream reacts to the pointer with a gentle bow-wave; the
-        // uniforms ease toward the raw values so it feels inertial.
+        // The pointer ignites the stream — a warm zone that trails the
+        // cursor; the uniforms ease toward the raw values so it feels
+        // inertial, like heat building and cooling.
         let targetX = 0.5
         let targetY = 0.5
         let targetStrength = 0
@@ -144,4 +145,12 @@ export function startNitroShader(
       gpu?.dispose()
     },
   }
+}
+
+// Reload on shader/module hot-updates: the WGSL is compiled into a running
+// GPU loop at mount time, so in-place HMR would keep rendering the old code.
+if (import.meta.hot) {
+  import.meta.hot.accept(() => {
+    window.location.reload()
+  })
 }
