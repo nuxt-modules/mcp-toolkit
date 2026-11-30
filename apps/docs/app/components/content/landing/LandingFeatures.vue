@@ -7,6 +7,12 @@
       container: 'py-16 sm:py-22 lg:py-26',
     }"
   >
+    <template #headline>
+      <span class="font-mono text-xs uppercase tracking-[0.1em] text-primary">
+        05 / Full MCP surface
+      </span>
+    </template>
+
     <template #title>
       <ChromaText>
         <slot

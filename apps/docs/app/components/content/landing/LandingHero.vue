@@ -121,6 +121,15 @@ function copySkillsCommand() {
       </div>
     </template>
 
-    <HeroShader class="hidden md:block absolute inset-0 pointer-events-none" />
+    <div
+      aria-hidden="true"
+      class="hidden md:block absolute inset-0 z-[1] pointer-events-none bg-linear-to-r from-default via-default/88 via-40% to-transparent to-68%"
+    />
+    <div
+      aria-hidden="true"
+      class="hidden md:block absolute inset-x-0 bottom-0 h-20 z-[1] pointer-events-none bg-linear-to-t from-default to-transparent"
+    />
+
+    <HeroShader class="hidden md:block absolute inset-0 z-0 pointer-events-none" />
   </UPageHero>
 </template>
