@@ -36,13 +36,13 @@ export default defineMcpResource({
 })
 ```
 
-The contents URI is the requested address. Keep content MIME metadata accurate so clients can render it appropriately. See [file operations](https://mcp-toolkit.nuxt.dev/examples/file-operations) for a real file-backed resource.
+The contents URI is the requested address. Keep content MIME metadata accurate so clients can render it appropriately. See [file operations](https://mcp-toolkit.nuxt.dev/examples/files-as-resources) for a real file-backed resource.
 
 ## Use request context
 
 A static handler receives `(uri, event)`. Read verified user or tenant identity from the current event, and apply it to every private data query. A shared definition must not capture a user's identity at initialization.
 
-See [templates](https://mcp-toolkit.nuxt.dev/resources/templates-and-handlers) when the URI contains variables, or [metadata and errors](https://mcp-toolkit.nuxt.dev/resources/content-metadata-errors) for binary content and client cache hints.
+See [templates](https://mcp-toolkit.nuxt.dev/resources/resource-templates) when the URI contains variables, or [metadata and errors](https://mcp-toolkit.nuxt.dev/resources/define-resources) for binary content and client cache hints.
 
 ## Declare a URI template
 
@@ -93,7 +93,7 @@ The toolkit compiles `uriTemplate` through the shared engine's template helper. 
 
 A resource's `scopes` gate reads, template enumeration, and completion. Missing scopes prevent application callbacks from running. Unauthorized template enumeration fails `resources/list`; the toolkit does not quietly return a partial list. Static definition metadata remains visible after endpoint authentication.
 
-See [OAuth scopes](https://mcp-toolkit.nuxt.dev/getting-started/oauth#require-scopes-on-definitions) and [resource organization](https://mcp-toolkit.nuxt.dev/resources/organization).
+See [OAuth scopes](https://mcp-toolkit.nuxt.dev/authentication/scopes) and [resource organization](https://mcp-toolkit.nuxt.dev/servers/catalogs).
 
 ## Put metadata on the definition
 
@@ -136,7 +136,7 @@ export default defineMcpResource({
 
 Here `cache` is the shared engine's client cache-hint object. It uses milliseconds and does not memoize the handler. Public hints are appropriate only for content that can be reused across authorization contexts. Legacy clients may not understand these modern hints.
 
-To cache server work, use Nitro cached application functions with keys that include verified identity for private data. See [server caching](https://mcp-toolkit.nuxt.dev/tools/errors-caching).
+To cache server work, use Nitro cached application functions with keys that include verified identity for private data. See [server caching](https://mcp-toolkit.nuxt.dev/advanced/caching).
 
 ## Report read failures
 

@@ -110,4 +110,4 @@ Use the DevTools MCP Inspector launcher or `nitro-mcp-toolkit/testing`. Test bot
 
 ## Removed APIs
 
-Do not generate Code Mode, `experimental_codeMode`, `defineMcpHandler`, raw Zod shape schemas, SDK `ResourceTemplate`/`completable`, `useMcpServer`, `getSdkServer`, the ambient session/elicitation/logger wrappers, global `listMcp*`/`getMcp*` queries, or SDK server-creation hooks. Use configured servers, shared definitions, explicit request events, application storage, and engine helpers. The migration guide is `/getting-started/beta-migration`.
+Do not generate Code Mode, `experimental_codeMode`, `defineMcpHandler`, raw Zod shape schemas, SDK `ResourceTemplate`/`completable`, `useMcpServer`, `getSdkServer`, the ambient session/elicitation/logger wrappers, global `listMcp*`/`getMcp*` queries, or SDK server-creation hooks. Use configured servers, shared definitions, explicit request events, application storage, and engine helpers. The migration guide is `/getting-started/migration`.

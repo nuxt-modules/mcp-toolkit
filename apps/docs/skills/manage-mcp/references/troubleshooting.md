@@ -38,7 +38,7 @@ export default defineNuxtConfig({
 
 Move `server/mcp/handlers/admin/{tools,resources,prompts}` into `server/mcp-admin/{tools,resources,prompts}`. Remove the old `index.ts` handler configuration files. Every endpoint discovers only its own roots; `defaultHandlerStrategy` and global handler-attribution filters are removed.
 
-For live authentication, reference a file default-exporting `defineMcpAuth({ validate })` options; see [runtime authentication](https://mcp-toolkit.nuxt.dev/getting-started/configuration#read-authentication-at-runtime). Other callbacks or explicit definition collections can use `createMcpHandler(...)` in a normal Nuxt route. Native Nuxt middleware runs before the engine and its context reaches definitions.
+For live authentication, reference a file default-exporting `defineMcpAuth({ validate })` options; see [runtime authentication](https://mcp-toolkit.nuxt.dev/servers/server-file#a-separate-auth-file). Other callbacks or explicit definition collections can use `createMcpHandler(...)` in a normal Nuxt route. Native Nuxt middleware runs before the engine and its context reaches definitions.
 
 ## Resources and prompts
 
@@ -52,7 +52,7 @@ Prompt strings become user messages. Return an explicit `messages` result for an
 
 Import a generated server from `nitro-mcp-toolkit/servers` and read its `definitions` array. Filter summaries with ordinary array operations. The `listMcp*` and `getMcp*` query helpers are removed. `X-MCP-Tools` still narrows a client's tool selection and never grants access.
 
-Configure JWT resource-server support through `mcp.oauth` or each named endpoint. The module mounts protected-resource metadata and verifies resource-bound access tokens. Provider login and token issuance remain with the authorization server. See [OAuth setup](https://mcp-toolkit.nuxt.dev/getting-started/oauth).
+Configure JWT resource-server support through `mcp.oauth` or each named endpoint. The module mounts protected-resource metadata and verifies resource-bound access tokens. Provider login and token issuance remain with the authorization server. See [OAuth setup](https://mcp-toolkit.nuxt.dev/authentication/oauth).
 
 ## State and client compatibility
 
@@ -66,9 +66,9 @@ The toolkit delegates continuation helpers to h3-mcp. Use `defineRequestState` f
 
 `outputSchema` remains supported, with return-type inference and runtime validation. Use a complete schema such as `z.object({ total: z.number() })` and return its data directly. No-argument tools omit `inputSchema` rather than adding `z.object({})`.
 
-Replace per-tool `cache: '10m'` with a Nitro cached application function using `maxAge: 600` seconds and an explicit `swr` setting. Keep that function outside the handler; check current authorization before calling it, and include verified identity in the key for private data. See the [complete cached product example](https://mcp-toolkit.nuxt.dev/tools/errors-caching#cache-the-data-used-by-a-tool).
+Replace per-tool `cache: '10m'` with a Nitro cached application function using `maxAge: 600` seconds and an explicit `swr` setting. Keep that function outside the handler; check current authorization before calling it, and include verified identity in the key for private data. See the [complete cached product example](https://mcp-toolkit.nuxt.dev/advanced/caching#cache-public-data).
 
-JSON Schema’s `examples` annotation can describe expected inputs. Zod 4 emits it from `.meta({ examples })`. See [annotations and metadata](https://mcp-toolkit.nuxt.dev/tools/annotations) for the distinction between schema examples, custom `_meta.inputExamples`, and MCP metadata.
+JSON Schema’s `examples` annotation can describe expected inputs. Zod 4 emits it from `.meta({ examples })`. See [annotations and metadata](https://mcp-toolkit.nuxt.dev/tools/annotations-metadata) for the distinction between schema examples, custom `_meta.inputExamples`, and MCP metadata.
 
 ## Removed runtime helpers
 
@@ -114,4 +114,4 @@ General resources and custom metadata remain available. Apps may return as a sep
 
 ## Verify your migrated application
 
-Run Nuxt preparation and your type checker, then test the built application with modern and legacy clients. Include scopes, private ownership, wrong/expired tokens, resource enumeration, prompt completion, streaming disconnects, and interaction capability fallbacks. See [testing](https://mcp-toolkit.nuxt.dev/advanced/evals).
+Run Nuxt preparation and your type checker, then test the built application with modern and legacy clients. Include scopes, private ownership, wrong/expired tokens, resource enumeration, prompt completion, streaming disconnects, and interaction capability fallbacks. See [testing](https://mcp-toolkit.nuxt.dev/advanced/testing).

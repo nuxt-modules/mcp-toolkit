@@ -29,7 +29,7 @@ Make your App accessible to AI
 Use the Model Context Protocol to standardize how LLMs interact with your Nuxt application.
 
 #features
-:landing-feature-item{description="Use familiar patterns like defineMcpTool and defineMcpResource. It feels just like writing API routes." icon="i-lucide-code-2" title="Nitro-like API" to="/tools/overview"}
+:landing-feature-item{description="Use familiar patterns like defineMcpTool and defineMcpResource. It feels just like writing API routes." icon="i-lucide-code-2" title="Nitro-like API" to="/tools/define-tools"}
 
 :landing-feature-item{description="Automatic discovery of tools, resources and prompts. Just create files in the server/mcp directory." icon="i-lucide-sparkles" title="Zero Configuration" to="/getting-started/installation"}
 
@@ -38,25 +38,25 @@ Use the Model Context Protocol to standardize how LLMs interact with your Nuxt a
 :landing-feature-item{description="Share the Nitro MCP runtime, with modern and legacy protocol paths for clients such as Claude, Cursor and ChatGPT." icon="i-lucide-check-circle-2" title="Standard Compatible" to="/getting-started/connection"}
 
 
-:landing-feature-item{description="Advertise and validate output schemas, with structured data and a JSON text fallback for clients." icon="i-lucide-braces" title="Structured Output" to="/tools/schema-handler"}
+:landing-feature-item{description="Advertise and validate output schemas, with structured data and a JSON text fallback for clients." icon="i-lucide-braces" title="Structured Output" to="/tools/define-tools"}
 
-:landing-feature-item{description="Intercept requests to add authentication, logging and rate limiting. Access event context from your tools." icon="i-lucide-shield" title="Middleware" to="/advanced/middleware"}
+:landing-feature-item{description="Read verified identity, cancellation and Nuxt middleware context from the request event in every tool." icon="i-lucide-shield" title="Request Context" to="/advanced/request-context"}
 
-:landing-feature-item{description="Reuse application work with Nitro cached functions. Keep typed outputs and choose cache keys and storage explicitly." icon="i-lucide-zap" title="Nitro Caching" to="/tools/errors-caching"}
+:landing-feature-item{description="Reuse application work with Nitro cached functions. Keep typed outputs and choose cache keys and storage explicitly." icon="i-lucide-zap" title="Nitro Caching" to="/advanced/caching"}
 
-:landing-feature-item{description="Describe inputs with complete schemas, defaults and examples. Omit input declarations for tools without arguments." icon="i-lucide-list-checks" title="Schema Validation" to="/tools/schema-handler"}
+:landing-feature-item{description="Describe inputs with complete schemas, defaults and examples. Omit input declarations for tools without arguments." icon="i-lucide-list-checks" title="Schema Validation" to="/tools/define-tools"}
 
-:landing-feature-item{description="Authenticate endpoints and require verified scopes when tools run. Give private catalogs their own endpoint." icon="i-lucide-lock" title="Authorization" to="/tools/groups-organization"}
+:landing-feature-item{description="OAuth 2.1 with Better Auth, Clerk, Okta and WorkOS adapters, per-tool scopes and service tokens." icon="i-lucide-lock" title="OAuth & Scopes" to="/authentication/overview"}
 
 :landing-feature-item{description="InstallButton component, SVG badges and deeplinks to let users add your MCP server to their IDE instantly." icon="i-lucide-download" title="1-Click Install" to="/getting-started/connection"}
 
-:landing-feature-item{description="Create separate MCP endpoints with their own tools, resources and configuration. Organize by domain or version." icon="i-lucide-server" title="Multiple Endpoints" to="/tools/groups-organization#give-each-endpoint-its-own-directories"}
+:landing-feature-item{description="Create separate MCP endpoints with their own tools, resources and configuration. Organize by domain or version." icon="i-lucide-server" title="Multiple Endpoints" to="/servers/overview"}
 
-:landing-feature-item{description="Verify LLMs call the right tools with the AI SDK and Evalite. Catch regressions before they reach production." icon="i-lucide-flask-conical" title="Evals" to="/advanced/evals"}
+:landing-feature-item{description="Verify LLMs call the right tools with the AI SDK and Evalite. Catch regressions before they reach production." icon="i-lucide-flask-conical" title="Evals" to="/advanced/testing"}
 
 :landing-feature-item{description="Let AI assistants help you build, review and troubleshoot your MCP server with the Agent Skills specification." icon="i-lucide-wand-2" title="Agent Skills" to="/getting-started/agent-skills"}
 
-:landing-feature-item{description="Organize tools, resources and prompts into groups with tags. Auto-inferred from subdirectories or set explicitly." icon="i-lucide-tags" title="Groups & Tags" to="/tools/groups-organization#groups-and-tags"}
+:landing-feature-item{description="Organize tools, resources and prompts into groups with tags. Auto-inferred from subdirectories or set explicitly." icon="i-lucide-tags" title="Groups & Tags" to="/servers/catalogs#groups-and-tags"}
 
 :landing-feature-item{description="Debug your MCP server in real-time with the built-in inspector. View tools, resources, prompts, connections and logs." icon="i-lucide-bug" title="DevTools Integrated" to="/getting-started/inspector"}
 
