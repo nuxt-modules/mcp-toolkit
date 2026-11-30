@@ -57,6 +57,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@nuxt/devtools-kit": "^3.4.4",
     "@nuxt/kit": "^4.7.0",
     "@vitejs/plugin-vue": "^6.0.10",
     "tinyglobby": "^0.2.17",
