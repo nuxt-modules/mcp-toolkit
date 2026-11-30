@@ -92,6 +92,8 @@ Definition `scopes` check verified `event.context.oauth` claims before invocatio
 
 Native Nuxt middleware runs before MCP, and its context reaches handlers. `event.context.mcp` provides cancellation, progress, logging, and continuation data. `event.context.mcp.notifier` sends list/resource changes; the engine's `notify` function remains request-scoped. See [middleware](references/middleware.md).
 
+For server observability, use the `mcp:request`, `mcp:operation`, and `mcp:auth` Nitro hooks, or `observers` in `defineMcpServer` and `createMcpHandler`. `evlog()` and `otel()` ship as observers under `@nuxtjs/mcp-toolkit/evlog` and `/otel`; evlog is on automatically with `evlog/nuxt`. Don't log `operation.arguments` or the raw `event` without redaction. See [middleware and hooks](references/middleware.md).
+
 ## Client compatibility
 
 Keep `era: 'dual'` to serve modern `2026-07-28` and 2025 Streamable HTTP clients. Do not claim every client supports every feature. Ordinary tools/resources/prompts work across both paths; input-required continuations require modern capabilities. Offer required values as ordinary arguments or clear instructions for older clients.

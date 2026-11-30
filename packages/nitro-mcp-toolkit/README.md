@@ -379,7 +379,32 @@ export default definePlugin((nitroApp) => {
 })
 ```
 
-A handler mounted by hand takes the same listener as `createMcpHandler({ onToolCall })`. An error the listener throws reaches the client, so keep it to recording.
+The same plugin can listen to `mcp:request`, `mcp:request:end`, `mcp:operation`, `mcp:operation:end` (every tool, resource, prompt and completion call, with its `outcome` and the original thrown `error`) and `mcp:auth` (authentication, authorization and scope decisions, never the credential). An error a listener throws is logged and never reaches the client.
+
+### Observers, evlog and OpenTelemetry
+
+A handler mounted by hand takes observers instead, and so does `defineMcpServer` in an index file. An observer hooks `request`, `operation` and `auth`; a start hook may return `{ end, run }`, where `run` wraps the work so a tracer can make its span active:
+
+```ts
+import { createMcpHandler, defineMcpObserver } from 'nitro-mcp-toolkit'
+
+export default createMcpHandler({
+  tools,
+  observers: [
+    defineMcpObserver({
+      name: 'metrics',
+      operation: (operation) => ({
+        end: ({ outcome, durationMs }) => record(operation.name, outcome, durationMs),
+      }),
+    }),
+  ],
+})
+```
+
+Two observers ship as subpaths, each with an optional peer dependency:
+
+- `evlog()` from `nitro-mcp-toolkit/evlog` (evlog 2.38 or later) puts MCP fields on evlog's wide event, under OpenTelemetry MCP semantic-convention names. With evlog's Nitro module it joins the event that module writes, so `useLogger(event)` in a tool adds to the same event; `mcp({ evlog: true })` installs it. Elsewhere it creates and emits the request logger itself. Argument and result capture is opt-in and runs evlog's `redact` rules first.
+- `otel()` from `nitro-mcp-toolkit/otel` (`@opentelemetry/api`) records each call as a server span such as `tools/call get-user`, continues the client's `traceparent` from `_meta`, and parents the spans your handler creates.
 
 ## Resources
 
@@ -553,7 +578,7 @@ Extension authors can import the engine's `StandardTypedV1`, `ResourceLink`, and
 > [!WARNING]
 > Choosing an engine is experimental. The engine contract (`defineMcpEngine`, `McpEngine`, `McpCatalog*`) may change in any release.
 
-The toolkit builds each endpoint's catalog once, with scopes, result coercion and `onToolCall` already applied, and hands it to a protocol engine. [h3-mcp](https://mcp.h3.dev) is the default. The official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) is the alternative, once `@modelcontextprotocol/server` is installed:
+The toolkit builds each endpoint's catalog once, with scopes, result coercion and observers already applied, and hands it to a protocol engine. [h3-mcp](https://mcp.h3.dev) is the default. The official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) is the alternative, once `@modelcontextprotocol/server` is installed:
 
 ```ts
 // nitro.config.ts

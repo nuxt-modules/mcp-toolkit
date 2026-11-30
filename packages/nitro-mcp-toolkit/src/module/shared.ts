@@ -34,7 +34,7 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
 }
 
 export function createModule(options: McpModuleOptions, nitro2?: { h3: string }) {
-  const { route, dir, server, auth, oauth, include, engine } = resolveModuleOptions(options)
+  const { route, dir, server, auth, oauth, include, engine, evlog } = resolveModuleOptions(options)
   const slug = slugify(route)
 
   return {
@@ -89,6 +89,7 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
           ...(oauth ? { oauthId } : {}),
           ...(pluginsPath ? { pluginsPath } : {}),
           ...(engine ? { engine } : {}),
+          ...(evlog ? { evlog } : {}),
         })
       }
       registerServer(nitro, { route, slug, handlerId }, host.onTypes)

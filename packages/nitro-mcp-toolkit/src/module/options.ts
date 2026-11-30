@@ -132,10 +132,30 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
    * @default 'h3-mcp'
    */
   engine?: 'h3-mcp' | 'sdk'
+  /**
+   * Put MCP fields on evlog's wide event for each request. Needs `evlog`
+   * installed; with evlog's Nitro module the fields join the event it already
+   * writes. Argument and result capture is opt-in.
+   *
+   * @example
+   * ```ts
+   * mcp({ evlog: { arguments: { maxLength: 500 } } })
+   * ```
+   */
+  evlog?: boolean | McpModuleEvlogOptions
+}
+
+type McpModuleCapture = boolean | { maxLength?: number }
+
+/** The JSON-serializable subset of `nitro-mcp-toolkit/evlog` options. */
+export interface McpModuleEvlogOptions {
+  arguments?: McpModuleCapture
+  result?: McpModuleCapture
 }
 
 export interface ResolvedMcpModuleOptions {
   engine?: 'sdk'
+  evlog?: McpModuleEvlogOptions
   route: string
   dir: string | readonly string[]
   server: McpServerOptions
@@ -176,7 +196,16 @@ export function resolveOAuthOptions(oauth: McpModuleOAuthOptions): ResolvedMcpOA
 }
 
 export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMcpModuleOptions {
-  const { route = '/mcp', dir = 'server/mcp', auth, oauth, include, engine, ...server } = options
+  const {
+    route = '/mcp',
+    dir = 'server/mcp',
+    auth,
+    oauth,
+    include,
+    engine,
+    evlog,
+    ...server
+  } = options
 
   if (oauth && auth !== undefined) {
     throw new Error(
@@ -194,6 +223,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
 
   return {
     ...(engine === 'sdk' ? { engine } : {}),
+    ...(evlog ? { evlog: evlog === true ? {} : evlog } : {}),
     route: normalizeRoute(route),
     dir,
     server: { ...server, ...(auth && typeof auth !== 'string' ? { auth } : {}) },

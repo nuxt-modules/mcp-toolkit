@@ -47,52 +47,44 @@ export default defineMcpTool({
 
 Input tools receive `(args, event)`; no-input tools receive `event`. The MCP event uses H3 v2 even on a Nitro 2 host. APIs requiring a native H3 v1 event need host integration; do not force the type with a cast.
 
-The old endpoint `middleware(event, next)` option and `extractToolNames` helper are removed. Use native middleware for host concerns, endpoint authentication for access, and [tool-call hooks](https://mcp-toolkit.nuxt.dev/1.x/advanced/observability) for operation metrics. Read protocol context in the callback rather than consuming the request body in middleware.
+The old endpoint `middleware(event, next)` option and `extractToolNames` helper are removed. Use native middleware for host concerns, endpoint authentication for access, and [hooks and observers](https://mcp-toolkit.nuxt.dev/1.x/advanced/observability) for operation metrics. Read protocol context in the callback rather than consuming the request body in middleware.
 
-## Record settled calls
+## Observe requests and calls
 
-Configured endpoints emit `mcp:tool:called` after a tool produces a result. In a Nuxt 4/Nitro 2 application:
+Configured endpoints call Nitro runtime hooks: `mcp:request`, `mcp:request:end`, `mcp:operation`, `mcp:operation:end`, `mcp:auth`, and `mcp:tool:called`. They fire the same way on the h3-mcp and SDK engines. In a Nuxt 4/Nitro 2 application:
 
 ```ts [server/plugins/mcp-metrics.ts]
 import { defineNitroPlugin } from 'nitropack/runtime'
 
 export default defineNitroPlugin((app) => {
-  app.hooks.hook('mcp:tool:called', ({ name, result, durationMs }) => {
-    console.info({ tool: name, durationMs, failed: 'isError' in result && result.isError === true })
+  app.hooks.hook('mcp:operation:end', ({ operation, end }) => {
+    console.info({ method: operation.method, name: operation.name, outcome: end.outcome, durationMs: end.durationMs })
   })
 })
 ```
 
-The payload contains `name`, `result`, `durationMs`, and `event`. Application errors converted to `isError` are results too. Avoid logging complete tool arguments, tokens, or private result content.
+For Nitro 3, register the same hooks with `definePlugin` from `nitro`.
 
-A hook listener is awaited. If it throws, the error reaches the caller; the toolkit does not silently continue. Handle operational failures in your logging destination deliberately.
+`end.outcome` is `success`, `tool_error` (a returned `isError`), `error` (the handler threw; `end.error` is the original value), `refused` (missing scope), `cancelled`, or `input_required`. `operation.arguments` is user data: redact it before logging. No payload carries the credential, but `event` holds raw headers, so never log `event` whole. A listener error is logged and never reaches the client.
 
-For Nitro 3, register the same hook through its native plugin API (`definePlugin` from `nitro`, and the plugin's `hooks`). Keep imports appropriate to the host.
+## Observe a composed route or an index file
 
-## Observe a composed route
+A composed route does not call the Nitro hooks. It takes observers, and so does `defineMcpServer` in an endpoint's `index.ts`:
 
-```ts [server/routes/private-mcp.ts]
-import { z } from 'zod'
-import { createMcpHandler, defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+```ts [server/mcp/index.ts]
+import { defineMcpObserver, defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
 
-const greet = defineMcpTool({
-  name: 'greet',
-  inputSchema: z.object({ name: z.string() }),
-  outputSchema: z.object({ greeting: z.string() }),
-  handler: ({ name }) => ({ greeting: `Hello ${name}!` }),
-})
-
-export default createMcpHandler({
-  name: 'private-tools',
-  auth: { tokens: [process.env.MCP_PRIVATE_TOKEN!] },
-  tools: [greet],
-  onToolCall: ({ name, durationMs }) => {
-    console.info({ tool: name, durationMs })
-  },
+export default defineMcpServer({
+  observers: [defineMcpObserver({
+    name: 'metrics',
+    operation: operation => ({ end: ({ outcome, durationMs }) => console.info({ name: operation.name, outcome, durationMs }) }),
+  })],
 })
 ```
 
-The callback receives the same settled-call payload. Composed routes use their own callback rather than implicitly joining the configured-endpoint hook.
+`createMcpHandler({ ..., observers: [metrics] })` takes the same array. `onToolCall` was replaced by `observers`.
+
+Built-in observers: `evlog()` from `@nuxtjs/mcp-toolkit/evlog` puts MCP fields on evlog's wide event. It is on by default when `evlog/nuxt` is installed; `mcp: { evlog: false }` turns it off. `otel()` from `@nuxtjs/mcp-toolkit/otel` records OpenTelemetry spans. Argument and result capture is opt-in for both. See [observability](https://mcp-toolkit.nuxt.dev/1.x/advanced/observability).
 
 ## Replace retired hooks
 

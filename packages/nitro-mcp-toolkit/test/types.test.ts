@@ -180,7 +180,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'tools'
     | 'resources'
     | 'prompts'
-    | 'onToolCall'
+    | 'observers'
   >()
 })
 

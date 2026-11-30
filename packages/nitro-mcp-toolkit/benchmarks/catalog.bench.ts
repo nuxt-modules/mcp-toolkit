@@ -16,8 +16,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { join, resolve } from 'pathe'
 import { H3Event, toResponse } from 'h3'
+import { createHooks } from 'hookable'
 import { defineMcpHandler, defineTool } from 'h3-mcp'
 import { z } from 'zod'
+import type { McpHooks } from '../src/runtime/index.ts'
 
 const protocol = '2026-07-28'
 type Fetcher = (request: Request) => Promise<Response>
@@ -57,7 +59,7 @@ async function compare() {
     : join(packageDir, 'benchmarks/results', startedAt.replaceAll(':', '-'))
   const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
   const dependencies = Object.fromEntries(
-    ['vitest', 'h3', 'h3-mcp', 'jose', 'zod'].map((name) => [
+    ['vitest', 'h3', 'h3-mcp', 'hookable', 'jose', 'zod'].map((name) => [
       name,
       z
         .object({ version: z.string() })
@@ -166,8 +168,32 @@ async function compare() {
 
 async function registerBenchmarks() {
   const { bench, describe, beforeAll, afterAll } = await import('vitest')
-  const { createMcpHandler, defineMcpTool }: typeof import('../src/runtime/index.ts') =
+  const entry: Partial<typeof import('../src/runtime/index.ts')> &
+    Pick<typeof import('../src/runtime/index.ts'), 'createMcpHandler' | 'defineMcpTool'> =
     await import(process.env.MCP_BENCH_ENTRY!)
+  const { createMcpHandler, defineMcpTool, mcpHooksObserver } = entry
+  const hookable = createHooks<McpHooks>()
+  for (const name of [
+    'mcp:request',
+    'mcp:request:end',
+    'mcp:operation',
+    'mcp:operation:end',
+    'mcp:auth',
+    'mcp:tool:called',
+  ] as const)
+    hookable.hook(name, () => {})
+  // Revisions without observers ignore the option, so their observed cases measure the plain path.
+  const observed = {
+    observers: Array.from({ length: 3 }, (_, i) => ({
+      name: `noop-${i}`,
+      request: () => ({ end: () => {} }),
+      operation: () => ({ end: () => {} }),
+      auth: () => {},
+    })),
+    hookable: mcpHooksObserver ? [mcpHooksObserver(hookable)] : [],
+  }
+  // Observers sit above the engine, so the SDK project would repeat the same measurement.
+  const observing = process.env.MCP_TEST_ENGINE !== 'sdk'
   const fixtures = new Map<string, Fixture>()
   beforeAll(async () => {
     for (const count of [10, 100, 1000]) {
@@ -187,6 +213,13 @@ async function registerBenchmarks() {
         tools: definitions.map((definition) => defineMcpTool(definition)),
       })
       fixtures.set(`${count}/toolkit`, await createFixture(toolkit.fetch))
+      for (const [name, observers] of Object.entries(observed)) {
+        const handler = createMcpHandler({
+          tools: definitions.map((definition) => defineMcpTool(definition)),
+          observers,
+        })
+        fixtures.set(`${count}/${name}`, await createFixture(handler.fetch))
+      }
       fixtures.set(
         `${count}/bare`,
         await createFixture(async (request) => {
@@ -205,7 +238,9 @@ async function registerBenchmarks() {
         describe(`${count}/${transport}/${workload}`, () => {
           for (const implementation of workload === 'subset' || workload === 'selection'
             ? ['toolkit']
-            : ['toolkit', 'bare']) {
+            : workload === 'call' && observing
+              ? ['toolkit', 'bare', ...Object.keys(observed)]
+              : ['toolkit', 'bare']) {
             bench(
               implementation,
               async () => {

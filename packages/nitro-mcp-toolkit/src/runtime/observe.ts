@@ -1,0 +1,376 @@
+import { McpJsonRpcError } from 'h3-mcp'
+import { isInputRequired, thrownErrors } from './results.ts'
+import type { H3Event } from 'h3'
+import type { CallToolResult, Implementation, InputRequiredResult, ToolAnnotations } from 'h3-mcp'
+import type { McpAuthScheme } from './auth.ts'
+import type { McpRequestContext } from './context.ts'
+import type { McpCatalog, McpDefinition } from './definition.ts'
+
+type Awaitable<T> = T | Promise<T>
+
+/** What an observer receives when an MCP HTTP request reaches the endpoint. */
+export interface McpRequestInfo {
+  event: H3Event
+  /** The server name the endpoint advertises. */
+  server: string
+  /** The JSON-RPC method, read from `Mcp-Method` on 2026-07-28 requests. Absent on 2025 requests. */
+  method?: string
+  /** `performance.now()` when the request started. */
+  startedAt: number
+}
+
+export interface McpRequestEnd {
+  status: number
+  durationMs: number
+  /** Why the toolkit refused the request before any definition ran. */
+  rejected?: 'unauthenticated' | 'forbidden' | 'unknown-tools'
+  /** An error the handler threw instead of answering. */
+  error?: unknown
+}
+
+/** A definition handler about to run, after the engine validated its input. */
+export interface McpOperationInfo {
+  kind: McpDefinition['kind']
+  method: 'tools/call' | 'resources/read' | 'resources/list' | 'prompts/get' | 'completion/complete'
+  name: string
+  /** The URI read, for resources. */
+  uri?: string
+  group?: string
+  tags?: string[]
+  annotations?: ToolAnnotations
+  /** Validated arguments, by reference. Untrusted user data: redact before logging. */
+  arguments?: unknown
+  requestId?: string | number
+  sessionId?: string
+  protocolVersion?: string
+  era?: 'modern' | 'legacy'
+  client?: Implementation
+  trace?: McpRequestContext['trace']
+  signal?: AbortSignal
+  event: H3Event
+}
+
+export type McpOperationOutcome =
+  | 'success'
+  /** The tool returned `isError`: a failure it handled. */
+  | 'tool_error'
+  /** The handler threw. `error` holds what it threw. */
+  | 'error'
+  /** The token lacked a scope the definition declares. */
+  | 'refused'
+  | 'cancelled'
+  | 'input_required'
+
+export interface McpOperationEnd {
+  outcome: McpOperationOutcome
+  durationMs: number
+  result?: unknown
+  /** The original thrown value, also for a tool whose client sees an `isError` result. */
+  error?: unknown
+  /** The JSON-RPC error code the client receives, when there is one. */
+  code?: number
+}
+
+/** An authentication or authorization decision the toolkit made. Never carries the credential. */
+export interface McpAuthDecision {
+  stage: 'authenticate' | 'authorize' | 'scope'
+  outcome: 'granted' | 'denied'
+  event: H3Event
+  scheme?: McpAuthScheme
+  /** The verified `sub` claim, when OAuth identified one. */
+  subject?: string
+  /** `scope` stage: what the definition declares, and what the token lacked. */
+  required?: string[]
+  missing?: string[]
+  /** `scope` stage: the refused definition. */
+  kind?: McpDefinition['kind']
+  name?: string
+}
+
+/** What a start hook may return: `end` runs once when the work finishes. */
+export interface McpScope<End> {
+  end?: (end: End) => Awaitable<void>
+  /**
+   * Wrap the work, for instance in OpenTelemetry's `context.with`, so spans
+   * created inside it parent correctly. Must call `next` exactly once.
+   */
+  run?: <T>(next: () => T) => T
+}
+
+/**
+ * Watches an endpoint's requests, operations and auth decisions. Every hook is
+ * optional; an error one throws is logged and never reaches the client.
+ */
+export interface McpObserver {
+  name: string
+  request?: (info: McpRequestInfo) => McpScope<McpRequestEnd> | void
+  operation?: (info: McpOperationInfo) => McpScope<McpOperationEnd> | void
+  auth?: (decision: McpAuthDecision) => void
+}
+
+/**
+ * Type an observer. An identity function, like the `defineMcp*` helpers.
+ *
+ * @example
+ * ```ts
+ * defineMcpObserver({
+ *   name: 'metrics',
+ *   operation: (op) => ({
+ *     end: ({ outcome, durationMs }) => histogram.record(durationMs, { name: op.name, outcome }),
+ *   }),
+ * })
+ * ```
+ */
+export function defineMcpObserver(observer: McpObserver): McpObserver {
+  return observer
+}
+
+const INSUFFICIENT_SCOPE = -32003
+
+function report(observer: McpObserver, error: unknown): void {
+  console.error(`[nitro-mcp-toolkit] MCP observer "${observer.name}" failed:`, error)
+}
+
+/** Call a hook without letting it fail the request. @internal */
+export function safely<T>(observer: McpObserver, hook: () => T): T | undefined {
+  try {
+    const value = hook()
+    if (value instanceof Promise) value.catch((error: unknown) => report(observer, error))
+    return value
+  } catch (error) {
+    report(observer, error)
+    return undefined
+  }
+}
+
+/** @internal */
+export function notifyAuth(observers: readonly McpObserver[], decision: McpAuthDecision): void {
+  for (const observer of observers) {
+    if (observer.auth) safely(observer, () => observer.auth!(decision))
+  }
+}
+
+type Scopes<End> = { observer: McpObserver; scope: McpScope<End> }[]
+
+/** Start every observer's scope for one unit of work. @internal */
+export function start<Info, End>(
+  observers: readonly McpObserver[],
+  hook: (observer: McpObserver) => ((info: Info) => McpScope<End> | void) | undefined,
+  info: Info,
+): Scopes<End> {
+  const scopes: Scopes<End> = []
+  for (const observer of observers) {
+    const begin = hook(observer)
+    if (!begin) continue
+    const scope = safely(observer, () => begin(info))
+    if (scope) scopes.push({ observer, scope })
+  }
+  return scopes
+}
+
+/** @internal */
+export function finish<End>(scopes: Scopes<End>, end: End): void {
+  for (const { observer, scope } of scopes) {
+    if (scope.end) safely(observer, () => scope.end!(end))
+  }
+}
+
+function within<End, T>(scopes: Scopes<End>, next: () => T): T {
+  let run = next
+  for (let index = scopes.length - 1; index >= 0; index--) {
+    const wrap = scopes[index]!.scope.run
+    if (!wrap) continue
+    const inner = run
+    run = () => wrap(inner)
+  }
+  return run()
+}
+
+type Settled = Pick<McpOperationEnd, 'outcome' | 'result' | 'error' | 'code'>
+
+function settledResult(method: McpOperationInfo['method'], result: unknown): Settled {
+  if (method !== 'tools/call') return { outcome: 'success', result }
+  const toolResult = result as CallToolResult | InputRequiredResult
+  if (isInputRequired(toolResult)) return { outcome: 'input_required', result }
+  if (!toolResult.isError) return { outcome: 'success', result }
+  return thrownErrors.has(toolResult)
+    ? { outcome: 'error', result, error: thrownErrors.get(toolResult) }
+    : { outcome: 'tool_error', result }
+}
+
+function settledError(error: unknown): Settled {
+  if (!McpJsonRpcError.isMcpJsonRpcError(error)) return { outcome: 'error', error }
+  return {
+    outcome: error.code === INSUFFICIENT_SCOPE ? 'refused' : 'error',
+    error,
+    code: error.code,
+  }
+}
+
+type Operation = Omit<McpOperationInfo, 'event' | 'arguments' | 'uri' | keyof ContextFields>
+type ContextFields = Pick<
+  McpOperationInfo,
+  'requestId' | 'sessionId' | 'protocolVersion' | 'era' | 'client' | 'trace' | 'signal'
+>
+
+async function observe<R>(
+  observers: readonly McpObserver[],
+  operation: Operation,
+  event: H3Event,
+  details: Pick<McpOperationInfo, 'arguments' | 'uri'>,
+  call: () => Promise<R>,
+): Promise<R> {
+  const mcp = event.context.mcp
+  const info: McpOperationInfo = {
+    ...operation,
+    ...details,
+    requestId: mcp?.requestId,
+    sessionId: mcp?.sessionId,
+    protocolVersion: mcp?.protocolVersion,
+    era: mcp?.era,
+    client: mcp?.clientInfo,
+    trace: mcp?.trace,
+    signal: mcp?.signal,
+    event,
+  }
+  const startedAt = performance.now()
+  const scopes = start(observers, (observer) => observer.operation, info)
+
+  let settled: Settled
+  try {
+    const result = await within(scopes, call)
+    settled = settledResult(operation.method, result)
+    return result
+  } catch (error) {
+    settled = settledError(error)
+    if (settled.outcome === 'refused' && McpJsonRpcError.isMcpJsonRpcError(error)) {
+      const data = error.data as { requiredScopes?: string[]; missingScopes?: string[] }
+      notifyAuth(observers, {
+        stage: 'scope',
+        outcome: 'denied',
+        event,
+        subject: subjectOf(event),
+        required: data?.requiredScopes,
+        missing: data?.missingScopes,
+        kind: operation.kind,
+        name: operation.name,
+      })
+    }
+    throw error
+  } finally {
+    if (info.signal?.aborted) settled = { ...settled!, outcome: 'cancelled' }
+    finish(scopes, { ...settled!, durationMs: performance.now() - startedAt })
+  }
+}
+
+/** @internal */
+export function subjectOf(event: H3Event): string | undefined {
+  const sub = event.context.oauth?.sub
+  return typeof sub === 'string' ? sub : undefined
+}
+
+interface Owner {
+  name: string
+  group?: string
+  tags?: string[]
+}
+
+/** Where each list stood before a definition added itself. @internal */
+export function catalogMark(catalog: McpCatalog) {
+  return {
+    tools: catalog.tools.length,
+    resources: catalog.resources.length,
+    resourceTemplates: catalog.resourceTemplates.length,
+    prompts: catalog.prompts.length,
+  }
+}
+
+/**
+ * Wrap the entries one definition added since `mark`, so every engine reports
+ * them the same way.
+ *
+ * @internal
+ */
+export function observeAdded(
+  catalog: McpCatalog,
+  mark: ReturnType<typeof catalogMark>,
+  observers: readonly McpObserver[],
+  owner: Owner,
+): void {
+  const base = { name: owner.name, group: owner.group, tags: owner.tags }
+
+  for (let index = mark.tools; index < catalog.tools.length; index++) {
+    const tool = catalog.tools[index]!
+    const operation: Operation = {
+      ...base,
+      kind: 'tool',
+      method: 'tools/call',
+      annotations: tool.annotations,
+    }
+    const { call } = tool
+    catalog.tools[index] = {
+      ...tool,
+      call: (args, event) =>
+        observe(observers, operation, event, { arguments: args }, () => call(args, event)),
+    }
+  }
+
+  for (let index = mark.resources; index < catalog.resources.length; index++) {
+    const resource = catalog.resources[index]!
+    const operation: Operation = { ...base, kind: 'resource', method: 'resources/read' }
+    const { read } = resource
+    catalog.resources[index] = {
+      ...resource,
+      read: (uri, event) =>
+        observe(observers, operation, event, { uri: uri.href }, () => read(uri, event)),
+    }
+  }
+
+  for (let index = mark.resourceTemplates; index < catalog.resourceTemplates.length; index++) {
+    const template = catalog.resourceTemplates[index]!
+    const { read, list, complete } = template
+    const reading: Operation = { ...base, kind: 'resource', method: 'resources/read' }
+    const listing: Operation = { ...base, kind: 'resource', method: 'resources/list' }
+    const completing: Operation = { ...base, kind: 'resource', method: 'completion/complete' }
+    catalog.resourceTemplates[index] = {
+      ...template,
+      read: (uri, variables, event) =>
+        observe(observers, reading, event, { uri: uri.href, arguments: variables }, () =>
+          read(uri, variables, event),
+        ),
+      list: list && ((event) => observe(observers, listing, event, {}, async () => list(event))),
+      complete:
+        complete &&
+        ((context, event) =>
+          observe(observers, completing, event, { arguments: context }, async () =>
+            complete(context, event),
+          )),
+    }
+  }
+
+  for (let index = mark.prompts; index < catalog.prompts.length; index++) {
+    const prompt = catalog.prompts[index]!
+    const getting: Operation = { ...base, kind: 'prompt', method: 'prompts/get' }
+    const completing: Operation = { ...base, kind: 'prompt', method: 'completion/complete' }
+    const { get, arguments: args } = prompt
+    catalog.prompts[index] = {
+      ...prompt,
+      arguments: Array.isArray(args)
+        ? args.map((argument) => {
+            const { complete } = argument
+            return {
+              ...argument,
+              complete:
+                complete &&
+                ((context, event) =>
+                  observe(observers, completing, event, { arguments: context }, async () =>
+                    complete(context, event),
+                  )),
+            }
+          })
+        : args,
+      get: (input, event) =>
+        observe(observers, getting, event, { arguments: input }, () => get(input, event)),
+    }
+  }
+}

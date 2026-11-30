@@ -35,6 +35,14 @@
       "types": "./dist/runtime/engines/sdk.d.mts",
       "import": "./dist/runtime/engines/sdk.mjs"
     },
+    "./evlog": {
+      "types": "./dist/runtime/evlog.d.mts",
+      "import": "./dist/runtime/evlog.mjs"
+    },
+    "./otel": {
+      "types": "./dist/runtime/otel.d.mts",
+      "import": "./dist/runtime/otel.mjs"
+    },
     "./oauth/clerk": {
       "types": "./dist/runtime/oauth/clerk.d.mts",
       "import": "./dist/runtime/oauth/clerk.mjs"
@@ -99,9 +107,15 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^2.12.1",
+    "@opentelemetry/core": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@valibot/to-json-schema": "^1.8.0",
     "@vitest/coverage-v8": "^4.1.12",
     "better-auth": "1.7.16",
+    "evlog": "^2.38.0",
+    "hookable": "^6.1.2",
     "nitro": "3.0.261103-rc",
     "nitropack": "^2.13.4",
     "obuild": "^0.4.45",
@@ -117,7 +131,9 @@
   "peerDependencies": {
     "@modelcontextprotocol/client": "^2.0.0",
     "@modelcontextprotocol/server": "^2.4.0",
+    "@opentelemetry/api": "^1.9.0",
     "better-auth": "^1.7.16",
+    "evlog": ">=2.38.0",
     "nitro": "3.0.260610-beta || ^3.0.261103-rc || ^3.0.0",
     "nitropack": "^2.13.4"
   },
@@ -135,6 +151,12 @@
       "optional": true
     },
     "better-auth": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "evlog": {
       "optional": true
     }
   },

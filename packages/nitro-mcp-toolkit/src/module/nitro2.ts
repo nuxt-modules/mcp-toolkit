@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, normalize, resolve } from 'pathe'
 import { createModule } from './shared.ts'
 import type { McpModuleOptions } from './options.ts'
-import type { McpToolCall } from '../runtime/tool.ts'
+import type { McpHooks } from '../runtime/hooks.ts'
 import type { NitroModule } from 'nitropack/types'
 
 export type {
@@ -14,9 +14,7 @@ export type {
 } from './options.ts'
 
 declare module 'nitropack/types' {
-  interface NitroRuntimeHooks {
-    'mcp:tool:called': (call: McpToolCall) => void | Promise<void>
-  }
+  interface NitroRuntimeHooks extends McpHooks {}
 }
 
 /** Serve file-discovered MCP definitions in Nitro 2 while preserving its H3 v1 host. */
