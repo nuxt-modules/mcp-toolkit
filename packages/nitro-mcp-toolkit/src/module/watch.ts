@@ -15,7 +15,7 @@ import {
   isPluginsFile,
   isServerConfigFile,
 } from './discover.ts'
-import type { McpNitro } from './nitro.ts'
+import type { McpNitro, McpNitroHost } from './nitro.ts'
 
 const DEFINITION_FILE_RE = /\.(?:ts|js|mts|mjs)$/
 
@@ -84,7 +84,11 @@ async function served(dir: string): Promise<string> {
  * from scanning again and comparing, so a missed event costs nothing as long as
  * some later one arrives, and a spurious one costs no rebuild.
  */
-export function watchDefinitions(nitro: McpNitro, dir: string): void {
+export function watchDefinitions(
+  nitro: McpNitro,
+  dir: string,
+  reload: McpNitroHost['reload'],
+): void {
   const controller = new AbortController()
 
   nitro.hooks.hook('close', () => controller.abort())
@@ -106,7 +110,7 @@ export function watchDefinitions(nitro: McpNitro, dir: string): void {
 
       generated = current
 
-      await nitro.hooks.callHook('rollup:reload')
+      await reload()
     }
 
     try {

@@ -10,17 +10,25 @@ export interface McpNitro {
       lazy?: boolean
       middleware?: boolean
     }[]
-    typescript: { generatedTypesDir?: string; tsconfigPath?: string }
+    typescript: object
   }
   logger: {
     info: (...args: unknown[]) => void
     warn: (...args: unknown[]) => void
   }
   hooks: {
-    hook: (
-      name: 'close' | 'compiled' | 'types:extend',
-      callback: () => void | Promise<void>,
-    ) => void
-    callHook: (name: 'rollup:reload') => void | Promise<unknown>
+    hook: (name: 'close' | 'compiled', callback: () => void | Promise<void>) => void
   }
+}
+
+/**
+ * What differs between the Nitro releases a module runs on. Hook names are
+ * checked against each host's own list, so `McpNitro` names only hooks every
+ * release has, and each entry point supplies the rest.
+ */
+export interface McpNitroHost {
+  /** Generate the registry again after a definition file appears or goes. */
+  reload: () => unknown
+  /** Run `write` when Nitro writes its generated types, on releases that still do. */
+  onTypes?: (write: () => Promise<void>) => void
 }

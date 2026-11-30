@@ -39,7 +39,10 @@ export default function mcp(options: McpModuleOptions = {}): NitroModule {
       nitro.options.alias.h3 ??= normalize(
         createRequire(require.resolve('nitropack/package.json')).resolve('h3'),
       )
-      module.setup(nitro)
+      module.setup(nitro, {
+        reload: () => nitro.hooks.callHook('rollup:reload'),
+        onTypes: (write) => nitro.hooks.hook('types:extend', write),
+      })
       nitro.options.externals ??= { outDir: nitro.options.output.serverDir }
       nitro.options.externals.inline ??= []
       // Nitro's package-name external rules outrank path strings; a scoped

@@ -50,6 +50,20 @@ declare module 'nitro/types' {
  * })
  * ```
  */
-export default function mcp(options: McpModuleOptions = {}) {
-  return createModule(options) satisfies NitroModule
+export default function mcp(options: McpModuleOptions = {}): NitroModule {
+  const module = createModule(options)
+
+  return {
+    name: module.name,
+    setup(nitro) {
+      module.setup(nitro, {
+        // The release candidates renamed the hook, and redirect only listeners
+        // from the old name, so a call has to name both.
+        async reload() {
+          await nitro.hooks.callHook('build:reload')
+          await nitro.hooks.callHook('rollup:reload')
+        },
+      })
+    },
+  }
 }
