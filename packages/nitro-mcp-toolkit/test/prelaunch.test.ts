@@ -8,8 +8,10 @@ import { H3Event } from 'h3'
 import { describe, expect, it, vi } from 'vitest'
 import { createMcpHandler, defineMcpPrompt, defineMcpResource } from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import { onSdk } from './helpers/engine.ts'
 
-it('sets up each extension plugin once per endpoint', () => {
+// The SDK has not released an extension API, so its engine takes no plugins.
+it.skipIf(onSdk)('sets up each extension plugin once per endpoint', () => {
   const setup = vi.fn<() => void>()
   createMcpHandler({}, { extensionPlugins: [{ id: 'test/setup', setup }] })
   expect(setup).toHaveBeenCalledTimes(1)

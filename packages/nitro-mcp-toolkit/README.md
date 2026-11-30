@@ -2,7 +2,7 @@
 
 Build a [Model Context Protocol](https://modelcontextprotocol.io) server inside a [Nitro](https://nitro.build) 2 or 3 app.
 
-[h3-mcp](https://mcp.h3.dev) owns the protocol. This package is discovery and DX on top: drop a file under `server/mcp/{tools,resources,prompts}` and it is served.
+[h3-mcp](https://mcp.h3.dev) owns the protocol by default, and the official MCP SDK can take its place (see [Engines](#engines)). This package is discovery and DX on top: drop a file under `server/mcp/{tools,resources,prompts}` and it is served.
 
 Targets protocol revision **2026-07-28** and falls back to the 2025 revisions automatically, so one endpoint serves both generations of clients.
 
@@ -163,7 +163,7 @@ Declared `group`, non-empty `tags`, and non-empty `scopes` take precedence over 
 > [!WARNING]
 > Extension plugins are experimental. They expose the protocol engine's plugin contract, so `McpExtensionPlugin`, `defineMcpPlugins`, `plugins.ts` and `{ extensionPlugins }` may change in any release, including after 1.0.
 
-`server/mcp/plugins.ts`, beside the three directories, installs [h3-mcp](https://github.com/h3js/h3-mcp) extension plugins on that endpoint. Its default export is the array:
+`server/mcp/plugins.ts`, beside the three directories, installs extension plugins on that endpoint. Plugins belong to the [engine](#engines) they were written for: on the default engine they are [h3-mcp](https://mcp.h3.dev) plugins, and the SDK engine does not take any yet. Its default export is the array:
 
 ```ts
 // server/mcp/plugins.ts
@@ -535,7 +535,7 @@ export default createMcpHandler({ name: 'my-server', version: '1.0.0', tools: [g
 
 Handwritten definitions name themselves, since no filename is there to do it.
 
-The handler also exposes a web-standard `fetch`, so it mounts anywhere else too — `new H3().all('/mcp', handler)`, or straight onto any fetch-native runtime. Pass `{ extensionPlugins }` (`McpHandlerSetup`) as the second argument to install [h3-mcp](https://mcp.h3.dev) extensions such as tasks or MCP Apps. Like `plugins.ts`, this is experimental.
+The handler also exposes a web-standard `fetch`, so it mounts anywhere else too — `new H3().all('/mcp', handler)`, or straight onto any fetch-native runtime. Pass `{ extensionPlugins }` (`McpHandlerSetup`) as the second argument to install [h3-mcp](https://mcp.h3.dev) extensions such as tasks or MCP Apps, or `{ engine, plugins }` to serve with another [engine](#engines). Like `plugins.ts`, this is experimental.
 
 Framework adapters can pass request context by reference with `handler.fetch(request, context)`:
 
@@ -547,6 +547,36 @@ const response = await handler.fetch(request, context)
 Authenticate before calling the handler. Shared definitions receive the current request's context on each invocation; use a separate context for each request. Errors thrown with H3 v1 or v2, including Nuxt's `createError`, keep their status and `data` in the tool result. Any other error, such as a failed `$fetch` call, reports only its message, so an upstream response body never reaches the client.
 
 Extension authors can import the engine's `StandardTypedV1`, `ResourceLink`, and `EmbeddedResource` types from `nitro-mcp-toolkit`.
+
+## Engines
+
+> [!WARNING]
+> Choosing an engine is experimental. The engine contract (`defineMcpEngine`, `McpEngine`, `McpCatalog*`) may change in any release.
+
+The toolkit builds each endpoint's catalog once, with scopes, result coercion and `onToolCall` already applied, and hands it to a protocol engine. [h3-mcp](https://mcp.h3.dev) is the default. The official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) is the alternative, once `@modelcontextprotocol/server` is installed:
+
+```ts
+// nitro.config.ts
+mcp({ engine: 'sdk' })
+```
+
+```ts
+// or by hand
+import { createMcpHandler } from 'nitro-mcp-toolkit/engines/sdk'
+
+export default createMcpHandler({ tools })
+```
+
+Definitions, authentication, OAuth, scopes, `X-MCP-Tools`, `handler.notify` and the multi-round-trip helpers behave the same on both. An app bundles only the engine it uses: the `engines/sdk` entry's `createMcpHandler` leaves h3-mcp's handler out, while passing `{ engine }` to the root `createMcpHandler`, which is how a third-party engine plugs in, also keeps the default one.
+
+|                                                           | h3-mcp                   | SDK                                             |
+| --------------------------------------------------------- | ------------------------ | ----------------------------------------------- |
+| 2026-07-28 and stateless 2025 clients                     | Yes                      | Yes                                             |
+| Legacy sessions, `era: 'legacy'`                          | Yes                      | Refused when the handler is created             |
+| Extension plugins                                         | h3-mcp plugins           | None until the SDK releases its extension API   |
+| Batched cancellation without sessions                     | HTTP 400                 | Acknowledged; each request has its own instance |
+| A modern header on a request without its `_meta` envelope | Served as a 2025 request | HTTP 400, as the spec asks                      |
+| Minimal bundle, gzip                                      | about 24 KB              | about 68 KB with zod external                   |
 
 ## Authentication
 

@@ -19,7 +19,7 @@ function ping(url = 'http://localhost:3030/mcp', token?: string): Request {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      accept: 'application/json',
+      accept: 'application/json, text/event-stream',
       ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),

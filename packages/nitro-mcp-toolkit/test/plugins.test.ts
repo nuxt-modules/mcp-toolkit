@@ -126,6 +126,23 @@ describe('the generated handler', () => {
     `)
   })
 
+  it('serves with the SDK entry, so h3-mcp stays out of the bundle', () => {
+    const code = renderHandler('#mcp/mcp/registry', {}, { engine: 'sdk' })
+
+    expect(code).toContain(`import { createMcpHandler } from 'nitro-mcp-toolkit/engines/sdk'`)
+    expect(code).not.toContain(`import { createMcpHandler } from 'nitro-mcp-toolkit'`)
+  })
+
+  it('refuses a plugins file on the SDK engine', () => {
+    expect(() =>
+      renderHandler(
+        '#mcp/mcp/registry',
+        {},
+        { engine: 'sdk', pluginsPath: '/app/server/mcp/plugins.ts' },
+      ),
+    ).toThrow(/does not support extension plugins/)
+  })
+
   it('takes no second argument when the app declared no plugins', () => {
     const code = renderHandler('#mcp/mcp/registry', { name: 'app' })
 

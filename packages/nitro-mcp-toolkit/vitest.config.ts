@@ -1,4 +1,35 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
+
+// Files that serve requests through `createMcpHandler`. Build, discovery and
+// benchmark tests exercise wiring that does not depend on the engine.
+const engineTests = [
+  'auth',
+  'cancellation',
+  'composition',
+  'context',
+  'eras',
+  'grouping',
+  'listing',
+  'meta',
+  'notify',
+  'oauth-runtime',
+  'oauth',
+  'origin',
+  'prelaunch',
+  'prompt',
+  'resource',
+  'results',
+  'schema',
+  'scopes',
+  'server-info',
+  'surface',
+  'testing',
+  'tool',
+  'tools-header',
+  'valibot',
+  'validate',
+].map((name) => `test/${name}.test.ts`)
 
 export default defineConfig({
   test: {
@@ -16,5 +47,20 @@ export default defineConfig({
         lines: 90,
       },
     },
+    projects: [
+      { extends: true, test: { name: 'h3-mcp' } },
+      {
+        extends: true,
+        resolve: {
+          alias: [
+            {
+              find: /^\.\/engines\/h3-mcp\.ts$/,
+              replacement: fileURLToPath(new URL('test/helpers/sdk-engine.ts', import.meta.url)),
+            },
+          ],
+        },
+        test: { name: 'sdk', include: engineTests, env: { MCP_TEST_ENGINE: 'sdk' } },
+      },
+    ],
   },
 })

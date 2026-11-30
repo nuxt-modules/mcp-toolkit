@@ -1,25 +1,21 @@
 import { H3Event, HTTPError, toResponse } from 'h3'
 import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
-import { defineMcpHandler } from 'h3-mcp'
+import { h3McpEngine } from './engines/h3-mcp.ts'
 import { assertMcpOAuth } from './auth.ts'
 import { insufficientScope } from './scopes.ts'
 import { challengeScopes, oauthChallenge } from './oauth.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
-import {
-  batchedCancellationResponse,
-  engineBodyLimit,
-  exposesCancellation,
-  findCancellation,
-} from './cancellation.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
-import type { HandlerOptions as EngineOptions, PluginOptions, Subscription } from 'h3-mcp'
+import type { Icon, PluginOptions } from 'h3-mcp'
+import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims } from './oauth.ts'
 import type { McpNotifier } from './context.ts'
 import type { McpToolCallListener } from './tool.ts'
 import type {
-  McpDefinitionBuckets,
+  McpCatalog,
+  McpCatalogTool,
   McpDefinitionSummary,
   McpPrompt,
   McpResource,
@@ -54,16 +50,32 @@ export interface McpLimitsOptions {
 }
 
 /**
- * Engine setup that is not data, such as extension plugins.
+ * Engine setup that is not data: the engine itself, and its extension plugins.
+ * Plugins belong to one engine and do not carry over to another.
  *
  * @experimental Follows the protocol engine's plugin contract and may change in any release.
+ *
+ * @example
+ * ```ts
+ * import { mcpTasks } from 'h3-mcp/tasks'
+ *
+ * createMcpHandler({ tools }, { extensionPlugins: [mcpTasks()] })
+ * ```
  */
-export type McpHandlerSetup = PluginOptions
+export type McpHandlerSetup<Plugins = PluginOptions> =
+  | (PluginOptions & { engine?: undefined })
+  | { engine: McpEngine<Plugins>; plugins?: Plugins }
 
-export interface McpHandlerOptions extends Pick<
-  EngineOptions,
-  'title' | 'description' | 'icons' | 'websiteUrl' | 'instructions' | 'logging'
-> {
+export interface McpHandlerOptions {
+  title?: string
+  /** What this server is, for a human reading a client's server list. */
+  description?: string
+  icons?: Icon[]
+  websiteUrl?: string
+  /** Guidance the client shows to the model about this server as a whole. */
+  instructions?: string
+  /** Advertise client logging support. */
+  logging?: boolean
   /** @default 'dual' */
   era?: McpEra
   /** Legacy protocol sessions. */
@@ -164,42 +176,10 @@ function sameLoopbackOrigin(origin: string, event: H3Event): boolean {
   return origin === event.url.origin && LOOPBACK_HOSTS.has(event.url.hostname)
 }
 
-function resolveOrigin(origin: McpHandlerOptions['origin']): EngineOptions['origin'] {
+function resolveOrigin(origin: McpHandlerOptions['origin']): McpEngineSpec['origin'] {
   if (origin === false) return false
 
   return { ...origin, validate: origin?.validate ?? sameLoopbackOrigin }
-}
-
-function createNotifier(): {
-  notify: McpNotifier
-  onListen: NonNullable<EngineOptions['onListen']>
-} {
-  const listeners = new Set<Subscription>()
-
-  const notify: McpNotifier = {
-    toolsChanged: () => {
-      for (const subscription of listeners) void subscription.toolsListChanged()
-    },
-    promptsChanged: () => {
-      for (const subscription of listeners) void subscription.promptsListChanged()
-    },
-    resourcesChanged: () => {
-      for (const subscription of listeners) void subscription.resourcesListChanged()
-    },
-    resourceUpdated: (uri) => {
-      for (const subscription of listeners) void subscription.resourceUpdated(uri)
-    },
-  }
-
-  return {
-    notify,
-    onListen(subscription) {
-      listeners.add(subscription)
-      subscription.onClosed(() => {
-        listeners.delete(subscription)
-      })
-    },
-  }
 }
 
 /**
@@ -243,13 +223,38 @@ export interface McpHandler {
  * export default createMcpHandler({ name: 'my-app', tools: [greet] })
  * ```
  */
-export function createMcpHandler(
+export function createMcpHandler<Plugins = PluginOptions>(
   options: McpHandlerOptions = {},
-  setup?: McpHandlerSetup,
+  setup?: McpHandlerSetup<Plugins>,
+): McpHandler {
+  return setup?.engine
+    ? serveWithEngine(setup.engine, options, setup.plugins)
+    : serveWithEngine(h3McpEngine, options, setup)
+}
+
+/**
+ * `createMcpHandler` without a default engine, so an entry that names its own
+ * engine never bundles h3-mcp.
+ *
+ * @internal
+ */
+export function serveWithEngine<Plugins>(
+  engine: McpEngine<Plugins>,
+  options: McpHandlerOptions,
+  plugins?: Plugins,
 ): McpHandler {
   const {
     name = 'nitro-mcp-server',
     version = '0.0.0',
+    title,
+    description,
+    icons,
+    websiteUrl,
+    instructions,
+    logging,
+    era,
+    session,
+    limits,
     tools = [],
     resources = [],
     prompts = [],
@@ -258,7 +263,6 @@ export function createMcpHandler(
     oauth,
     authorize,
     onToolCall,
-    ...wiring
   } = options
 
   if (oauth !== undefined) assertMcpOAuth(oauth)
@@ -284,42 +288,28 @@ export function createMcpHandler(
           },
         }
       : authentication
-  const resolvedOrigin = resolveOrigin(origin)
-  const guardCancellation = exposesCancellation(wiring.era, wiring.session)
-  const bodyLimit = engineBodyLimit(wiring.limits)
-
-  // Static resolve throws on a bad `auth` / `origin` when the handler is
-  // created, rather than on the first request.
-  const gate = defineMcpHandler({
-    name,
-    version,
-    ...(auth !== undefined ? { auth } : {}),
-    origin: resolvedOrigin,
-  })
 
   const registrations = resolveDefinitions([...tools, ...resources, ...prompts])
-  const { notify, onListen } = createNotifier()
-  const buckets: McpDefinitionBuckets = {
-    tools: [],
-    resources: [],
-    resourceTemplates: [],
-    prompts: [],
+  // Definitions capture the notifier before the engine that sends it exists.
+  let served: McpEngineHandler | undefined
+  const notify: McpNotifier = {
+    toolsChanged: () => served?.notify.toolsChanged(),
+    promptsChanged: () => served?.notify.promptsChanged(),
+    resourcesChanged: () => served?.notify.resourcesChanged(),
+    resourceUpdated: (uri) => served?.notify.resourceUpdated(uri),
   }
+  const catalog: McpCatalog = { tools: [], resources: [], resourceTemplates: [], prompts: [] }
 
   for (const { definition, identity } of registrations) {
-    definition[buildDefinition](identity, buckets, notify, onToolCall)
+    definition[buildDefinition](identity, catalog, notify, onToolCall)
   }
 
-  const toolNames = new Set(tools.map((tool) => tool.name!))
-  const toolsByName = new Map(
-    buckets.tools.flatMap((tool, index) =>
-      typeof tool === 'function' ? [] : [[tool.name, { tool, index }] as const],
-    ),
-  )
+  const toolNames = new Set(catalog.tools.map((tool) => tool.name))
+  const toolsByName = new Map(catalog.tools.map((tool, index) => [tool.name, { tool, index }]))
 
   let previousHeader: string | null = null
-  let previousSelection: { tools: McpDefinitionBuckets['tools']; unknownNames: string[] } = {
-    tools: buckets.tools,
+  let previousSelection: { tools: readonly McpCatalogTool[]; unknownNames: string[] } = {
+    tools: catalog.tools,
     unknownNames: [],
   }
   // Retain only the last catalog selection, never authentication or request state.
@@ -334,7 +324,7 @@ export function createMcpHandler(
           })
           .sort((a, b) => a.index - b.index)
           .map(({ tool }) => tool)
-      : buckets.tools
+      : catalog.tools
 
     previousHeader = header
     previousSelection = {
@@ -344,43 +334,31 @@ export function createMcpHandler(
     return previousSelection
   }
 
-  const engine = defineMcpHandler((event) => {
-    const { tools: servedTools } = selectTools(event.req.headers.get('x-mcp-tools'))
-
-    return {
-      ...wiring,
-      name,
-      version,
-      ...(auth !== undefined ? { auth } : {}),
-      origin: resolvedOrigin,
-      tools: servedTools,
-      resources: buckets.resources,
-      resourceTemplates: buckets.resourceTemplates,
-      prompts: buckets.prompts,
-      onListen,
-    }
-  }, setup)
+  const spec: McpEngineSpec = {
+    server: { name, version, title, description, icons, websiteUrl, instructions, logging },
+    era,
+    session,
+    limits,
+    origin: resolveOrigin(origin),
+    ...(auth !== undefined ? { auth } : {}),
+    catalog,
+    selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools,
+  }
+  const handler = engine.create(spec, plugins)
+  served = handler
 
   const execute = async (event: H3Event): Promise<Response> => {
     const { unknownNames } = selectTools(event.req.headers.get('x-mcp-tools'))
     if (unknownNames.length) {
       // Origin and auth must run first: a 400 on the name would otherwise
       // tell an unauthenticated caller whether the tool exists.
-      const gated = await toResponse(await gate(event), event)
+      const gated = await handler.gate(event)
       if (gated.status === 401 || gated.status === 403) return gated
       await gated.body?.cancel()
       return unknownToolsResponse(unknownNames)
     }
 
-    if (guardCancellation && event.req.method === 'POST') {
-      // The gate authenticates the caller and acknowledges the notification
-      // without holding anyone's in-flight request.
-      const cancellation = await findCancellation(event, bodyLimit)
-      if (cancellation === 'batch') return batchedCancellationResponse()
-      if (cancellation) return toResponse(await gate(event), event)
-    }
-
-    return toResponse(await engine(event), event)
+    return handler.handle(event)
   }
 
   const run = async (event: H3Event): Promise<Response> => {

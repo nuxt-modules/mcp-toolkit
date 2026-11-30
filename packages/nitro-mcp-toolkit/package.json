@@ -31,6 +31,10 @@
       "types": "./dist/runtime/index.d.mts",
       "import": "./dist/runtime/index.mjs"
     },
+    "./engines/sdk": {
+      "types": "./dist/runtime/engines/sdk.d.mts",
+      "import": "./dist/runtime/engines/sdk.mjs"
+    },
     "./oauth/clerk": {
       "types": "./dist/runtime/oauth/clerk.d.mts",
       "import": "./dist/runtime/oauth/clerk.mjs"
@@ -94,6 +98,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
     "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "@valibot/to-json-schema": "^1.8.0",
     "@vitest/coverage-v8": "^4.1.12",
     "better-auth": "1.7.16",
@@ -111,12 +116,16 @@
   },
   "peerDependencies": {
     "@modelcontextprotocol/client": "^2.0.0",
+    "@modelcontextprotocol/server": "^2.4.0",
     "better-auth": "^1.7.16",
     "nitro": "3.0.260610-beta || ^3.0.261103-rc || ^3.0.0",
     "nitropack": "^2.13.4"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@modelcontextprotocol/server": {
       "optional": true
     },
     "nitro": {

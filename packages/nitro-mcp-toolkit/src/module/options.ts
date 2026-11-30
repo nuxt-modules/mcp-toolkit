@@ -124,9 +124,18 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
    * ```
    */
   oauth?: McpModuleOAuthOptions
+  /**
+   * The protocol engine serving this endpoint. `sdk` uses the official MCP
+   * TypeScript SDK and needs `@modelcontextprotocol/server` installed.
+   *
+   * @experimental `sdk` refuses legacy sessions and extension plugins.
+   * @default 'h3-mcp'
+   */
+  engine?: 'h3-mcp' | 'sdk'
 }
 
 export interface ResolvedMcpModuleOptions {
+  engine?: 'sdk'
   route: string
   dir: string | readonly string[]
   server: McpServerOptions
@@ -167,7 +176,7 @@ export function resolveOAuthOptions(oauth: McpModuleOAuthOptions): ResolvedMcpOA
 }
 
 export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMcpModuleOptions {
-  const { route = '/mcp', dir = 'server/mcp', auth, oauth, include, ...server } = options
+  const { route = '/mcp', dir = 'server/mcp', auth, oauth, include, engine, ...server } = options
 
   if (oauth && auth !== undefined) {
     throw new Error(
@@ -179,7 +188,12 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
     throw new Error('[nitro-mcp-toolkit] `auth` must name an authentication module.')
   }
 
+  if (engine !== undefined && engine !== 'h3-mcp' && engine !== 'sdk') {
+    throw new Error("[nitro-mcp-toolkit] `engine` must be 'h3-mcp' or 'sdk'.")
+  }
+
   return {
+    ...(engine === 'sdk' ? { engine } : {}),
     route: normalizeRoute(route),
     dir,
     server: { ...server, ...(auth && typeof auth !== 'string' ? { auth } : {}) },

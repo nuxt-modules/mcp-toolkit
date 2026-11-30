@@ -11,6 +11,7 @@ export default defineBuildConfig({
       type: 'bundle',
       input: [
         './src/runtime/index.ts',
+        './src/runtime/engines/sdk.ts',
         './src/runtime/oauth/clerk.ts',
         './src/runtime/oauth/better-auth.ts',
         './src/runtime/oauth/okta.ts',
@@ -35,6 +36,7 @@ export default defineBuildConfig({
           'pathe',
           'tinyglobby',
           '@modelcontextprotocol/client',
+          '@modelcontextprotocol/server',
         ],
       },
     },

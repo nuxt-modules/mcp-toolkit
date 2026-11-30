@@ -24,12 +24,13 @@ export default function mcp(options: McpModuleOptions = {}): NitroModule {
   const require = createRequire(import.meta.url)
   const h3 = normalize(require.resolve('h3/generic'))
   const engine = dirname(normalize(require.resolve('h3-mcp')))
-  const runtime = resolve(dirname(fileURLToPath(import.meta.url)), '../runtime')
+  // The package root, not `runtime`: entries sharing code import it from `_chunks`.
+  const toolkit = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const bundled = [
     dirname(normalize(require.resolve('h3/package.json'))),
     engine,
     dirname(normalize(require.resolve('jose'))),
-    resolve(runtime, '..'),
+    toolkit,
   ].map((dir) => `${dir}/`)
   const module = createModule(options, { h3 })
 
@@ -60,7 +61,7 @@ export default function mcp(options: McpModuleOptions = {}): NitroModule {
               if (
                 source === 'h3' &&
                 importer &&
-                [runtime, engine].some((dir) => normalize(importer).startsWith(`${dir}/`))
+                [toolkit, engine].some((dir) => normalize(importer).startsWith(`${dir}/`))
               ) {
                 return h3
               }
