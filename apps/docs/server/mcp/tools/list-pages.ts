@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { queryCollection } from '@nuxt/content/server'
 
 export default defineMcpTool({
@@ -19,13 +20,16 @@ OUTPUT: Returns a structured list with:
 - path: Exact path for use with get-page
 - description: Brief summary of page content
 - url: Full URL for reference`,
+  inputSchema: {
+    version: z.string().refine(slug => DOCS_VERSIONS.some(v => v.slug === slug), 'Unknown documentation version').default(DEFAULT_DOCS_VERSION.slug).describe(`Documentation version: ${DOCS_VERSIONS.map(v => `${v.slug} (npm @${v.distTag})`).join(', ')}`),
+  },
   cache: '1h',
-  handler: async () => {
+  handler: async ({ version }) => {
     const event = useEvent()
     const siteUrl = getRequestURL(event).origin
 
     try {
-      const pages = await queryCollection(event, 'docs')
+      const pages = await queryCollection(event, DOCS_VERSIONS.find(v => v.slug === version)!.collection)
         .select('title', 'path', 'description')
         .all()
 

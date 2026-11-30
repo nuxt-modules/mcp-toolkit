@@ -95,7 +95,9 @@ packages/nuxt-mcp-toolkit/
 
 ### Documentation (`apps/docs/`)
 
-Built with Nuxt Content. MCP definitions are in `server/mcp/`:
+Built with Nuxt Content. The site is versioned like nuxt.com: each version in `apps/docs/shared/utils/versions.ts` is served under its own prefix (`/0.x`, `/1.x`) from its own collection. The branch the site deploys from (`main`) is read locally as `docs`; other versions are cloned from their branch's `apps/docs/content` at build time, so 1.0 pages are written on `v1` with unprefixed internal links, which the build prefixes. Preview another version's local checkout with `DOCS_CONTENT_1X=/path/to/apps/docs/content pnpm dev` from `apps/docs` (Turbo's strict env mode drops it under `pnpm dev:docs`). Redirects for moved pages live in `apps/docs/nuxt.config.ts`. Agent output is versioned the same way: `/<version>/llms-full.txt` and `/<version>/.well-known/skills/` serve each branch's pages and `apps/docs/skills`, while the unprefixed `/llms-full.txt` and `/.well-known/skills/` serve the default version.
+
+MCP definitions are in `server/mcp/`:
 
 ```
 apps/docs/server/mcp/
