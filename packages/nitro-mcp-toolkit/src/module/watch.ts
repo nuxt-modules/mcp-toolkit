@@ -94,6 +94,9 @@ export function watchDefinitions(nitro: Nitro, dir: string): void {
 
       generated = current
 
+      // The release candidates renamed the hook, and redirect only listeners
+      // from the old name, so a call has to name both.
+      await nitro.hooks.callHook('build:reload')
       await nitro.hooks.callHook('rollup:reload')
     }
 
