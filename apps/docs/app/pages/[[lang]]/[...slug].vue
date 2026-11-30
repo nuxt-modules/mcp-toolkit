@@ -15,6 +15,15 @@ const appConfig = useAppConfig()
 const navigation = inject<Ref<ContentNavigationItem[]>>('navigation')
 const { version } = useDocsVersion()
 const beta = DOCS_VERSIONS.find(v => v.prerelease)
+const notice = computed(() => {
+  if (version.value.prerelease) {
+    return { beta: true, label: 'Beta', text: 'APIs may change', more: ' before the stable release', link: `${DEFAULT_DOCS_VERSION.label} docs`, to: `/${DEFAULT_DOCS_VERSION.slug}` }
+  }
+  if (beta) {
+    return { beta: false, label: 'New', text: `${beta.label} is in beta`, more: `, ${version.value.label} stays stable`, link: `Try ${beta.label}`, to: `/${beta.slug}` }
+  }
+  return undefined
+})
 
 const [{ data: page }, { data: surround }] = await Promise.all([
   useAsyncData(kebabCase(route.path), () => queryCollection(version.value.collection).path(route.path).first()),
@@ -100,40 +109,27 @@ const editLink = computed(() => {
       </template>
     </UPageHeader>
 
-    <UAlert
-      v-if="version.prerelease"
-      icon="i-lucide-flask-conical"
-      color="warning"
-      variant="subtle"
-      class="mt-6"
-      :ui="{ title: 'font-normal' }"
+    <NuxtLink
+      v-if="notice"
+      :to="notice.to"
+      class="group mt-6 flex w-fit max-w-full items-center gap-2.5 rounded-full border border-default bg-elevated/40 py-1 ps-1 pe-3 text-sm leading-5 transition-colors hover:border-accented hover:bg-elevated"
     >
-      <template #title>
-        <span class="font-medium">{{ version.label }} is in beta.</span>
-        APIs may still change before the stable release.
-        <ULink
-          :to="`/${DEFAULT_DOCS_VERSION.slug}`"
-          class="font-medium underline underline-offset-3 decoration-1"
-        >Read the stable {{ DEFAULT_DOCS_VERSION.label }} docs</ULink>
-      </template>
-    </UAlert>
-    <UAlert
-      v-else-if="beta"
-      icon="i-lucide-sparkles"
-      color="neutral"
-      variant="subtle"
-      class="mt-6"
-      :ui="{ title: 'font-normal' }"
-    >
-      <template #title>
-        <span class="font-medium">{{ beta.label }} beta is available.</span>
-        {{ version.label }} stays the stable release while {{ beta.label }} may still change.
-        <ULink
-          :to="`/${beta.slug}`"
-          class="font-medium underline underline-offset-3 decoration-1"
-        >Try the {{ beta.label }} beta</ULink>
-      </template>
-    </UAlert>
+      <span
+        class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium leading-5 ring ring-inset"
+        :class="notice.beta ? 'bg-warning/10 text-warning ring-warning/25' : 'bg-primary/10 text-primary ring-primary/25'"
+      >
+        <span class="size-1.5 rounded-full bg-current" />
+        {{ notice.label }}
+      </span>
+      <span class="min-w-0 truncate text-muted">{{ notice.text }}<span class="max-sm:hidden">{{ notice.more }}</span></span>
+      <span class="inline-flex shrink-0 items-center gap-1 font-medium text-highlighted">
+        {{ notice.link }}
+        <UIcon
+          name="i-lucide-arrow-right"
+          class="size-3.5 transition-transform group-hover:translate-x-0.5"
+        />
+      </span>
+    </NuxtLink>
 
     <UPageBody>
       <ContentRenderer
