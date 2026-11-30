@@ -72,15 +72,8 @@ export async function requireUser(event: H3Event) {
   return session
 }
 
-export async function getApiKeyUser(event: H3Event) {
-  const authHeader = getHeader(event, 'authorization')
-
-  if (!authHeader?.startsWith('Bearer ')) {
-    return null
-  }
-
+export async function getApiKeyUser(key: string) {
   try {
-    const key = authHeader.slice(7)
     const result = await auth.api.verifyApiKey({ body: { key } })
 
     if (!result.valid || !result.key) {

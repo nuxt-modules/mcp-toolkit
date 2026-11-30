@@ -1,16 +1,14 @@
-import { readFile, readdir } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
+
+const publicFiles = ['nuxt.config.ts', 'package.json', 'tsconfig.json']
 
 export default defineMcpResource({
   name: 'file',
   uriTemplate: 'file:///project/{path}',
-  list: async () => (await readdir(process.cwd(), { withFileTypes: true }))
-    .filter(entry => entry.isFile() && !entry.name.startsWith('.'))
-    .map(entry => ({ name: entry.name, uri: `file:///project/${encodeURIComponent(entry.name)}` })),
-  handler: async (_uri, { path }) => {
-    const root = process.cwd()
-    const file = resolve(root, path)
-    if (!file.startsWith(`${root}${sep}`) || path.startsWith('.')) throw new Error('File is outside the public project files.')
-    return readFile(file, 'utf8')
+  list: () => publicFiles.map(name => ({ name, uri: `file:///project/${name}` })),
+  handler: (_uri, { path }) => {
+    if (!publicFiles.includes(path)) throw new Error('File is not a public project file.')
+    return readFile(path, 'utf8')
   },
 })
