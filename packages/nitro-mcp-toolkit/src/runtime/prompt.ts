@@ -110,7 +110,8 @@ export function defineMcpPrompt(
         into.prompts.push({
           ...advertised,
           arguments: resolveSchema(inputSchema),
-          handler: async (args: StandardTypedV1.InferOutput<Schema>, event: H3Event) => {
+          // The engine has validated `args` against the schema.
+          get: async (args: StandardTypedV1.InferOutput<Schema>, event: H3Event) => {
             requireScopes(event, scopes, 'prompt', identity.name)
             return toPromptResult(await handler(args, attachNotify(event, notify)))
           },
@@ -131,7 +132,7 @@ export function defineMcpPrompt(
                 return complete(context, event)
               }),
           })),
-          handler: async (parsed: Record<string, string>, event: H3Event) => {
+          get: async (parsed: Record<string, string>, event: H3Event) => {
             requireScopes(event, scopes, 'prompt', identity.name)
             return toPromptResult(await handler(parsed, attachNotify(event, notify)))
           },
@@ -142,7 +143,7 @@ export function defineMcpPrompt(
       const { handler } = definition
       into.prompts.push({
         ...advertised,
-        handler: async (event: H3Event) => {
+        get: async (_args: unknown, event: H3Event) => {
           requireScopes(event, scopes, 'prompt', identity.name)
           return toPromptResult(await handler(attachNotify(event, notify)))
         },

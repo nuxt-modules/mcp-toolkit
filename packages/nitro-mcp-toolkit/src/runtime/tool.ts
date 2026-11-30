@@ -186,33 +186,28 @@ export function defineMcpTool(
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
       }
 
+      const run = (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) =>
+        report(identity.name, event, onToolCall, () =>
+          settle(() => {
+            requireScopes(event, scopes, 'tool', identity.name)
+            return invoke(attachNotify(event, notify))
+          }, hasOutputSchema),
+        )
+
       if (definition.inputSchema) {
         const { inputSchema, handler } = definition
         into.tools.push({
           ...advertised,
           inputSchema: resolveSchema(inputSchema),
-          handler: (args: StandardTypedV1.InferOutput<Schema>, event: H3Event) =>
-            report(identity.name, event, onToolCall, () =>
-              settle(() => {
-                requireScopes(event, scopes, 'tool', identity.name)
-                return handler(args, attachNotify(event, notify))
-              }, hasOutputSchema),
-            ),
+          // The engine has validated `args` against `inputSchema`.
+          call: (args: StandardTypedV1.InferOutput<Schema>, event) =>
+            run(event, (mcpEvent) => handler(args, mcpEvent)),
         })
         return
       }
 
       const { handler } = definition
-      into.tools.push({
-        ...advertised,
-        handler: (event: H3Event) =>
-          report(identity.name, event, onToolCall, () =>
-            settle(() => {
-              requireScopes(event, scopes, 'tool', identity.name)
-              return handler(attachNotify(event, notify))
-            }, hasOutputSchema),
-          ),
-      })
+      into.tools.push({ ...advertised, call: (_args, event) => run(event, handler) })
     },
   }
 }

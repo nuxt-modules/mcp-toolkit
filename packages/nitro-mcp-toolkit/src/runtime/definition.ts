@@ -1,19 +1,83 @@
-import type { HandlerOptions as EngineOptions } from 'h3-mcp'
+import type { H3Event } from 'h3'
+import type {
+  CacheHints,
+  CallToolResult,
+  CompleteCallback,
+  GetPromptResult,
+  Icon,
+  InputRequiredResult,
+  PromptArgument,
+  ReadResourceResult,
+  ResourceTemplateListCallback,
+  StandardTypedV1,
+  ToolAnnotations,
+} from 'h3-mcp'
 import type { McpNotifier } from './context.ts'
 import type { McpToolCallListener } from './tool.ts'
 
+interface McpCatalogEntry {
+  name: string
+  title?: string
+  description?: string
+  icons?: Icon[]
+  _meta?: Record<string, unknown>
+}
+
 /**
- * The four arrays the engine takes its definitions from, derived from its own
- * options so the element types stay whatever it accepts. Each `defineMcp*`
- * knows which one it belongs in, so a definition is built by pushing itself.
+ * A tool as an engine serves it. `call` already checks scopes, coerces the
+ * handler's return and reports `onToolCall`; the engine validates `args`
+ * against `inputSchema` and the result against `outputSchema`.
  *
- * @internal
+ * @experimental Part of the engine contract.
  */
-export interface McpDefinitionBuckets {
-  tools: NonNullable<EngineOptions['tools']>
-  resources: NonNullable<EngineOptions['resources']>
-  resourceTemplates: NonNullable<EngineOptions['resourceTemplates']>
-  prompts: NonNullable<EngineOptions['prompts']>
+export interface McpCatalogTool extends McpCatalogEntry {
+  inputSchema?: StandardTypedV1
+  outputSchema?: StandardTypedV1
+  annotations?: ToolAnnotations
+  call(args: unknown, event: H3Event): Promise<CallToolResult | InputRequiredResult>
+}
+
+/** @experimental Part of the engine contract. */
+export interface McpCatalogResource extends McpCatalogEntry {
+  uri: string
+  mimeType?: string
+  cache?: CacheHints
+  read(uri: URL, event: H3Event): Promise<ReadResourceResult>
+}
+
+/** @experimental Part of the engine contract. */
+export interface McpCatalogResourceTemplate extends McpCatalogEntry {
+  uriTemplate: string
+  mimeType?: string
+  cache?: CacheHints
+  list?: ResourceTemplateListCallback
+  complete?: CompleteCallback
+  read(uri: URL, variables: Record<string, string>, event: H3Event): Promise<ReadResourceResult>
+}
+
+/**
+ * A prompt as an engine serves it. With a schema as `arguments`, the engine
+ * validates them before `get`.
+ *
+ * @experimental Part of the engine contract.
+ */
+export interface McpCatalogPrompt extends McpCatalogEntry {
+  arguments?: StandardTypedV1 | PromptArgument[]
+  get(args: unknown, event: H3Event): Promise<GetPromptResult>
+}
+
+/**
+ * Everything an endpoint serves, built once when the handler is created. Each
+ * `defineMcp*` knows which list it belongs in, so a definition is built by
+ * pushing itself.
+ *
+ * @experimental Part of the engine contract.
+ */
+export interface McpCatalog {
+  tools: McpCatalogTool[]
+  resources: McpCatalogResource[]
+  resourceTemplates: McpCatalogResourceTemplate[]
+  prompts: McpCatalogPrompt[]
 }
 
 /**
@@ -28,7 +92,7 @@ export const buildDefinition: unique symbol = Symbol.for('nitro-mcp-toolkit.buil
 /** @internal */
 export type McpDefinitionBuild = (
   identity: McpIdentity,
-  into: McpDefinitionBuckets,
+  into: McpCatalog,
   notify: McpNotifier,
   onToolCall?: McpToolCallListener,
 ) => void

@@ -17,6 +17,7 @@ describe('public exports', () => {
         "createMcpHandler",
         "createMcpOAuth",
         "defineMcpAuth",
+        "defineMcpEngine",
         "defineMcpPlugins",
         "defineMcpPrompt",
         "defineMcpResource",
@@ -56,6 +57,13 @@ describe('public exports', () => {
 
   it('does not load nitro-mcp-toolkit/servers outside mcp()', async () => {
     await expect(import('../src/runtime/servers.ts')).rejects.toThrow(/provided by `mcp\(\)`/)
+  })
+
+  it('exposes the SDK engine on its own entry', async () => {
+    expect(Object.keys(await import('../src/runtime/engines/sdk.ts')).sort()).toEqual([
+      'createMcpHandler',
+      'sdkEngine',
+    ])
   })
 
   it('exposes oauth connectors on their own entries', async () => {

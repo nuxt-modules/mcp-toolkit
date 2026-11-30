@@ -114,6 +114,12 @@ export interface HandlerWiring {
   pluginsPath?: string
   /** Runtime authentication options, imported rather than serialized. */
   authPath?: string
+  /** Serve with the SDK engine instead of the default h3-mcp one. */
+  engine?: 'sdk'
+}
+
+function toolkitImport(names: string[]): string[] {
+  return names.length ? [`import { ${names.join(', ')} } from 'nitro-mcp-toolkit'`] : []
 }
 
 /** The route handler: the discovered registry, served on the module's route. */
@@ -130,6 +136,7 @@ export function renderHandler(
     oauthMetadataPath,
     nitro2,
     extraPlugins = [],
+    engine,
   } = wiring
   const options = Object.entries(server)
     .filter(([, value]) => value !== undefined)
@@ -146,7 +153,11 @@ export function renderHandler(
     nitro2
       ? `import { useNitroApp } from 'nitropack/runtime'`
       : `import { useNitroHooks } from 'nitro/app'`,
-    `import { createMcpHandler${authPath ? ', defineMcpAuth' : ''}${configPath ? ', defineMcpServer' : ''} } from 'nitro-mcp-toolkit'`,
+    ...toolkitImport([
+      ...(engine ? [] : ['createMcpHandler']),
+      ...(authPath ? ['defineMcpAuth'] : []),
+      ...(configPath ? ['defineMcpServer'] : []),
+    ]),
     ...(configPath ? [`import config from ${JSON.stringify(configPath)}`] : []),
     ...(authPath ? [`import auth from ${JSON.stringify(authPath)}`] : []),
     ...(oauthId ? [`import { oauth } from ${JSON.stringify(oauthId)}`] : []),
@@ -154,6 +165,7 @@ export function renderHandler(
     ...extraPlugins.map(
       (path, index) => `import extraPlugins${index} from ${JSON.stringify(path)}`,
     ),
+    ...(engine ? [`import { createMcpHandler } from 'nitro-mcp-toolkit/engines/sdk'`] : []),
     `import { prompts, resources, tools } from ${JSON.stringify(registryId)}`,
   ]
 
@@ -161,11 +173,15 @@ export function renderHandler(
     ...(pluginsPath ? ['...plugins'] : []),
     ...extraPlugins.map((_path, index) => `...extraPlugins${index}`),
   ]
-  const setup = extraPlugins.length
-    ? `, { extensionPlugins: [${selectedPlugins.join(', ')}] }`
+  const plugins = extraPlugins.length
+    ? `[${selectedPlugins.join(', ')}]`
     : pluginsPath
-      ? ', { extensionPlugins: plugins }'
-      : ''
+      ? 'plugins'
+      : undefined
+  // The SDK entry takes no plugins; a plugins file there fails the build loudly.
+  if (engine && plugins)
+    throw new Error('[nitro-mcp-toolkit] The SDK engine does not support extension plugins yet.')
+  const setup = engine ? '' : plugins ? `, { extensionPlugins: ${plugins} }` : ''
 
   const runtimeConfig = configPath
     ? `const server = defineMcpServer(config)\n${

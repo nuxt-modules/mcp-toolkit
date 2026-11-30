@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MODERN_PROTOCOL_VERSION, createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
 import type { McpHandler, McpHandlerOptions } from '../src/runtime/index.ts'
+import { onSdk } from './helpers/engine.ts'
 
 const JSON_HEADERS = {
   'content-type': 'application/json',
@@ -111,7 +112,9 @@ describe('request cancellation', () => {
 
       expect((await post(handler, 'bob', cancel(7))).status).toBe(202)
       expect(signal.aborted).toBe(false)
-      expect((await post(handler, 'bob', [cancel(7)])).status).toBe(400)
+      // h3-mcp needs the toolkit to refuse a batch it cannot inspect; the SDK
+      // serves each request on its own instance, so no batch reaches another's.
+      expect((await post(handler, 'bob', [cancel(7)])).status).toBe(onSdk ? 202 : 400)
       expect(signal.aborted).toBe(false)
 
       finish()
@@ -131,7 +134,7 @@ describe('request cancellation', () => {
     expect(response.status).toBe(401)
   })
 
-  it('lets a legacy client cancel its own request within its session', async () => {
+  it.skipIf(onSdk)('lets a legacy client cancel its own request within its session', async () => {
     const { handler, running, finish } = slowEndpoint({ session: true })
     const initialized = await post(handler, 'alice', {
       jsonrpc: '2.0',

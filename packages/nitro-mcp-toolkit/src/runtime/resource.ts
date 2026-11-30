@@ -1,4 +1,3 @@
-import { defineResourceTemplate } from 'h3-mcp'
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
 import { requireScopes } from './scopes.ts'
@@ -124,7 +123,7 @@ export function defineMcpResource(
         into.resources.push({
           ...advertised,
           uri: staticUri,
-          handler: async (url: URL, event: H3Event) => {
+          read: async (url: URL, event: H3Event) => {
             requireScopes(event, scopes, 'resource', identity.name)
             return toReadResult(url, await handler(url, attachNotify(event, notify)))
           },
@@ -133,29 +132,26 @@ export function defineMcpResource(
       }
 
       const { uriTemplate, list, complete, handler } = definition
-      into.resourceTemplates.push(
-        defineResourceTemplate({
-          ...advertised,
-          name: identity.name,
-          uriTemplate,
-          list:
-            list &&
-            ((event) => {
-              requireScopes(event, scopes, 'resource', identity.name)
-              return list(event)
-            }),
-          complete:
-            complete &&
-            ((context, event) => {
-              requireScopes(event, scopes, 'resource', identity.name)
-              return complete(context, event)
-            }),
-          handler: async (url: URL, variables: Record<string, string>, event: H3Event) => {
+      into.resourceTemplates.push({
+        ...advertised,
+        uriTemplate,
+        list:
+          list &&
+          ((event) => {
             requireScopes(event, scopes, 'resource', identity.name)
-            return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
-          },
-        }),
-      )
+            return list(event)
+          }),
+        complete:
+          complete &&
+          ((context, event) => {
+            requireScopes(event, scopes, 'resource', identity.name)
+            return complete(context, event)
+          }),
+        read: async (url: URL, variables: Record<string, string>, event: H3Event) => {
+          requireScopes(event, scopes, 'resource', identity.name)
+          return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
+        },
+      })
     },
   }
 }

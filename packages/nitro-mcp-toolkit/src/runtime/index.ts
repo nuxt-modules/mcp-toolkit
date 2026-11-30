@@ -1,6 +1,8 @@
 /// <reference path="./virtual.d.ts" />
 
 export { createMcpHandler } from './handler.ts'
+export { defineMcpEngine } from './engine.ts'
+export type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 export { defineMcpServer } from './server.ts'
 export type { McpServerConfig } from './server.ts'
 export { defineMcpAuth } from './auth.ts'
@@ -61,6 +63,11 @@ export type {
   McpResourceTemplateDefinition,
 } from './resource.ts'
 export type {
+  McpCatalog,
+  McpCatalogPrompt,
+  McpCatalogResource,
+  McpCatalogResourceTemplate,
+  McpCatalogTool,
   McpDefinition,
   McpDefinitionSource,
   McpDefinitionSummary,
