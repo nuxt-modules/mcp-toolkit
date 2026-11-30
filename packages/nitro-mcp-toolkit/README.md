@@ -437,7 +437,7 @@ Everything specific to this call — as opposed to the request in general — si
 
 | Field            | What it is                                                                                        |
 | ---------------- | ------------------------------------------------------------------------------------------------- |
-| `signal`         | Aborts when the client cancels                                                                    |
+| `signal`         | Aborts when the response stream closes, or a legacy client cancels it within its session          |
 | `era`            | `'modern'` or `'legacy'`, the revision this client negotiated                                     |
 | `notify`         | Push a list-changed or resource-updated event — see [Change notifications](#change-notifications) |
 | `inputResponses` | Answers the client echoed back on a multi-round-trip retry                                        |
