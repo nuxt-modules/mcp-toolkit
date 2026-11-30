@@ -118,3 +118,17 @@ Use `toolResult({ content, structuredContent })` for a full protocol envelope al
 Thrown application errors become `isError` results; numeric HTTP error status and data are included in the public error text. Arguments that fail input validation produce an `isError` result without invoking the handler. Unknown tools and invalid advertised output produce protocol errors. Keep private diagnostics in application logging.
 
 Annotations describe behavior but never grant authorization. Use typed `group`, `tags`, and `scopes` properties; do not hand-build their generated `_meta` entries. For private catalog metadata, use independently authenticated endpoints.
+
+## Agent feedback tool
+
+```ts [server/mcp/tools/submit-feedback.ts]
+import { defineMcpFeedbackTool } from '@nuxtjs/mcp-toolkit/server'
+
+export default defineMcpFeedbackTool({
+  handler: async (feedback, event) => {
+    await createIssue({ title: `[${feedback.kind}] ${feedback.task}`, body: feedback.description })
+  },
+})
+```
+
+`defineMcpFeedbackTool` provides the description and input schema (`task`, `kind`, `impact`, `description`, optional `toolName`); the handler decides where each validated report goes. Returning nothing answers the agent with a short acknowledgement. It accepts `defineMcpTool` metadata except the schemas. Treat reports as untrusted input. See [agent feedback](https://mcp-toolkit.nuxt.dev/1.x/tools/feedback).
