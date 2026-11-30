@@ -35,12 +35,6 @@ const highlights = [
       description: 'text-left',
     }"
   >
-    <template #headline>
-      <span class="font-mono text-xs uppercase tracking-[0.1em] text-primary">
-        04 / Developer experience
-      </span>
-    </template>
-
     <template #title>
       <ChromaText>
         <slot

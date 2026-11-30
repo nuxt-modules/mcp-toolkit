@@ -19,9 +19,6 @@ defineProps<{
     <UContainer class="py-16 sm:py-22">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
         <div class="lg:col-span-7 space-y-3">
-          <span class="font-mono text-xs uppercase tracking-[0.1em] text-primary block">
-            Get started
-          </span>
           <h2 class="text-3xl sm:text-4xl font-normal tracking-tight text-highlighted text-balance">
             <ChromaText>
               <slot

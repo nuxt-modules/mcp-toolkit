@@ -10,10 +10,10 @@ const oauthProviders = [
 ] as const
 
 const runtimes = [
-  { label: 'Cloudflare Workers', icon: 'i-simple-icons-cloudflare' },
   { label: 'Vercel', icon: 'i-simple-icons-vercel' },
-  { label: 'Netlify', icon: 'i-simple-icons-netlify' },
   { label: 'Node.js', icon: 'i-simple-icons-nodedotjs' },
+  { label: 'Cloudflare Workers', icon: 'i-simple-icons-cloudflare' },
+  { label: 'Netlify', icon: 'i-simple-icons-netlify' },
   { label: 'Deno', icon: 'i-simple-icons-deno' },
   { label: 'Bun', icon: 'i-simple-icons-bun' },
 ] as const
@@ -35,12 +35,6 @@ expect(res.structuredContent).toEqual({ total: 42 })`
       description: 'text-left',
     }"
   >
-    <template #headline>
-      <span class="font-mono text-xs uppercase tracking-[0.1em] text-primary">
-        03 / Production architecture
-      </span>
-    </template>
-
     <template #title>
       <ChromaText>
         <slot
@@ -144,11 +138,11 @@ expect(res.structuredContent).toEqual({ total: 42 })`
             <span
               v-for="provider in oauthProviders"
               :key="provider.label"
-              class="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted"
+              class="inline-flex items-center gap-1.5 font-mono text-[11px] text-toned"
             >
               <UIcon
                 :name="provider.icon"
-                class="size-3.5 shrink-0 opacity-80"
+                class="size-3.5 shrink-0 text-highlighted"
               />
               <span>{{ provider.label }}</span>
             </span>
@@ -185,7 +179,7 @@ expect(res.structuredContent).toEqual({ total: 42 })`
           </div>
 
           <p class="text-sm text-muted leading-relaxed">
-            Pause destructive or ambiguous calls to ask for confirmation or missing fields right inside the AI client—no server state held open.
+            Pause a tool call to ask the user for confirmation or missing fields inside their AI client, without holding server state open.
           </p>
 
           <div class="border border-default bg-muted/20 p-4 space-y-3 min-h-[126px] flex flex-col justify-between">
@@ -297,7 +291,7 @@ expect(res.structuredContent).toEqual({ total: 42 })`
           </div>
 
           <p class="text-sm text-muted leading-relaxed">
-            Drive a real MCP client directly against your handler’s <code class="font-mono text-xs text-highlighted">fetch</code> during CI—no dev server, tunnel, or LLM call required.
+            Connect a real MCP client directly to your handler’s <code class="font-mono text-xs text-highlighted">fetch</code> during CI, with no dev server or tunnel needed.
           </p>
 
           <pre class="border border-default bg-muted/20 p-4 font-mono text-xs leading-relaxed text-highlighted overflow-x-auto"><code>{{ vitestSnippet }}</code></pre>
@@ -336,18 +330,18 @@ expect(res.structuredContent).toEqual({ total: 42 })`
           </div>
 
           <p class="text-sm text-muted leading-relaxed">
-            Built on the web-standard <code class="font-mono text-xs text-highlighted">h3-mcp</code> engine for both Nitro 2 and Nitro 3—ready for edge workers without <code class="font-mono text-xs text-highlighted">nodejs_compat</code>.
+            Built on the web-standard <code class="font-mono text-xs text-highlighted">h3-mcp</code> engine for Nitro 2 and Nitro 3. Ready for edge workers without <code class="font-mono text-xs text-highlighted">nodejs_compat</code>.
           </p>
 
           <div class="grid grid-cols-2 sm:grid-cols-3 border-t border-l border-default">
             <div
               v-for="rt in runtimes"
               :key="rt.label"
-              class="flex items-center gap-2.5 border-r border-b border-default bg-muted/15 px-3.5 py-3 text-xs font-medium text-muted hover:text-highlighted hover:bg-muted/35 transition-colors duration-150 motion-reduce:transition-none"
+              class="flex items-center gap-2.5 border-r border-b border-default bg-muted/15 px-3.5 py-3 text-xs font-medium text-toned hover:text-highlighted hover:bg-muted/35 transition-colors duration-150 motion-reduce:transition-none"
             >
               <UIcon
                 :name="rt.icon"
-                class="size-4 shrink-0 opacity-85"
+                class="size-4 shrink-0 text-highlighted"
               />
               <span class="truncate">{{ rt.label }}</span>
             </div>

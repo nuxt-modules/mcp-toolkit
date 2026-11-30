@@ -60,21 +60,6 @@
   animation: lp-beacon 2.4s ease-in-out infinite;
 }
 
-@keyframes lp-wire-enter {
-  from {
-    opacity: 0.35;
-    transform: translateY(3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.lp-wire-enter {
-  animation: lp-wire-enter 180ms ease-out;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chroma-text {
     background-position: 0% 0 !important;
@@ -83,8 +68,7 @@
     transition: none !important;
   }
 
-  .lp-beacon,
-  .lp-wire-enter {
+  .lp-beacon {
     animation: none !important;
   }
 }
