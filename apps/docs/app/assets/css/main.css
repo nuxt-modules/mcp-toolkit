@@ -11,8 +11,8 @@
   color-scheme: dark;
 }
 
-/* Clip horizontal overflow without breaking position: sticky; keep sideways trackpad swipe navigation working. */
-html,
+/* Clip horizontal overflow without breaking position: sticky; keep sideways trackpad swipe navigation working.
+   Body only: on html it stops the scroll lock's body overflow reaching the viewport, scrolling the sticky header away. */
 body {
   overflow-x: clip;
 }
