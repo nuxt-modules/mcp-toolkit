@@ -8,12 +8,14 @@ export const DOCS_VERSIONS = [
     branch: 'v1',
     /** Content collection holding them; only the branch this site deploys from may use Docus' `docs`. */
     collection: 'docs_1x',
+    /** Content collection holding the agent skills from the branch's `apps/docs/skills`. */
+    skillsCollection: 'skills_1x',
     /** npm dist-tag of `@nuxtjs/mcp-toolkit` this version documents. */
     distTag: 'beta',
     /** Not released yet: reachable, but kept out of search engines and the sitemap. */
     prerelease: true,
   },
-  { slug: '0.x', label: 'v0.x', branch: 'main', collection: 'docs', distTag: 'latest', prerelease: false },
+  { slug: '0.x', label: 'v0.x', branch: 'main', collection: 'docs', skillsCollection: 'skills_0x', distTag: 'latest', prerelease: false },
 ] as const
 
 export type DocsVersion = typeof DOCS_VERSIONS[number]

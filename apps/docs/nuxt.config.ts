@@ -191,12 +191,20 @@ export default defineNuxtConfig({
   },
 
   nitro: {
+    prerender: {
+      routes: DOCS_VERSIONS.flatMap(version => [`/${version.slug}/llms-full.txt`, `/${version.slug}/.well-known/skills/index.json`]),
+    },
     externals: {
       // Vercel serverless bundles externalize unhead but fail to trace dist/server.mjs.
       // Docus needs `ai` v7 and nuxt-studio needs v6; only one can be hoisted as an external, so bundle each.
       inline: ['minimark', 'unhead', '@unhead/vue', '@unhead/dom', '@unhead/schema', 'ai/', '@ai-sdk/'],
     },
   },
+
+  serverHandlers: DOCS_VERSIONS.flatMap(version => [
+    { route: `/${version.slug}/llms-full.txt`, handler: '~~/server/handlers/versioned-llms-full.ts' },
+    { route: `/${version.slug}/.well-known/skills/**`, handler: '~~/server/handlers/versioned-skills.ts' },
+  ]),
 
   hooks: {
     // Pages link to each other without a version (`/tools/overview`); point those links at the page's
@@ -209,6 +217,11 @@ export default defineNuxtConfig({
       prefixLinks(content.body, version.slug)
       prefixLinks(content.links, version.slug)
     },
+  },
+
+  // Skill files end in `.md`; keep them out of the markdown-twin negotiation so the skills handler serves them.
+  agentDiscovery: {
+    excludePrefixes: { extend: DOCS_VERSIONS.map(version => `/${version.slug}/.well-known/`) },
   },
 
   icon: {
