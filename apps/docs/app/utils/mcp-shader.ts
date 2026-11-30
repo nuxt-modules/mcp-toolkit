@@ -59,6 +59,7 @@ export function startMcpShader(
             aspect: canvasSurface.size[0] / canvasSurface.size[1],
             mouse: [0.5, 0.5],
             mouseStrength: 0,
+            resolution: [canvasSurface.size[0], canvasSurface.size[1]],
           },
         },
       })
@@ -81,7 +82,7 @@ export function startMcpShader(
       }
 
       canvasSurface.onResize(({ width, height }) => {
-        slipstream.set({ params: { aspect: width / height } })
+        slipstream.set({ params: { aspect: width / height, resolution: [width, height] } })
         redraw()
       })
 
