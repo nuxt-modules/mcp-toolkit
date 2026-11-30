@@ -65,6 +65,7 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@nuxt/devtools-kit": "^3.4.4",
     "@nuxt/kit": "^4.6.4",
     "nitro-mcp-toolkit": "workspace:^",
     "pathe": "^2.0.3"
