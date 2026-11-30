@@ -45,22 +45,6 @@
   );
 }
 
-.lp-dot-grid {
-  background-image: radial-gradient(circle, color-mix(in oklab, var(--ui-border-accented) 70%, transparent) 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-
-@keyframes lp-flow-dash {
-  to {
-    stroke-dashoffset: -28;
-  }
-}
-
-.lp-flow-line {
-  stroke-dasharray: 4 10;
-  animation: lp-flow-dash 1.8s linear infinite;
-}
-
 @keyframes lp-beacon {
   0%, 100% {
     opacity: 1;
@@ -76,6 +60,27 @@
   animation: lp-beacon 2.4s ease-in-out infinite;
 }
 
+@keyframes lp-packet-sweep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(350%);
+    opacity: 0;
+  }
+}
+
+.lp-packet-sweep {
+  animation: lp-packet-sweep 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chroma-text {
     background-position: 0% 0 !important;
@@ -84,8 +89,8 @@
     transition: none !important;
   }
 
-  .lp-flow-line,
-  .lp-beacon {
+  .lp-beacon,
+  .lp-packet-sweep {
     animation: none !important;
   }
 }

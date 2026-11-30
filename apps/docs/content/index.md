@@ -27,6 +27,9 @@ Expose your Nuxt app to any AI
 Build typed Model Context Protocol (MCP) servers on Nitro 2 and 3. Drop tools, resources, and prompts into `server/mcp`, isolate multiple servers, and protect private endpoints with OAuth 2.1.
 ::
 
+::landing-clients
+::
+
 ::landing-code
 #title
 Write TypeScript, ship an MCP server
@@ -142,6 +145,14 @@ Write standard TypeScript files in your Nuxt app—the toolkit handles discovery
 :landing-feature-item{description="List tools, run arguments, and inspect responses straight from Nuxt DevTools without leaving your app." icon="i-lucide-terminal" title="Built-in DevTools Inspector" to="/1.x/getting-started/inspector"}
 
 :landing-feature-item{description="Drive a real MCP client against your handlers in memory during CI with Vitest—no extra server or tunnel required." icon="i-lucide-flask-conical" title="Test like any route" to="/1.x/advanced/testing"}
+
+:landing-feature-item{description="Ask users for confirmation, missing fields, or sign-in mid-tool call—right inside their AI client." icon="i-lucide-message-square-plus" title="Interactive user input" to="/1.x/advanced/elicitation"}
+
+:landing-feature-item{description="Stream step-by-step progress back to the client while long-running tools fetch data or run jobs." icon="i-lucide-activity" title="Live progress updates" to="/1.x/advanced/notifications-progress"}
+
+:landing-feature-item{description="Read the signed-in user, headers, and Nitro cached functions directly inside every tool handler." icon="i-lucide-zap" title="Request context & caching" to="/1.x/advanced/request-context"}
+
+:landing-feature-item{description="Share MCP definitions across monorepo layers, and install Agent Skills so coding agents write tools with you." icon="i-lucide-sparkles" title="Nuxt Layers & Agent Skills" to="/1.x/getting-started/agent-skills"}
 ::
 
 ::landing-dev-tools
