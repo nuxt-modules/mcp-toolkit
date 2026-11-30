@@ -36,7 +36,7 @@
     },
     "nitro-mcp-toolkit-playground#dev:prepare": {
       "dependsOn": ["nitro-mcp-toolkit#build"],
-      "outputs": ["node_modules/.nitro/**"]
+      "outputs": []
     },
     "nitro-mcp-toolkit-playground#dev": {
       "dependsOn": ["nitro-mcp-toolkit#dev:prepare"],

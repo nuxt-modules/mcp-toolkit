@@ -1,10 +1,10 @@
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join, normalize } from 'pathe'
-import { build, createNitro } from 'nitropack/core'
+import { build, createNitro, writeTypes } from 'nitropack/core'
 import type { Nitro } from 'nitropack/types'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -384,4 +384,34 @@ export default defineNitroPlugin(app => {
       })
     },
   )
+})
+
+// Nitro 3 release candidates generate no types, so only Nitro 2 hosts type the extra names.
+describe('Nitro 2 generated types', () => {
+  it("declares each extra export name next to Nitro's own types", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'nitro2-mcp-types-')))
+    const typed = await createNitro({
+      rootDir: root,
+      dev: false,
+      preset: 'node-listener',
+      modules: [mcp(), mcp({ route: '/admin/mcp', dir: 'server/mcp-admin' })],
+    })
+
+    try {
+      await writeTypes(typed)
+      const dir = join(typed.options.buildDir, 'types')
+
+      await vi.waitFor(async () => {
+        expect(await readFile(join(dir, 'mcp-servers.d.ts'), 'utf8')).toContain(
+          'export const adminMcp: McpHandler',
+        )
+        expect(await readFile(join(dir, 'nitro.d.ts'), 'utf8')).toContain(
+          '/// <reference path="./mcp-servers.d.ts" />',
+        )
+      })
+    } finally {
+      await typed.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

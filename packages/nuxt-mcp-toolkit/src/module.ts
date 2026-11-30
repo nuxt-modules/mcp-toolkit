@@ -66,7 +66,8 @@ export default defineNuxtModule<ModuleOptions>({
       }
     })
 
-    nuxt.hook('nitro:config', (config) => {
+    // Nuxt types this config for Nitro 2; with Nitro 3 the same array holds Nitro 3 modules.
+    nuxt.hook('nitro:config', (config: { modules?: unknown[] }) => {
       config.modules ??= []
       config.modules.push(...instances)
     })

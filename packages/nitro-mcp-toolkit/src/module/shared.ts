@@ -17,7 +17,7 @@ import {
 } from './template.ts'
 import { watchDefinitions } from './watch.ts'
 import type { McpModuleOptions } from './options.ts'
-import type { McpNitro } from './nitro.ts'
+import type { McpNitro, McpNitroHost } from './nitro.ts'
 
 const AS_METADATA = '/.well-known/oauth-authorization-server'
 
@@ -39,7 +39,7 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
 
   return {
     name: `mcp:${slug}`,
-    setup(nitro: McpNitro) {
+    setup(nitro: McpNitro, host: McpNitroHost) {
       const registryId = `#mcp/${slug}/registry`
       const handlerId = `#mcp/${slug}/handler`
       const oauthId = `#mcp/${slug}/oauth`
@@ -90,7 +90,7 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
           ...(pluginsPath ? { pluginsPath } : {}),
         })
       }
-      registerServer(nitro, { route, slug, handlerId })
+      registerServer(nitro, { route, slug, handlerId }, host.onTypes)
 
       const mount = (id: string) => {
         if (!nitro2) return id
@@ -148,7 +148,7 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
       reportDefinitions(nitro, route, definitionsDir, include)
 
       if (nitro.options.dev) {
-        for (const root of definitionsDir) watchDefinitions(nitro, root)
+        for (const root of definitionsDir) watchDefinitions(nitro, root, host.reload)
       }
     },
   }

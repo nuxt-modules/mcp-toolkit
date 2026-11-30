@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'pathe'
 import { renderServers, renderServerTypes } from './template.ts'
-import type { McpNitro as Nitro } from './nitro.ts'
+import type { McpNitro as Nitro, McpNitroHost } from './nitro.ts'
 
 export const SERVERS_SPECIFIER = 'nitro-mcp-toolkit/servers'
 
@@ -33,8 +33,10 @@ export function exportName(slug: string): string {
 }
 
 function typesDir(nitro: Nitro): string {
-  const generated = nitro.options.typescript.generatedTypesDir
-  return generated ? join(nitro.options.rootDir, generated) : join(nitro.options.buildDir, 'types')
+  const { typescript } = nitro.options
+  return 'generatedTypesDir' in typescript && typeof typescript.generatedTypesDir === 'string'
+    ? join(nitro.options.rootDir, typescript.generatedTypesDir)
+    : join(nitro.options.buildDir, 'types')
 }
 
 async function writeServerTypes(nitro: Nitro): Promise<void> {
@@ -89,6 +91,7 @@ function schedulePatch(nitro: Nitro, attempt = 0): void {
 export function registerServer(
   nitro: Nitro,
   instance: Omit<McpServerInstance, 'exportName'>,
+  onTypes: McpNitroHost['onTypes'],
 ): McpServerInstance {
   const name = exportName(instance.slug)
   const list = instances.get(nitro) ?? []
@@ -113,7 +116,7 @@ export function registerServer(
       const timer = pendingPatch.get(nitro)
       if (timer !== undefined) clearTimeout(timer)
     })
-    nitro.hooks.hook('types:extend', async () => {
+    onTypes?.(async () => {
       await writeServerTypes(nitro)
       schedulePatch(nitro)
     })

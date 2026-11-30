@@ -61,6 +61,8 @@ console.log('Base package loaded and served a bearer-only endpoint without Bette
     '--no-fund',
     `nitro@${metadata.devDependencies.nitro}`,
     `nitropack@${metadata.devDependencies.nitropack}`,
+    // Nitro 3 release candidates ship no bundler; apps install one.
+    `rolldown@${metadata.devDependencies.rolldown}`,
   ])
 
   await cp(join(root, 'apps/nitro-playground'), join(temporary, 'playground'), {
