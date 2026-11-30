@@ -2,6 +2,7 @@ import { expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import { canRequestInput, createMcpHandler, defineMcpTool, defineRequestState, getElicitedContent, getInputResponses, getMissingInputs, getSupportedInputs, inputRequired, mcpElicit } from '@nuxtjs/mcp-toolkit/server'
 import type { McpEvent } from '@nuxtjs/mcp-toolkit/server'
+import { sdkEngine } from 'nitro-mcp-toolkit/engines/sdk'
 import type { McpFetchHandler } from 'nitro-mcp-toolkit/testing'
 import type { H3Event } from 'h3/generic'
 
@@ -67,4 +68,9 @@ it('accepts MCP events in the engine continuation helpers in a Nitro 2 host', ()
 
 it('accepts a composed Nuxt handler in the shared test client', () => {
   expectTypeOf(createMcpHandler()).toExtend<McpFetchHandler>()
+})
+
+it('accepts another engine in the Nuxt createMcpHandler', () => {
+  const handler = createMcpHandler({ name: 'sdk' }, { engine: sdkEngine })
+  expectTypeOf(handler.definitions).toEqualTypeOf(createMcpHandler().definitions)
 })
