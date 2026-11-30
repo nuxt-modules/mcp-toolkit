@@ -29,18 +29,11 @@ body {
 }
 
 .chroma-text {
-  /* Both ends stay solid so headings remain legible before hydration, on print, and under reduced motion. */
-  background-image: linear-gradient(
-    90deg,
-    #09090b 0%,
-    #09090b 36%,
-    #00dc82 47%,
-    #36e4da 53%,
-    #09090b 64%,
-    #09090b 100%
-  );
+  /* Text starts on the transparent tail and is revealed by the emerald/cyan sweep as ChromaText animates to 0%. */
+  background-image: linear-gradient(90deg, #000000 0, #000000 33.33%, #00DC82 45%, #36E4DA 55%, #00DC82 60%, transparent 66.67%, transparent);
   background-size: 300% 100%;
-  background-position: 0% 0;
+  background-position: 100% 0;
+  will-change: background-position;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -48,15 +41,7 @@ body {
 }
 
 .dark .chroma-text {
-  background-image: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #ffffff 36%,
-    #00dc82 47%,
-    #36e4da 53%,
-    #ffffff 64%,
-    #ffffff 100%
-  );
+  background-image: linear-gradient(90deg, #ffffff 0, #ffffff 33.33%, #00DC82 45%, #36E4DA 55%, #00DC82 60%, transparent 66.67%, transparent);
 }
 
 @keyframes lp-beacon {

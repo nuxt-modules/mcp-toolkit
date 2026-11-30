@@ -23,6 +23,7 @@ uniform float u_theme;
 uniform float u_aspect;
 uniform vec2 u_mouse;
 uniform float u_mouseStrength;
+uniform vec2 u_res;
 
 vec4 permute(vec4 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
 vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
@@ -155,6 +156,9 @@ vec2 mcpField(vec2 s, float aspect) {
   return vec2((best - 0.85) * (0.46 / 24.0), bestS);
 }
 
+float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+float bayer8(vec2 a) { return (bayer2(0.25 * a) * 0.25 + bayer2(0.5 * a)) * 0.25 + bayer2(a); }
+
 float hashNoise(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
 }
@@ -214,6 +218,21 @@ void main() {
 
   float edge = smoothstep(0.24, 0.54, uv.x) * smoothstep(1.0, 0.88, uv.x)
     * smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.78, uv.y);
+
+  if (u_theme < 0.5) {
+    float cellPx = max(2.0, floor(u_res.y / 260.0 + 0.5));
+    vec2 cellId = floor(floor(uv * u_res) / cellPx);
+    float stream = smoothstep(0.06, 1.0, clamp(glow, 0.0, 1.0) * edge * u_fade) * 0.62;
+    float packet = exp(-pow((mcp.y - fract(t * 0.25)) * 7.0, 2.0));
+    float body = smoothstep(0.006, -0.006, od);
+    float v = clamp(max(stream, body * (0.72 + 0.25 * packet) * u_fade), 0.0, 1.0);
+    float hue = clamp((uv.x - 0.3) * 1.6, 0.0, 1.0);
+    vec3 ink = mix(vec3(0.0, 0.80, 0.49), vec3(0.13, 0.80, 0.76), hue);
+    vec3 dotRgb = mix(mix(ink, vec3(1.0), 0.45), ink, smoothstep(0.15, 0.7, v));
+    float dotA = step(bayer8(cellId) + 0.004, v);
+    fragColor = vec4(dotRgb * dotA, dotA);
+    return;
+  }
 
   float a = clamp(glow, 0.0, 1.0) * edge * u_fade;
   a *= mix(0.76, 1.0, u_theme);
@@ -299,6 +318,7 @@ export function startMcpShaderGl(
   const uAspect = gl.getUniformLocation(program, 'u_aspect')
   const uMouse = gl.getUniformLocation(program, 'u_mouse')
   const uMouseStrength = gl.getUniformLocation(program, 'u_mouseStrength')
+  const uRes = gl.getUniformLocation(program, 'u_res')
 
   const syncSize = () => {
     const rect = canvas.getBoundingClientRect()
@@ -331,6 +351,7 @@ export function startMcpShaderGl(
     gl.uniform1f(uAspect, aspect)
     gl.uniform2f(uMouse, mouseX, mouseY)
     gl.uniform1f(uMouseStrength, mouseStrength)
+    gl.uniform2f(uRes, canvas.width, canvas.height)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 

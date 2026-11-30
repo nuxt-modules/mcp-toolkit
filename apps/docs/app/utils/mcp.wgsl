@@ -15,6 +15,7 @@ struct Params {
   aspect: f32,        // canvas width / height
   mouse: vec2f,       // pointer position in canvas UV
   mouseStrength: f32, // eased pointer presence 0..1
+  resolution: vec2f,  // canvas size in device pixels
 }
 @group(0) @binding(0) var<uniform> params: Params;
 
@@ -29,6 +30,15 @@ fn ramp(t: f32, theme: f32) -> vec3f {
   let col = mix(d, mint, smoothstep(0.84, 1.0, t));
   // Deepen slightly in light mode so the ribbons read crisply on pure white
   return col * mix(0.76, 1.0, theme);
+}
+
+// Ordered 8x8 Bayer threshold in [0, 1) for an integer cell.
+fn bayer2(a: vec2f) -> f32 {
+  let b = floor(a);
+  return fract(b.x / 2.0 + b.y * b.y * 0.75);
+}
+fn bayer8(a: vec2f) -> f32 {
+  return (bayer2(0.25 * a) * 0.25 + bayer2(0.5 * a)) * 0.25 + bayer2(a);
 }
 
 // One family of stream lines. Gaussian core + soft halo keep lines luminous
@@ -174,6 +184,23 @@ fn mcpField(s: vec2f, aspect: f32) -> vec2f {
   // Fade canvas edges so the stream dissolves cleanly into the hero without clipping text.
   let edge = smoothstep(0.24, 0.54, uv.x) * smoothstep(1.0, 0.88, uv.x)
     * smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.78, uv.y);
+
+  // Light mode: stream and mark become one ordered-dither field of light emerald-cyan dots on a
+  // fixed device-pixel grid. The mark is a denser region of the same dots, so it blends into the
+  // flow, and the current packet thickens the dots as it rides the wire.
+  if (params.theme < 0.5) {
+    let cellPx = max(2.0, floor(params.resolution.y / 260.0 + 0.5));
+    let cellId = floor(floor(uv * params.resolution) / cellPx);
+    let stream = smoothstep(0.06, 1.0, clamp(glow, 0.0, 1.0) * edge * params.fade) * 0.62;
+    let packet = exp(-pow((mcp.y - fract(t * 0.25)) * 7.0, 2.0));
+    let body = smoothstep(0.006, -0.006, od);
+    let v = clamp(max(stream, body * (0.72 + 0.25 * packet) * params.fade), 0.0, 1.0);
+    let hue = clamp((uv.x - 0.3) * 1.6, 0.0, 1.0);
+    let ink = mix(vec3f(0.0, 0.80, 0.49), vec3f(0.13, 0.80, 0.76), hue);
+    let dotRgb = mix(mix(ink, vec3f(1.0), 0.45), ink, smoothstep(0.15, 0.7, v));
+    let dotA = step(bayer8(cellId) + 0.004, v);
+    return vec4f(dotRgb * dotA, dotA);
+  }
 
   var a = clamp(glow, 0.0, 1.0) * edge * params.fade;
   a *= mix(0.76, 1.0, params.theme);
