@@ -90,7 +90,6 @@ defineMcpHandler({
   description?: string            // serverInfo description shown by clients
   instructions?: string           // System-prompt guidance for LLMs
   icons?: McpIcon[]               // Server icons in client UIs
-  route?: string                  // Custom mount path (defaults to /mcp/<name>)
   browserRedirect?: string        // Where to redirect browser GETs
   middleware?: McpMiddleware      // Request-time auth/logging/etc.
   tools?: ToolDef[] | ((event) => ToolDef[] | Promise<ToolDef[]>)

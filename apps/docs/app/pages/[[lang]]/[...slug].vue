@@ -14,6 +14,7 @@ const { isOpen } = useAssistant()
 const appConfig = useAppConfig()
 const navigation = inject<Ref<ContentNavigationItem[]>>('navigation')
 const { version } = useDocsVersion()
+const beta = DOCS_VERSIONS.find(v => v.prerelease)
 
 const [{ data: page }, { data: surround }] = await Promise.all([
   useAsyncData(kebabCase(route.path), () => queryCollection(version.value.collection).path(route.path).first()),
@@ -105,10 +106,34 @@ const editLink = computed(() => {
       color="warning"
       variant="subtle"
       class="mt-6"
-      :title="`You are reading the ${version.label} beta documentation.`"
-      :description="`Install it with @nuxtjs/mcp-toolkit@${version.distTag}. The stable release is documented in ${DEFAULT_DOCS_VERSION.label}.`"
-      :actions="[{ label: `Go to ${DEFAULT_DOCS_VERSION.label}`, to: `/${DEFAULT_DOCS_VERSION.slug}`, color: 'neutral', variant: 'outline' }]"
-    />
+      :ui="{ title: 'font-normal' }"
+    >
+      <template #title>
+        <span class="font-medium">{{ version.label }} is in beta.</span>
+        APIs may still change before the stable release.
+        <ULink
+          :to="`/${DEFAULT_DOCS_VERSION.slug}`"
+          class="font-medium underline underline-offset-3 decoration-1"
+        >Read the stable {{ DEFAULT_DOCS_VERSION.label }} docs</ULink>
+      </template>
+    </UAlert>
+    <UAlert
+      v-else-if="beta"
+      icon="i-lucide-sparkles"
+      color="neutral"
+      variant="subtle"
+      class="mt-6"
+      :ui="{ title: 'font-normal' }"
+    >
+      <template #title>
+        <span class="font-medium">{{ beta.label }} beta is available.</span>
+        {{ version.label }} stays the stable release while {{ beta.label }} may still change.
+        <ULink
+          :to="`/${beta.slug}`"
+          class="font-medium underline underline-offset-3 decoration-1"
+        >Try the {{ beta.label }} beta</ULink>
+      </template>
+    </UAlert>
 
     <UPageBody>
       <ContentRenderer

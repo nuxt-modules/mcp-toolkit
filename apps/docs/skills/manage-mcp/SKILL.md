@@ -200,10 +200,10 @@ export default defineMcpTool({
 
 ```typescript
 export default defineMcpTool({
-  cache: '5m',  // also accepts `Number` of ms or full Nitro cache options
+  cache: '5m',  // also accepts a number of seconds or full Nitro cache options
   description: 'Fetch weather (cached)',
   inputSchema: { city: z.string() },
-  handler: async ({ city }) => $fetch(`/api/weather?city=${city}`),
+  handler: async ({ city }) => $fetch('/api/weather', { query: { city } }),
 })
 ```
 
@@ -791,7 +791,6 @@ Wrap every tool exposed by a handler into a single `code` tool. The LLM writes J
 export default defineMcpHandler({
   experimental_codeMode: {
     progressive: true,
-    memoryLimit: 128,        // MB
     cpuTimeLimitMs: 5000,
     maxToolCalls: 20,
   },
@@ -881,7 +880,7 @@ Should return a JSON-RPC response. If `404`, check `mcp.enabled !== false` and `
 
 ### `useEvent()` / `useMcpServer()` / `useMcpSession()` throws "no async context"
 
-Add `nitro.experimental.asyncContext: true` to `nuxt.config.ts`. These composables read the current event from Nitro's async-local storage, which only works when `asyncContext` is on (default since Nuxt 3.8+).
+Add `nitro.experimental.asyncContext: true` to `nuxt.config.ts`. These composables read the current event from Nitro's async-local storage, which only works when `asyncContext` is on.
 
 If your IDE / `vue-tsc` infers `Promise<…>` for one of these (a known auto-import quirk), `await` the call defensively — runtime works either way: `const mcp = await useMcpServer()`.
 
@@ -991,7 +990,9 @@ export default defineNuxtConfig({
 })
 ```
 
-### Server-Side API (auto-imported)
+### Server-Side API
+
+Auto-imported unless marked otherwise; everything is also exported from `@nuxtjs/mcp-toolkit/server`.
 
 | Helper | Purpose |
 | --- | --- |
@@ -1007,8 +1008,8 @@ export default defineNuxtConfig({
 | `useMcpElicitation()` | Form / URL / confirm prompts to the client. |
 | `useMcpApp<T>()` (in MCP App SFCs) | Reactive `data` + `callTool` / `sendPrompt` bridge. |
 | `listMcpTools` / `listMcpResources` / `listMcpPrompts` / `listMcpDefinitions` | JSON-friendly summaries (catalog endpoints). |
-| `getMcpTools` / `getMcpResources` / `getMcpPrompts` | Raw definitions (feed back into a handler). |
-| `getSdkServer` | Reach the low-level SDK `Server` from an `McpServer` (advanced). |
+| `getMcpTools` / `getMcpResources` / `getMcpPrompts` | Raw definitions (feed back into a handler). Import from `@nuxtjs/mcp-toolkit/server`. |
+| `getSdkServer` | Reach the low-level SDK `Server` from an `McpServer` (advanced). Import from `@nuxtjs/mcp-toolkit/server`. |
 
 ### Nitro Hooks
 
