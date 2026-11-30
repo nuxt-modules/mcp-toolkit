@@ -1,3 +1,4 @@
+import { wgslVitePlugin } from '@vgpu/wgsl/loader-vite'
 import { DEFAULT_DOCS_VERSION, DOCS_VERSIONS, getDocsVersion, type DocsVersion } from './shared/utils/versions'
 
 // Top-level sections of the unprefixed URLs that predate versioning, and the 0.x pages that replaced older paths.
@@ -205,6 +206,10 @@ export default defineNuxtConfig({
     { route: `/${version.slug}/llms-full.txt`, handler: '~~/server/handlers/versioned-llms-full.ts' },
     { route: `/${version.slug}/.well-known/skills/**`, handler: '~~/server/handlers/versioned-skills.ts' },
   ]),
+
+  vite: {
+    plugins: [wgslVitePlugin()],
+  },
 
   hooks: {
     // Pages link to each other without a version (`/tools/overview`); point those links at the page's

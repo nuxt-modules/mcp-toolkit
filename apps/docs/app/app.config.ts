@@ -64,6 +64,11 @@ export default defineAppConfig({
         highlightVariant: 'circuit',
       },
     },
+    pageAside: {
+      slots: {
+        root: 'lg:self-start',
+      },
+    },
     contentSurround: {
       variants: {
         direction: {
