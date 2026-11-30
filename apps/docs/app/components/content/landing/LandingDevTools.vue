@@ -37,7 +37,9 @@ defineProps<{
         :light="lightImage"
         :dark="darkImage"
         :alt="imageAlt"
-        class="w-full h-auto block grayscale"
+        :width="2660"
+        :height="1494"
+        class="w-full h-auto aspect-[2660/1494] block grayscale"
       />
 
       <div

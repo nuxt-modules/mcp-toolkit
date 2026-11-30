@@ -27,9 +27,6 @@ Expose your Nuxt app to any AI
 Build typed Model Context Protocol (MCP) servers on Nitro 2 and 3. Drop tools, resources, and prompts into `server/mcp`, isolate multiple servers, and protect private endpoints with OAuth 2.1.
 ::
 
-::landing-clients
-::
-
 ::landing-code
 #title
 Write TypeScript, ship an MCP server
