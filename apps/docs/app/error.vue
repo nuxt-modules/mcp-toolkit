@@ -31,18 +31,31 @@ useSeoMeta({
 const navigation = await useVersionNavigation()
 
 provide('navigation', navigation)
+
+const { subNavigationMode } = useSubNavigation(navigation)
 </script>
 
 <template>
   <UApp :locale="nuxtUiLocale">
-    <AppHeader />
+    <div :class="{ 'docus-sub-header': subNavigationMode === 'header' }">
+      <AppHeader />
 
-    <UError :error="localizedError" />
+      <UError :error="localizedError" />
 
-    <LazyAppFooter hydrate-on-visible />
+      <LazyAppFooter hydrate-on-visible />
+    </div>
 
     <ClientOnly>
       <AppSearch :navigation="navigation" />
     </ClientOnly>
   </UApp>
 </template>
+
+<style>
+@media (min-width: 1024px) {
+  .docus-sub-header {
+    /* 64px base header + 48px sub-navigation bar */
+    --ui-header-height: 112px;
+  }
+}
+</style>
