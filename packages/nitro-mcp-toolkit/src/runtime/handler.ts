@@ -12,7 +12,8 @@ import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims } from './oauth.ts'
 import type { McpNotifier } from './context.ts'
-import type { McpToolCallListener } from './tool.ts'
+import { catalogMark, finish, notifyAuth, observeAdded, start, subjectOf } from './observe.ts'
+import type { McpObserver, McpRequestEnd, McpRequestInfo } from './observe.ts'
 import type {
   McpCatalog,
   McpCatalogTool,
@@ -112,20 +113,21 @@ export interface McpHandlerOptions {
    */
   origin?: false | McpOriginOptions
   /**
-   * Called once per tool call that settles into a result, with its duration.
-   * An error it throws reaches the client.
+   * Watch requests, definition calls and auth decisions. Observers work the
+   * same on every engine; an error one throws is logged, never sent to the client.
    *
    * @example
    * ```ts
    * createMcpHandler({
    *   tools,
-   *   onToolCall: ({ name, result, durationMs }) => {
-   *     metric('mcp.tool.duration_ms', durationMs, { toolName: name, outcome: result.isError ? 'error' : 'success' })
-   *   },
+   *   observers: [defineMcpObserver({
+   *     name: 'metrics',
+   *     operation: (op) => ({ end: ({ outcome, durationMs }) => record(op.name, outcome, durationMs) }),
+   *   })],
    * })
    * ```
    */
-  onToolCall?: McpToolCallListener
+  observers?: readonly McpObserver[]
 }
 
 /**
@@ -180,6 +182,59 @@ function resolveOrigin(origin: McpHandlerOptions['origin']): McpEngineSpec['orig
   if (origin === false) return false
 
   return { ...origin, validate: origin?.validate ?? sameLoopbackOrigin }
+}
+
+function observeAuthentication(
+  validate: NonNullable<McpAuthOptions['validate']>,
+  observers: readonly McpObserver[],
+): NonNullable<McpAuthOptions['validate']> {
+  return async (credentials, event) => {
+    const granted = await validate(credentials, event)
+    notifyAuth(observers, {
+      stage: 'authenticate',
+      outcome: granted ? 'granted' : 'denied',
+      event,
+      scheme: credentials.scheme,
+      subject: subjectOf(event),
+    })
+    return granted
+  }
+}
+
+function rejection(status: number, event: H3Event): McpRequestEnd['rejected'] {
+  if (status === 401) return 'unauthenticated'
+  if (status === 403 && !insufficientScope.has(event)) return 'forbidden'
+  if (status === 400 && event.req.headers.has('x-mcp-tools')) return 'unknown-tools'
+  return undefined
+}
+
+/** Pass a stream through, calling `done` once when it ends, fails or is cancelled. */
+function onClose(body: ReadableStream<Uint8Array>, done: () => void): ReadableStream<Uint8Array> {
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    done()
+  }
+  const reader = body.getReader()
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done: finished, value } = await reader.read()
+        if (finished) {
+          close()
+          controller.close()
+        } else controller.enqueue(value)
+      } catch (error) {
+        close()
+        controller.error(error)
+      }
+    },
+    cancel(reason) {
+      close()
+      return reader.cancel(reason)
+    },
+  })
 }
 
 /**
@@ -262,14 +317,18 @@ export function serveWithEngine<Plugins>(
     auth: configuredAuth,
     oauth,
     authorize,
-    onToolCall,
+    observers = [],
   } = options
 
   if (oauth !== undefined) assertMcpOAuth(oauth)
   if (oauth !== undefined && configuredAuth !== undefined)
     throw new TypeError('MCP auth and oauth cannot both be configured.')
   if (authorize && !oauth) throw new TypeError('MCP authorize requires OAuth.')
-  const authentication = oauth?.auth ?? configuredAuth
+  const configured = oauth?.auth ?? configuredAuth
+  const authentication =
+    observers.length && configured && configured.validate
+      ? { ...configured, validate: observeAuthentication(configured.validate, observers) }
+      : configured
   const auth =
     authorize && authentication
       ? {
@@ -282,8 +341,14 @@ export function serveWithEngine<Plugins>(
               return false
             const identity = event.context.oauth
             if (!identity || typeof identity.sub !== 'string' || !identity.sub) return false
-            if (!(await authorize({ ...identity, sub: identity.sub }, event)))
-              throw new AccessDenied()
+            const granted = await authorize({ ...identity, sub: identity.sub }, event)
+            notifyAuth(observers, {
+              stage: 'authorize',
+              outcome: granted ? 'granted' : 'denied',
+              event,
+              subject: identity.sub,
+            })
+            if (!granted) throw new AccessDenied()
             return true
           },
         }
@@ -301,7 +366,14 @@ export function serveWithEngine<Plugins>(
   const catalog: McpCatalog = { tools: [], resources: [], resourceTemplates: [], prompts: [] }
 
   for (const { definition, identity } of registrations) {
-    definition[buildDefinition](identity, catalog, notify, onToolCall)
+    const mark = observers.length ? catalogMark(catalog) : undefined
+    definition[buildDefinition](identity, catalog, notify)
+    if (mark)
+      observeAdded(catalog, mark, observers, {
+        name: identity.name,
+        group: identity.group,
+        tags: definition.tags,
+      })
   }
 
   const toolNames = new Set(catalog.tools.map((tool) => tool.name))
@@ -361,7 +433,7 @@ export function serveWithEngine<Plugins>(
     return handler.handle(event)
   }
 
-  const run = async (event: H3Event): Promise<Response> => {
+  const answer = async (event: H3Event): Promise<Response> => {
     let response: Response
     try {
       response = await execute(event)
@@ -371,6 +443,45 @@ export function serveWithEngine<Plugins>(
     }
     return oauth ? withOAuthChallenge(response, event, oauth) : response
   }
+
+  const run = observers.some((observer) => observer.request)
+    ? async (event: H3Event): Promise<Response> => {
+        const startedAt = performance.now()
+        const info: McpRequestInfo = {
+          event,
+          server: name,
+          method: event.req.headers.get('mcp-method') ?? undefined,
+          startedAt,
+        }
+        const scopes = start(observers, (observer) => observer.request, info)
+        const end = (fields: Omit<McpRequestEnd, 'durationMs'>) =>
+          finish(scopes, { ...fields, durationMs: performance.now() - startedAt })
+        let response: Response
+        try {
+          response = await answer(event)
+        } catch (error) {
+          end({ status: 500, error })
+          throw error
+        }
+        const rejected = rejection(response.status, event)
+        const fields = { status: response.status, ...(rejected ? { rejected } : {}) }
+        if (
+          !response.body ||
+          !response.headers.get('content-type')?.includes('text/event-stream')
+        ) {
+          end(fields)
+          return response
+        }
+        return new Response(
+          onClose(response.body, () => end(fields)),
+          {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          },
+        )
+      }
+    : answer
 
   return Object.assign(run, {
     ...(oauth ? { oauth } : {}),

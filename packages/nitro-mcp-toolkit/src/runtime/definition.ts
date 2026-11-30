@@ -13,7 +13,6 @@ import type {
   ToolAnnotations,
 } from 'h3-mcp'
 import type { McpNotifier } from './context.ts'
-import type { McpToolCallListener } from './tool.ts'
 
 interface McpCatalogEntry {
   name: string
@@ -25,7 +24,7 @@ interface McpCatalogEntry {
 
 /**
  * A tool as an engine serves it. `call` already checks scopes, coerces the
- * handler's return and reports `onToolCall`; the engine validates `args`
+ * handler's return and reports to observers; the engine validates `args`
  * against `inputSchema` and the result against `outputSchema`.
  *
  * @experimental Part of the engine contract.
@@ -94,7 +93,6 @@ export type McpDefinitionBuild = (
   identity: McpIdentity,
   into: McpCatalog,
   notify: McpNotifier,
-  onToolCall?: McpToolCallListener,
 ) => void
 
 /**

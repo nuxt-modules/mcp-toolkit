@@ -1,0 +1,234 @@
+import { getLogger } from 'evlog'
+import {
+  createMiddlewareLogger,
+  getRedactConfig,
+  pickBaseEvlogOptions,
+  redactEvent,
+  resolveRedactConfig,
+} from 'evlog/toolkit'
+import type { RequestLogger } from 'evlog'
+import type { BaseEvlogOptions } from 'evlog/toolkit'
+import type { McpAuthDecision, McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
+
+/** How a captured value is shortened, after the app's redaction rules ran on it. */
+export interface McpEvlogCapture {
+  /** Characters kept of the JSON-serialized value; longer values end in `…`. */
+  maxLength?: number
+  /** Reshape or redact the value further. Runs before `maxLength`. */
+  transform?: (value: unknown, operation: McpOperationInfo) => unknown
+}
+
+export interface McpEvlogOptions extends BaseEvlogOptions {
+  /**
+   * Record arguments on the wide event: `gen_ai.tool.call.arguments` for
+   * tools, `gen_ai.prompt.variables` for prompts. Opt-in, because arguments
+   * are user data. `redact` rules apply first.
+   *
+   * @default false
+   */
+  arguments?: boolean | McpEvlogCapture
+  /** Record a tool's result as `gen_ai.tool.call.result`. @default false */
+  result?: boolean | McpEvlogCapture
+}
+
+type Fields = Record<string, unknown>
+
+function isRecord(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Place a value at its wide-event path, so `redact` path rules such as `**.password` match. */
+function nest(path: readonly [string, ...string[]], value: unknown): Fields {
+  let fields: Fields = { [path[path.length - 1]!]: value }
+  for (let index = path.length - 2; index >= 0; index--) fields = { [path[index]!]: fields }
+  return fields
+}
+
+function unnest(fields: Fields, path: readonly string[]): unknown {
+  let current: unknown = fields
+  for (const key of path) current = isRecord(current) ? current[key] : undefined
+  return current
+}
+
+function serialize(value: unknown, capture: McpEvlogCapture, operation: McpOperationInfo) {
+  const kept = capture.transform ? capture.transform(value, operation) : value
+  if (kept === undefined) return undefined
+  const text = typeof kept === 'string' ? kept : JSON.stringify(kept)
+  const { maxLength } = capture
+  return maxLength !== undefined && text.length > maxLength ? `${text.slice(0, maxLength)}…` : text
+}
+
+function argumentPath(operation: McpOperationInfo): readonly [string, ...string[]] {
+  if (operation.kind === 'tool') return ['gen_ai', 'tool', 'call', 'arguments']
+  if (operation.kind === 'prompt') return ['gen_ai', 'prompt', 'variables']
+  return ['mcp', 'resource', 'variables']
+}
+
+function definitionFields(operation: McpOperationInfo): Fields {
+  const { kind, name, uri } = operation
+  if (kind === 'tool') return { gen_ai: { operation: { name: 'execute_tool' }, tool: { name } } }
+  if (kind === 'prompt') return { gen_ai: { prompt: { name } } }
+  return { mcp: { resource: { name, ...(uri ? { uri } : {}) } } }
+}
+
+/** Only a thrown error or a refusal: a returned `isError` keeps the event's level. */
+function errorType(end: McpOperationEnd): string {
+  if (end.code !== undefined) return String(end.code)
+  return end.error instanceof Error ? end.error.name : '_OTHER'
+}
+
+function merge(target: Fields, source: Fields): Fields {
+  for (const [key, value] of Object.entries(source)) {
+    const existing = target[key]
+    target[key] = isRecord(existing) && isRecord(value) ? merge({ ...existing }, value) : value
+  }
+  return target
+}
+
+function authFields(decision: McpAuthDecision): Fields {
+  const { stage, outcome, scheme, subject, required, missing } = decision
+  return {
+    mcp: {
+      auth: {
+        [stage]: outcome,
+        ...(scheme ? { scheme } : {}),
+        ...(subject ? { subject } : {}),
+        ...(required || missing
+          ? { scopes: { ...(required ? { required } : {}), ...(missing ? { missing } : {}) } }
+          : {}),
+      },
+    },
+  }
+}
+
+/**
+ * Put every MCP request on evlog's wide event. With evlog's Nitro or Nuxt
+ * module installed it adds to the event that module already writes, so
+ * `useLogger(event)` in a tool sees the same event. Without one, as in Deno,
+ * Bun or Workers, it creates and emits the request logger itself.
+ *
+ * Field names follow the OpenTelemetry MCP semantic conventions, so the OTLP
+ * drain exports them under the standard attribute names.
+ *
+ * @example
+ * ```ts
+ * import { evlog } from 'nitro-mcp-toolkit/evlog'
+ *
+ * createMcpHandler({ tools, observers: [evlog({ arguments: { maxLength: 500 } })] })
+ * ```
+ */
+export function evlog(options: McpEvlogOptions = {}): McpObserver {
+  const { arguments: captureArguments, result: captureResult } = options
+  const middleware = pickBaseEvlogOptions(options)
+  const capturing = captureArguments || captureResult
+  const redaction = () => getRedactConfig() ?? resolveRedactConfig(options.redact)
+
+  function captured(
+    setting: boolean | McpEvlogCapture | undefined,
+    path: readonly [string, ...string[]],
+    value: unknown,
+    operation: McpOperationInfo,
+  ): Fields | undefined {
+    if (!setting || value === undefined) return undefined
+    const config = redaction()
+    const nested = nest(path, value)
+    const safe = config ? unnest(redactEvent(nested, config), path) : value
+    const text = serialize(safe, setting === true ? {} : setting, operation)
+    return text === undefined ? undefined : nest(path, text)
+  }
+
+  return {
+    name: 'evlog',
+    request(info) {
+      const { event } = info
+      const existing = getLogger(event)
+      const fields: Fields = { mcp: { server: { name: info.server } } }
+      if (info.method) merge(fields, { mcp: { method: { name: info.method } } })
+
+      if (existing) {
+        existing.set(fields)
+        return
+      }
+
+      const { logger, finish } = createMiddlewareLogger({
+        ...middleware,
+        method: event.req.method,
+        path: event.url.pathname,
+      })
+      Object.assign(event.context, { log: logger })
+      logger.set(fields)
+      return {
+        end: async ({ status, error }) => {
+          await finish({ status, ...(error instanceof Error ? { error } : {}) })
+        },
+      }
+    },
+    operation(operation) {
+      return {
+        end(end) {
+          const log: RequestLogger | undefined = getLogger(operation.event)
+          if (!log) return
+
+          const fields = merge(definitionFields(operation), {
+            mcp: {
+              method: { name: operation.method },
+              ...(operation.sessionId ? { session: { id: operation.sessionId } } : {}),
+              ...(operation.protocolVersion
+                ? { protocol: { version: operation.protocolVersion } }
+                : {}),
+              ...(operation.era ? { era: operation.era } : {}),
+              ...(operation.client
+                ? { client: { name: operation.client.name, version: operation.client.version } }
+                : {}),
+              operation: {
+                kind: operation.kind,
+                outcome: end.outcome,
+                duration_ms: Math.round(end.durationMs * 100) / 100,
+                ...(operation.group ? { group: operation.group } : {}),
+                ...(operation.tags?.length ? { tags: operation.tags } : {}),
+              },
+            },
+            ...(operation.requestId !== undefined
+              ? { jsonrpc: { request: { id: String(operation.requestId) } } }
+              : {}),
+            ...(end.code !== undefined ? { rpc: { status_code: String(end.code) } } : {}),
+          })
+          if (capturing) {
+            const args = captured(
+              captureArguments,
+              argumentPath(operation),
+              operation.arguments,
+              operation,
+            )
+            if (args) merge(fields, args)
+            if (operation.method === 'tools/call' && end.outcome === 'success') {
+              const result = captured(
+                captureResult,
+                ['gen_ai', 'tool', 'call', 'result'],
+                end.result,
+                operation,
+              )
+              if (result) merge(fields, result)
+            }
+          }
+
+          if (end.outcome === 'error') {
+            log.error(end.error instanceof Error ? end.error : String(end.error), fields)
+            log.set({ error: { type: errorType(end) } })
+          } else if (end.outcome === 'refused') {
+            log.warn(`MCP ${operation.kind} ${operation.name} refused: missing scope`, fields)
+            log.set({ error: { type: errorType(end) } })
+          } else log.set(fields)
+        },
+      }
+    },
+    auth(decision) {
+      const log: RequestLogger | undefined = getLogger(decision.event)
+      if (!log) return
+      const fields = authFields(decision)
+      if (decision.outcome === 'denied' && decision.stage === 'authorize')
+        log.warn('MCP authorization denied', fields)
+      else log.set(fields)
+    },
+  }
+}

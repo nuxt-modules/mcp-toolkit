@@ -22,6 +22,14 @@
       "types": "./dist/runtime/server/index.d.ts",
       "import": "./dist/runtime/server/index.js"
     },
+    "./evlog": {
+      "types": "./dist/runtime/evlog.d.ts",
+      "import": "./dist/runtime/evlog.js"
+    },
+    "./otel": {
+      "types": "./dist/runtime/otel.d.ts",
+      "import": "./dist/runtime/otel.js"
+    },
     "./oauth/clerk": {
       "types": "./dist/runtime/oauth/clerk.d.ts",
       "import": "./dist/runtime/oauth/clerk.js"
@@ -71,14 +79,23 @@
     "pathe": "^2.0.3"
   },
   "peerDependencies": {
-    "vue": "^3.5.41"
+    "vue": "^3.5.41",
+    "evlog": ">=2.38.0",
+    "@opentelemetry/api": "^1.9.0"
   },
   "peerDependenciesMeta": {
     "vue": {
       "optional": true
+    },
+    "evlog": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
     }
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@nuxt/devtools": "^3.4.4",
     "@nuxt/eslint-config": "^1.17.0",
     "@nuxt/module-builder": "^1.0.3",
@@ -86,13 +103,13 @@
     "@nuxt/test-utils": "^4.3.4",
     "@types/node": "latest",
     "eslint": "^10.14.0",
+    "evlog": "^2.38.0",
     "nuxt": "^4.6.4",
     "nuxt-llms": "^0.3.1",
     "typescript": "~6.0.3",
     "vitest": "^4.1.12",
     "vue": "^3.5.44",
     "vue-tsc": "^3.3.14",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.1.13"
   },
   "publishConfig": {

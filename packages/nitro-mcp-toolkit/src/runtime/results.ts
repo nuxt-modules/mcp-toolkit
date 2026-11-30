@@ -103,12 +103,14 @@ export function toCallToolResult(value: unknown, hasOutputSchema: boolean): Call
 }
 
 /**
- * Turn a thrown value into an error result, so a throwing handler answers the
- * client in-band instead of failing the whole request.
+ * The value a handler threw, keyed by the error result it became, so observers
+ * receive the original error rather than its text.
  *
  * @internal
  */
-export function toErrorResult(error: unknown): CallToolResult {
+export const thrownErrors = new WeakMap<object, unknown>()
+
+function errorResult(error: unknown): CallToolResult {
   if (error instanceof Error) {
     const status = h3Status(error)
     if (status === undefined) return { content: textBlock(error.message), isError: true }
@@ -120,6 +122,18 @@ export function toErrorResult(error: unknown): CallToolResult {
     return { content: textBlock(text), isError: true }
   }
   return { content: textBlock(String(error)), isError: true }
+}
+
+/**
+ * Turn a thrown value into an error result, so a throwing handler answers the
+ * client in-band instead of failing the whole request.
+ *
+ * @internal
+ */
+export function toErrorResult(error: unknown): CallToolResult {
+  const result = errorResult(error)
+  thrownErrors.set(result, error)
+  return result
 }
 
 /**

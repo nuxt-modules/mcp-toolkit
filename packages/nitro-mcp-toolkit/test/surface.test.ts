@@ -18,6 +18,7 @@ describe('public exports', () => {
         "createMcpOAuth",
         "defineMcpAuth",
         "defineMcpEngine",
+        "defineMcpObserver",
         "defineMcpPlugins",
         "defineMcpPrompt",
         "defineMcpResource",
@@ -32,6 +33,7 @@ describe('public exports', () => {
         "inputRequired",
         "mcpElicit",
         "mcpElicitUrl",
+        "mcpHooksObserver",
         "protectedResourceMetadataUrl",
         "toolResult",
       ]

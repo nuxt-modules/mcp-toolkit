@@ -1,6 +1,6 @@
 import { createModule } from './shared.ts'
 import type { McpModuleOptions } from './options.ts'
-import type { McpToolCall } from '../runtime/tool.ts'
+import type { McpHooks } from '../runtime/hooks.ts'
 import type { NitroModule } from 'nitro/types'
 
 export type {
@@ -14,7 +14,7 @@ declare module 'nitro/types' {
   interface NitroRuntimeHooks {
     /**
      * Fires once per tool call that settles into a result, on every endpoint the
-     * module serves. An error a listener throws reaches the client.
+     * module serves. An error a listener throws is logged and never reaches the client.
      *
      * @example
      * ```ts
@@ -26,7 +26,17 @@ declare module 'nitro/types' {
      * })
      * ```
      */
-    'mcp:tool:called': (call: McpToolCall) => void | Promise<void>
+    'mcp:tool:called': McpHooks['mcp:tool:called']
+    /** An MCP HTTP request reached an endpoint. Pair with `mcp:request:end`. */
+    'mcp:request': McpHooks['mcp:request']
+    /** The response was returned, or its event stream closed. */
+    'mcp:request:end': McpHooks['mcp:request:end']
+    /** A tool, resource, prompt or completion handler is about to run. */
+    'mcp:operation': McpHooks['mcp:operation']
+    /** That handler finished, with its outcome, duration and any thrown error. */
+    'mcp:operation:end': McpHooks['mcp:operation:end']
+    /** An authentication, authorization or scope decision. Never carries the credential. */
+    'mcp:auth': McpHooks['mcp:auth']
   }
 }
 

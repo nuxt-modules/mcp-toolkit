@@ -18,6 +18,19 @@ export { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 export { defineMcpResource } from './resource.ts'
 export { audioResult, imageResult, toolResult } from './results.ts'
 export { defineMcpTool } from './tool.ts'
+export { defineMcpObserver } from './observe.ts'
+export { mcpHooksObserver } from './hooks.ts'
+export type { McpHooks } from './hooks.ts'
+export type {
+  McpAuthDecision,
+  McpObserver,
+  McpOperationEnd,
+  McpOperationInfo,
+  McpOperationOutcome,
+  McpRequestEnd,
+  McpRequestInfo,
+  McpScope,
+} from './observe.ts'
 export {
   canRequestInput,
   defineRequestState,
@@ -79,7 +92,6 @@ export type {
 export type { McpToolResult, McpToolValue } from './results.ts'
 export type {
   McpToolCall,
-  McpToolCallListener,
   McpToolDefinition,
   McpToolDefinitionWithoutInput,
   McpToolReturn,

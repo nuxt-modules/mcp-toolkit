@@ -1,0 +1,213 @@
+import { createError, useLogger } from 'evlog'
+import { createMiddlewareLogger } from 'evlog/toolkit'
+import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
+import { evlog } from '../src/runtime/evlog.ts'
+import { createMcpTestClient } from '../src/testing/index.ts'
+import type { WideEvent } from 'evlog'
+import type { McpHandlerOptions } from '../src/runtime/index.ts'
+import type { McpEvlogOptions } from '../src/runtime/evlog.ts'
+
+const refund = defineMcpTool({
+  name: 'refund',
+  tags: ['billing'],
+  inputSchema: z.object({ orderId: z.string() }),
+  handler: ({ orderId }, event) => {
+    useLogger(event).set({ order: { id: orderId } })
+    throw createError({
+      message: 'Refund window closed',
+      status: 409,
+      why: 'Order older than 30 days',
+      fix: 'Escalate to support',
+    })
+  },
+})
+
+const lookup = defineMcpTool({
+  name: 'lookup',
+  inputSchema: z.object({ user: z.string(), password: z.string(), note: z.string() }),
+  handler: ({ user }) => ({ found: user }),
+})
+
+const soft = defineMcpTool({
+  name: 'soft',
+  handler: () => ({ content: [{ type: 'text', text: 'no stock' }], isError: true }),
+})
+
+function hasOperation(event: WideEvent): boolean {
+  return typeof event.mcp === 'object' && event.mcp !== null && 'operation' in event.mcp
+}
+
+/** Serve standalone: the observer owns the request logger and emits to `drain`. */
+async function standalone(
+  options: McpHandlerOptions,
+  evlogOptions: McpEvlogOptions = {},
+  headers?: Record<string, string>,
+) {
+  const events: WideEvent[] = []
+  const client = await createMcpTestClient(
+    createMcpHandler({
+      name: 'billing',
+      version: '1.0.0',
+      ...options,
+      observers: [evlog({ ...evlogOptions, drain: ({ event }) => void events.push(event) })],
+    }),
+    { headers },
+  )
+  const operationEvent = () => events.filter(hasOperation).at(-1)
+  return { client, events, operationEvent }
+}
+
+describe('evlog()', () => {
+  it('writes one wide event with MCP fields, the tool’s own fields and the original error', async () => {
+    const { client, operationEvent } = await standalone({ tools: [refund] })
+    await using _client = client
+
+    const result = await client.callTool({ name: 'refund', arguments: { orderId: 'o_42' } })
+
+    expect(result.isError).toBe(true)
+    await expect.poll(operationEvent).toBeDefined()
+    const event = operationEvent()!
+    expect(event).toMatchObject({
+      level: 'error',
+      method: 'POST',
+      path: '/mcp',
+      status: 200,
+      order: { id: 'o_42' },
+      mcp: {
+        server: { name: 'billing' },
+        method: { name: 'tools/call' },
+        protocol: { version: '2026-07-28' },
+        era: 'modern',
+        operation: {
+          kind: 'tool',
+          outcome: 'error',
+          tags: ['billing'],
+          duration_ms: expect.any(Number),
+        },
+      },
+      gen_ai: { operation: { name: 'execute_tool' }, tool: { name: 'refund' } },
+      jsonrpc: { request: { id: expect.any(String) } },
+      error: {
+        message: 'Refund window closed',
+        why: 'Order older than 30 days',
+        fix: 'Escalate to support',
+        type: 'EvlogError',
+      },
+    })
+    expect(event).not.toHaveProperty('gen_ai.tool.call.arguments')
+  })
+
+  it('keeps the level of a tool that returns isError, and sets no error fields', async () => {
+    const { client, operationEvent } = await standalone({ tools: [soft] })
+    await using _client = client
+
+    await client.callTool({ name: 'soft' })
+
+    await expect.poll(operationEvent).toBeDefined()
+    const event = operationEvent()!
+    expect(event).toMatchObject({ level: 'info', mcp: { operation: { outcome: 'tool_error' } } })
+    expect(event).not.toHaveProperty('error')
+  })
+
+  it('redacts captured arguments before truncating them', async () => {
+    const { client, operationEvent } = await standalone(
+      { tools: [lookup] },
+      {
+        redact: { paths: ['**.password'], builtins: false },
+        arguments: { maxLength: 40 },
+        result: true,
+      },
+    )
+    await using _client = client
+
+    await client.callTool({
+      name: 'lookup',
+      arguments: { password: 'hunter2hunter2hunter2', user: 'ada', note: 'x'.repeat(50) },
+    })
+
+    await expect.poll(operationEvent).toBeDefined()
+    const event = operationEvent()!
+    // Truncation cuts the JSON inside the password: only redaction before it hides the value.
+    expect(event).toMatchObject({
+      gen_ai: {
+        tool: {
+          call: {
+            arguments: expect.stringMatching(/^.{40}…$/),
+            result: expect.stringContaining('ada'),
+          },
+        },
+      },
+    })
+    expect(JSON.stringify(event)).not.toContain('hunter2')
+  })
+
+  it('reports a missing scope as a warning with the scopes involved', async () => {
+    const { client, operationEvent } = await standalone(
+      {
+        auth: {
+          schemes: ['bearer'],
+          validate: (_credential, event) => {
+            event.context.oauth = { sub: 'user_1', scope: 'orders:read' }
+            return true
+          },
+        },
+        tools: [defineMcpTool({ name: 'purge', scopes: ['orders:write'], handler: () => 'gone' })],
+      },
+      {},
+      { authorization: 'Bearer token' },
+    )
+    await using _client = client
+
+    await expect(client.callTool({ name: 'purge' })).rejects.toThrow()
+
+    await expect.poll(operationEvent).toBeDefined()
+    expect(operationEvent()).toMatchObject({
+      level: 'warn',
+      mcp: {
+        operation: { outcome: 'refused' },
+        auth: {
+          authenticate: 'granted',
+          scope: 'denied',
+          subject: 'user_1',
+          scopes: { required: ['orders:write'], missing: ['orders:write'] },
+        },
+      },
+      rpc: { status_code: '-32003' },
+      error: { type: '-32003' },
+    })
+  })
+
+  it('adds to a request logger the host already attached, and leaves emitting to it', async () => {
+    const events: WideEvent[] = []
+    const handler = createMcpHandler({
+      name: 'billing',
+      version: '1.0.0',
+      tools: [soft],
+      observers: [evlog({ drain: () => expect.unreachable('the host owns the logger') })],
+    })
+    // What evlog's Nitro plugin does: one logger per HTTP request, emitted after the response.
+    const host = {
+      async fetch(request: Request) {
+        const { logger, finish } = createMiddlewareLogger({
+          method: request.method,
+          path: new URL(request.url).pathname,
+          drain: ({ event }) => void events.push(event),
+        })
+        const response = await handler.fetch(request, { log: logger })
+        await finish({ status: response.status })
+        return response
+      },
+    }
+    await using client = await createMcpTestClient(host)
+
+    await client.callTool({ name: 'soft' })
+
+    await expect.poll(() => events.find(hasOperation)).toBeDefined()
+    expect(events.find(hasOperation)).toMatchObject({
+      mcp: { server: { name: 'billing' }, operation: { outcome: 'tool_error' } },
+      gen_ai: { tool: { name: 'soft' } },
+    })
+  })
+})

@@ -80,7 +80,7 @@ export interface McpToolDefinitionWithoutInput<
   handler: (event: McpEvent) => Awaitable<McpToolReturn<Output>>
 }
 
-/** A tool call that settled into a result, as `onToolCall` receives it. */
+/** A tool call that settled into a result, as the `mcp:tool:called` Nitro hook receives it. */
 export interface McpToolCall {
   name: string
   /** What the client receives. A thrown error has already become an `isError` result. */
@@ -88,8 +88,6 @@ export interface McpToolCall {
   durationMs: number
   event: H3Event
 }
-
-export type McpToolCallListener = (call: McpToolCall) => Awaitable<void>
 
 async function settle(
   run: () => Awaitable<unknown>,
@@ -102,20 +100,6 @@ async function settle(
     if (McpJsonRpcError.isMcpJsonRpcError(error)) throw error
     return toErrorResult(error)
   }
-}
-
-async function report(
-  name: string,
-  event: H3Event,
-  onToolCall: McpToolCallListener | undefined,
-  call: () => Promise<CallToolResult | InputRequiredResult>,
-): Promise<CallToolResult | InputRequiredResult> {
-  if (!onToolCall) return call()
-
-  const startedAt = performance.now()
-  const result = await call()
-  await onToolCall({ name, result, durationMs: performance.now() - startedAt, event })
-  return result
 }
 
 /**
@@ -175,7 +159,7 @@ export function defineMcpTool(
     tags,
     scopes,
     _meta,
-    [buildDefinition](identity, into, notify, onToolCall) {
+    [buildDefinition](identity, into, notify) {
       const advertised = {
         name: identity.name,
         title: identity.title,
@@ -187,12 +171,10 @@ export function defineMcpTool(
       }
 
       const run = (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) =>
-        report(identity.name, event, onToolCall, () =>
-          settle(() => {
-            requireScopes(event, scopes, 'tool', identity.name)
-            return invoke(attachNotify(event, notify))
-          }, hasOutputSchema),
-        )
+        settle(() => {
+          requireScopes(event, scopes, 'tool', identity.name)
+          return invoke(attachNotify(event, notify))
+        }, hasOutputSchema)
 
       if (definition.inputSchema) {
         const { inputSchema, handler } = definition
