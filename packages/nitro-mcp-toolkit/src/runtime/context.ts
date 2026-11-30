@@ -28,7 +28,10 @@ export interface McpRequestContext {
   /** Legacy protocol session, when sessions are enabled. */
   sessionId?: string
   requestId?: string | number
-  /** Aborted when the client cancels the request or its stream closes. */
+  /**
+   * Aborted when the response stream closes, or when a legacy client cancels
+   * the request within its session.
+   */
   signal?: AbortSignal
   protocolVersion?: string
   /** The request's raw `params._meta`. Untrusted input. */

@@ -5,6 +5,12 @@ import { assertMcpOAuth } from './auth.ts'
 import { insufficientScope } from './scopes.ts'
 import { challengeScopes, oauthChallenge } from './oauth.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
+import {
+  batchedCancellationResponse,
+  engineBodyLimit,
+  exposesCancellation,
+  findCancellation,
+} from './cancellation.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
 import type { HandlerOptions as EngineOptions, PluginOptions, Subscription } from 'h3-mcp'
@@ -279,6 +285,8 @@ export function createMcpHandler(
         }
       : authentication
   const resolvedOrigin = resolveOrigin(origin)
+  const guardCancellation = exposesCancellation(wiring.era, wiring.session)
+  const bodyLimit = engineBodyLimit(wiring.limits)
 
   // Static resolve throws on a bad `auth` / `origin` when the handler is
   // created, rather than on the first request.
@@ -362,6 +370,14 @@ export function createMcpHandler(
       if (gated.status === 401 || gated.status === 403) return gated
       await gated.body?.cancel()
       return unknownToolsResponse(unknownNames)
+    }
+
+    if (guardCancellation && event.req.method === 'POST') {
+      // The gate authenticates the caller and acknowledges the notification
+      // without holding anyone's in-flight request.
+      const cancellation = await findCancellation(event, bodyLimit)
+      if (cancellation === 'batch') return batchedCancellationResponse()
+      if (cancellation) return toResponse(await gate(event), event)
     }
 
     return toResponse(await engine(event), event)
