@@ -9,6 +9,8 @@ interface CapabilityItem {
   initiator: string
   summary: string
   icon: string
+  pathD: string
+  nodeY: number
 }
 
 const items: CapabilityItem[] = [
@@ -16,34 +18,40 @@ const items: CapabilityItem[] = [
     id: 'tool',
     label: 'Tool',
     file: 'tools/greet.ts',
-    helper: 'defineMcpTool()',
+    helper: 'defineMcpTool',
     method: 'tools/call',
-    target: 'greet({ name })',
+    target: 'greet({ name: "Ada" })',
     initiator: 'Model-controlled',
-    summary: 'The AI model chooses and invokes the tool to read data or perform an action.',
+    summary: 'The AI model calls the tool with validated arguments to read data or run an action.',
     icon: 'i-lucide-wrench',
+    pathD: 'M 0 22 C 36 22, 36 72, 72 72',
+    nodeY: 22,
   },
   {
     id: 'resource',
     label: 'Resource',
     file: 'resources/help.ts',
-    helper: 'defineMcpResource()',
+    helper: 'defineMcpResource',
     method: 'resources/read',
     target: 'docs://help',
     initiator: 'App-controlled',
-    summary: 'The client fetches content by URI and attaches it as conversation context.',
+    summary: 'The client fetches content by URI and attaches it directly to the conversation.',
     icon: 'i-lucide-database',
+    pathD: 'M 0 72 L 72 72',
+    nodeY: 72,
   },
   {
     id: 'prompt',
     label: 'Prompt',
     file: 'prompts/review-code.ts',
-    helper: 'defineMcpPrompt()',
+    helper: 'defineMcpPrompt',
     method: 'prompts/get',
     target: '/review-code',
     initiator: 'User-controlled',
-    summary: 'The user picks a reusable template that expands into conversation messages.',
+    summary: 'The user picks a reusable slash command that expands into conversation messages.',
     icon: 'i-lucide-message-square',
+    pathD: 'M 0 122 C 36 122, 36 72, 72 72',
+    nodeY: 122,
   },
 ]
 
@@ -68,7 +76,7 @@ onMounted(() => {
     if (!isPaused.value && !hasInteracted.value) {
       activeIndex.value = (activeIndex.value + 1) % items.length
     }
-  }, 4200)
+  }, 4400)
 })
 
 onBeforeUnmount(() => {
@@ -80,23 +88,14 @@ onBeforeUnmount(() => {
 
 <template>
   <figure
-    class="not-prose my-6 border border-default bg-default"
+    class="not-prose my-8 border border-default bg-default"
     aria-label="Automatic MCP file discovery diagram"
     @mouseenter="isPaused = true"
     @mouseleave="isPaused = false"
     @focusin="isPaused = true"
     @focusout="isPaused = false"
   >
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-default bg-elevated/40 px-4 py-2.5">
-      <div class="flex items-center gap-2">
-        <span
-          class="size-1.5 bg-primary core-pulse"
-          aria-hidden="true"
-        />
-        <span class="font-mono text-[11px] uppercase tracking-wider text-muted">
-          File discovery to HTTP endpoint
-        </span>
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 border-b border-default px-4">
       <div
         class="flex items-center gap-1"
         role="tablist"
@@ -108,197 +107,205 @@ onBeforeUnmount(() => {
           type="button"
           role="tab"
           :aria-selected="activeIndex === index"
-          class="cursor-pointer border px-2.5 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          class="-mb-px cursor-pointer border-b-2 px-3 py-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
           :class="activeIndex === index
-            ? 'border-primary bg-primary/10 text-primary'
+            ? 'border-primary text-highlighted'
             : 'border-transparent text-muted hover:text-highlighted'"
           @click="selectItem(index)"
         >
           {{ item.label }}
         </button>
       </div>
+      <div class="flex items-center gap-2 py-2 text-xs text-muted">
+        <span
+          class="size-1.5 rounded-full bg-primary core-dot-pulse"
+          aria-hidden="true"
+        />
+        <span>{{ active.initiator }}</span>
+      </div>
     </div>
 
-    <div class="grid grid-cols-1 items-center gap-4 p-5 md:grid-cols-[minmax(0,1.2fr)_auto_minmax(0,0.85fr)_auto_minmax(0,1.15fr)] md:gap-2.5">
-      <div class="space-y-1.5">
-        <div class="font-mono text-[11px] uppercase tracking-wider text-muted">
-          server/mcp/
+    <div class="core-dot-canvas px-5 py-6 md:px-6 md:py-7">
+      <div class="grid grid-cols-1 items-center gap-5 md:grid-cols-[minmax(0,1.05fr)_136px_minmax(0,1.15fr)] md:gap-0">
+        <div>
+          <div class="mb-2 font-mono text-[11px] text-muted">
+            server/mcp/
+          </div>
+          <div class="space-y-1.5">
+            <button
+              v-for="(item, index) in items"
+              :key="item.id"
+              type="button"
+              class="group flex h-11 w-full cursor-pointer items-center gap-2.5 border px-3 text-left font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              :class="activeIndex === index
+                ? 'border-primary/60 border-l-2 border-l-primary bg-default text-highlighted'
+                : 'border-default bg-default text-muted hover:text-default'"
+              @click="selectItem(index)"
+            >
+              <UIcon
+                :name="item.icon"
+                class="size-3.5 shrink-0 transition-colors"
+                :class="activeIndex === index ? 'text-primary' : 'text-muted group-hover:text-default'"
+                aria-hidden="true"
+              />
+              <span class="truncate">{{ item.file }}</span>
+            </button>
+          </div>
         </div>
-        <div class="border border-default bg-elevated/30 p-1.5 space-y-1">
-          <button
-            v-for="(item, index) in items"
-            :key="item.id"
-            type="button"
-            class="flex w-full cursor-pointer items-center gap-2 border px-2 py-1.5 text-left font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            :class="activeIndex === index
-              ? 'border-primary/60 bg-primary/10 text-highlighted'
-              : 'border-transparent text-muted hover:bg-elevated hover:text-default'"
-            @click="selectItem(index)"
+
+        <div class="relative hidden h-[144px] items-center justify-center self-end md:flex">
+          <svg
+            viewBox="0 0 136 144"
+            class="h-full w-full overflow-visible"
+            fill="none"
+            aria-hidden="true"
           >
-            <UIcon
-              :name="item.icon"
-              class="size-3.5 shrink-0"
-              :class="activeIndex === index ? 'text-primary' : 'text-muted'"
-              aria-hidden="true"
+            <g
+              v-for="(item, index) in items"
+              :key="item.id"
+            >
+              <path
+                :d="item.pathD"
+                stroke="currentColor"
+                class="text-default transition-opacity duration-200"
+                :stroke-opacity="activeIndex === index ? 0.14 : 0.22"
+                stroke-width="1"
+              />
+              <circle
+                cx="0"
+                :cy="item.nodeY"
+                r="2.5"
+                :fill="activeIndex === index ? 'var(--ui-primary)' : 'currentColor'"
+                :fill-opacity="activeIndex === index ? 1 : 0.25"
+                class="text-muted transition-all duration-200"
+              />
+            </g>
+
+            <path
+              d="M 72 72 L 136 72"
+              stroke="currentColor"
+              class="text-default"
+              stroke-opacity="0.18"
+              stroke-width="1"
             />
-            <span class="whitespace-nowrap">{{ item.file }}</span>
-          </button>
-        </div>
-      </div>
 
-      <div
-        class="hidden items-center justify-center md:flex"
-        aria-hidden="true"
-      >
-        <svg
-          width="24"
-          height="16"
-          viewBox="0 0 24 16"
-          fill="none"
-          class="text-muted"
-        >
-          <line
-            x1="0"
-            y1="8"
-            x2="17"
-            y2="8"
-            stroke="currentColor"
-            stroke-opacity="0.35"
-            stroke-width="1"
-          />
-          <line
-            x1="0"
-            y1="8"
-            x2="17"
-            y2="8"
-            stroke="var(--ui-primary)"
-            stroke-width="1.5"
-            stroke-dasharray="5 16"
-            class="core-flow-line"
-          />
-          <path
-            d="M14 4.5L19.5 8L14 11.5"
-            stroke="var(--ui-primary)"
-            stroke-width="1.25"
-            stroke-linecap="square"
-          />
-        </svg>
-      </div>
+            <path
+              :d="active.pathD"
+              stroke="var(--ui-primary)"
+              stroke-opacity="0.45"
+              stroke-width="1.25"
+              stroke-linecap="round"
+            />
+            <path
+              :d="active.pathD"
+              pathLength="100"
+              stroke="var(--ui-primary)"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-dasharray="18 82"
+              class="core-beam"
+            />
 
-      <div class="flex flex-col items-center justify-center border border-primary/40 bg-primary/5 px-3 py-4 text-center">
-        <span class="font-mono text-[10px] uppercase tracking-wider text-primary whitespace-nowrap">
-          Streamable HTTP
-        </span>
-        <span class="mt-1 font-mono text-sm font-semibold text-highlighted">
-          /mcp
-        </span>
-        <span class="mt-1.5 font-mono text-[11px] text-muted whitespace-nowrap">
-          {{ active.helper }}
-        </span>
-      </div>
+            <path
+              d="M 72 72 L 136 72"
+              stroke="var(--ui-primary)"
+              stroke-opacity="0.45"
+              stroke-width="1.25"
+              stroke-linecap="round"
+            />
+            <path
+              d="M 72 72 L 136 72"
+              pathLength="100"
+              stroke="var(--ui-primary)"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-dasharray="22 78"
+              class="core-beam core-beam--out"
+            />
 
-      <div
-        class="hidden items-center justify-center md:flex"
-        aria-hidden="true"
-      >
-        <svg
-          width="24"
-          height="16"
-          viewBox="0 0 24 16"
-          fill="none"
-          class="text-muted"
-        >
-          <line
-            x1="0"
-            y1="8"
-            x2="17"
-            y2="8"
-            stroke="currentColor"
-            stroke-opacity="0.35"
-            stroke-width="1"
-          />
-          <line
-            x1="0"
-            y1="8"
-            x2="17"
-            y2="8"
-            stroke="var(--ui-primary)"
-            stroke-width="1.5"
-            stroke-dasharray="5 16"
-            class="core-flow-line core-flow-line--delayed"
-          />
-          <path
-            d="M14 4.5L19.5 8L14 11.5"
-            stroke="var(--ui-primary)"
-            stroke-width="1.25"
-            stroke-linecap="square"
-          />
-        </svg>
-      </div>
+            <circle
+              cx="136"
+              cy="72"
+              r="2.5"
+              fill="var(--ui-primary)"
+            />
+          </svg>
 
-      <div class="space-y-1.5">
-        <div class="flex items-center justify-between gap-2">
-          <span class="font-mono text-[11px] uppercase tracking-wider text-muted whitespace-nowrap">
-            AI client
-          </span>
-          <span class="border border-default bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-default whitespace-nowrap">
-            {{ active.initiator }}
-          </span>
-        </div>
-        <div class="border border-default bg-elevated/30 p-3 font-mono text-xs space-y-1.5">
-          <div class="flex items-center justify-between gap-2 text-muted">
-            <span>method</span>
-            <span class="text-primary whitespace-nowrap">{{ active.method }}</span>
+          <div class="pointer-events-none absolute left-[56%] top-1/2 -translate-x-1/2 -translate-y-1/2 border border-primary/50 bg-default px-2.5 py-1.5 text-center shadow-[0_0_24px_-8px_rgba(0,220,130,0.45)]">
+            <div class="font-mono text-xs font-semibold leading-none text-highlighted">
+              /mcp
+            </div>
+            <div class="mt-1 font-mono text-[10px] leading-none text-primary">
+              HTTP
+            </div>
           </div>
-          <div class="flex items-center justify-between gap-2 text-muted">
-            <span>target</span>
-            <span class="text-highlighted whitespace-nowrap">{{ active.target }}</span>
+        </div>
+
+        <div class="border border-default bg-default p-4 md:self-end md:min-h-[144px] flex flex-col justify-between">
+          <div class="flex items-center justify-between gap-2 text-[11px] text-muted">
+            <span class="font-medium text-default">MCP client</span>
+            <span class="font-mono text-primary">{{ active.helper }}()</span>
           </div>
+
+          <div class="my-3 space-y-1.5 font-mono text-xs">
+            <div class="flex items-baseline gap-2.5">
+              <span class="w-12 shrink-0 text-[11px] text-muted">method</span>
+              <span class="text-primary">{{ active.method }}</span>
+            </div>
+            <div class="flex items-baseline gap-2.5">
+              <span class="w-12 shrink-0 text-[11px] text-muted">target</span>
+              <span class="truncate text-highlighted">{{ active.target }}</span>
+            </div>
+          </div>
+
+          <p class="m-0 border-t border-default pt-2.5 text-xs leading-relaxed text-muted">
+            {{ active.summary }}
+          </p>
         </div>
       </div>
     </div>
-
-    <figcaption class="border-t border-default bg-elevated/20 px-4 py-2.5 text-xs text-muted">
-      <span class="font-medium text-highlighted">{{ active.label }}:</span>
-      {{ active.summary }}
-    </figcaption>
   </figure>
 </template>
 
 <style scoped>
-.core-flow-line {
-  animation: core-dash 1.8s linear infinite;
+.core-dot-canvas {
+  background-image: radial-gradient(color-mix(in srgb, currentColor 11%, transparent) 1px, transparent 1px);
+  background-size: 16px 16px;
 }
 
-.core-flow-line--delayed {
-  animation-delay: 0.45s;
+.core-beam {
+  animation: core-travel 2.2s linear infinite;
 }
 
-.core-pulse {
-  animation: core-blink 2.4s ease-in-out infinite;
+.core-beam--out {
+  animation-delay: 0.7s;
 }
 
-@keyframes core-dash {
+.core-dot-pulse {
+  animation: core-pulse 2.6s ease-in-out infinite;
+}
+
+@keyframes core-travel {
   from {
-    stroke-dashoffset: 30;
+    stroke-dashoffset: 100;
   }
   to {
     stroke-dashoffset: 0;
   }
 }
 
-@keyframes core-blink {
+@keyframes core-pulse {
   0%, 100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.35;
+    opacity: 0.3;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .core-flow-line,
-  .core-pulse {
+  .core-beam,
+  .core-dot-pulse {
     animation: none;
   }
 }

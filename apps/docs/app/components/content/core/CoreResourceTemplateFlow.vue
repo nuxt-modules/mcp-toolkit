@@ -17,7 +17,7 @@ const samples: TemplateSample[] = [
     completions: ['installation'],
     status: 'ok',
     result: '"Install the module and add it to nuxt.config.ts."',
-    note: 'Matches docs://guides/{slug}, extracts { slug: "installation" }, and returns the text entry.',
+    note: 'Matches docs://guides/{slug}, extracts { slug: "installation" }, and returns a text entry.',
   },
   {
     id: 'caching',
@@ -26,7 +26,7 @@ const samples: TemplateSample[] = [
     completions: ['caching'],
     status: 'ok',
     result: '"Cache application work with Nitro cached functions."',
-    note: 'Matches docs://guides/{slug}, extracts { slug: "caching" }, and returns the text entry.',
+    note: 'Matches docs://guides/{slug}, extracts { slug: "caching" }, and returns a text entry.',
   },
   {
     id: 'unknown',
@@ -35,7 +35,7 @@ const samples: TemplateSample[] = [
     completions: [],
     status: 'error',
     result: 'Error: Guide not found',
-    note: 'Clients can request any URI matching the template; validate variables in the handler and throw if missing.',
+    note: 'Clients can request any matching URI. Validate every variable in the handler and throw when missing.',
   },
 ]
 
@@ -45,16 +45,17 @@ const current = computed(() => samples[activeIndex.value]!)
 
 <template>
   <figure
-    class="not-prose my-6 border border-default bg-default"
+    class="not-prose my-8 border border-default bg-default"
     aria-label="RFC 6570 resource template matching and completion flow"
   >
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-default bg-elevated/40 px-4 py-2.5">
-      <div class="flex items-center gap-2 font-mono text-xs">
-        <span class="text-[11px] uppercase tracking-wider text-muted">Template</span>
-        <span class="border border-default bg-default px-2 py-0.5 text-highlighted">
-          docs://guides/<span class="text-primary">{slug}</span>
-        </span>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 border-b border-default px-4">
+      <div class="flex items-center gap-2 py-2.5 font-mono text-xs">
+        <span class="text-muted">docs://guides/</span><span
+          class="-ml-2 font-medium transition-colors"
+          :class="current.status === 'ok' ? 'text-primary' : 'text-red-600 dark:text-red-400'"
+        >{{ current.slug }}</span>
       </div>
+
       <div
         class="flex flex-wrap items-center gap-1"
         role="tablist"
@@ -66,9 +67,9 @@ const current = computed(() => samples[activeIndex.value]!)
           type="button"
           role="tab"
           :aria-selected="activeIndex === index"
-          class="cursor-pointer border px-2.5 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          class="-mb-px cursor-pointer border-b-2 px-3 py-2.5 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
           :class="activeIndex === index
-            ? 'border-primary bg-primary/10 text-primary'
+            ? 'border-primary text-highlighted'
             : 'border-transparent text-muted hover:text-highlighted'"
           @click="activeIndex = index"
         >
@@ -77,59 +78,61 @@ const current = computed(() => samples[activeIndex.value]!)
       </div>
     </div>
 
-    <div class="grid grid-cols-1 gap-3 p-5 md:grid-cols-3">
-      <div class="border border-default bg-elevated/30 p-3 font-mono text-xs space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] uppercase tracking-wider text-muted">1. Complete</span>
-          <span class="text-[10px] text-primary">complete()</span>
+    <div class="grid grid-cols-1 divide-y divide-default md:grid-cols-3 md:divide-x md:divide-y-0">
+      <div class="p-5">
+        <div class="mb-3 flex items-center justify-between text-xs">
+          <span class="font-medium text-default">1. Autocomplete</span>
+          <span class="font-mono text-[11px] text-muted">complete()</span>
         </div>
-        <div class="text-muted">
-          typed: <span class="text-highlighted">"{{ current.typedPrefix }}"</span>
-        </div>
-        <div class="flex flex-wrap gap-1 pt-0.5">
-          <span
-            v-for="suggestion in current.completions"
-            :key="suggestion"
-            class="border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary"
-          >
-            {{ suggestion }}
-          </span>
-          <span
-            v-if="current.completions.length === 0"
-            class="border border-default bg-default px-1.5 py-0.5 text-[11px] text-muted"
-          >
-            no suggestions
-          </span>
+        <div class="space-y-2 font-mono text-xs">
+          <div class="text-muted">
+            value: <span class="text-highlighted">"{{ current.typedPrefix }}"</span>
+          </div>
+          <div class="text-muted">
+            values:
+            <span
+              v-if="current.completions.length"
+              class="text-primary"
+            >["{{ current.completions.join('", "') }}"]</span>
+            <span
+              v-else
+              class="text-muted"
+            >[]</span>
+          </div>
         </div>
       </div>
 
-      <div class="border border-default bg-elevated/30 p-3 font-mono text-xs space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] uppercase tracking-wider text-muted">2. Match URI</span>
-          <span class="text-[10px] text-primary">RFC 6570</span>
+      <div class="p-5">
+        <div class="mb-3 flex items-center justify-between text-xs">
+          <span class="font-medium text-default">2. Extract</span>
+          <span class="font-mono text-[11px] text-muted">RFC 6570</span>
         </div>
-        <div class="truncate text-highlighted">
-          docs://guides/<span class="text-primary">{{ current.slug }}</span>
-        </div>
-        <div class="border border-default bg-default px-2 py-1 text-[11px] text-default">
-          variables = { slug: "{{ current.slug }}" }
+        <div class="space-y-2 font-mono text-xs">
+          <div class="text-muted">
+            pattern: <span class="text-default">/{slug}</span>
+          </div>
+          <div class="text-highlighted">
+            { slug: <span :class="current.status === 'ok' ? 'text-primary' : 'text-red-600 dark:text-red-400'">"{{ current.slug }}"</span> }
+          </div>
         </div>
       </div>
 
-      <div class="border border-default bg-elevated/30 p-3 font-mono text-xs space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] uppercase tracking-wider text-muted">3. Read</span>
-          <span
-            class="border px-1.5 py-0.5 text-[10px]"
-            :class="current.status === 'ok'
-              ? 'border-primary/40 bg-primary/10 text-primary'
-              : 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'"
-          >
-            {{ current.status === 'ok' ? 'contents' : 'throw' }}
+      <div class="bg-elevated/30 p-5">
+        <div class="mb-3 flex items-center justify-between text-xs">
+          <span class="font-medium text-default">3. Read</span>
+          <span class="flex items-center gap-1.5 font-mono text-[11px]">
+            <span
+              class="size-1.5 rounded-full"
+              :class="current.status === 'ok' ? 'bg-primary' : 'bg-red-500'"
+              aria-hidden="true"
+            />
+            <span :class="current.status === 'ok' ? 'text-primary' : 'text-red-600 dark:text-red-400'">
+              {{ current.status === 'ok' ? 'contents' : 'throw' }}
+            </span>
           </span>
         </div>
         <div
-          class="leading-relaxed"
+          class="font-mono text-xs leading-relaxed"
           :class="current.status === 'ok' ? 'text-highlighted' : 'text-red-600 dark:text-red-400'"
         >
           {{ current.result }}
@@ -137,7 +140,7 @@ const current = computed(() => samples[activeIndex.value]!)
       </div>
     </div>
 
-    <figcaption class="border-t border-default bg-elevated/20 px-4 py-2.5 text-xs text-muted">
+    <figcaption class="border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
       {{ current.note }}
     </figcaption>
   </figure>

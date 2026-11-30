@@ -2,11 +2,11 @@
 interface LifecycleCase {
   id: 'plain' | 'schema' | 'thrown' | 'protocol'
   label: string
-  handlerCode: string
+  handlerLines: { muted?: string, code: string }[]
   stageLabel: string
-  wireBadge: string
+  wireStatus: string
   wireTone: 'primary' | 'amber' | 'red'
-  wirePayload: string
+  wireLines: { text: string, accent?: 'primary' | 'amber' | 'red' | 'muted' }[]
   note: string
 }
 
@@ -14,41 +14,87 @@ const cases: LifecycleCase[] = [
   {
     id: 'plain',
     label: 'Plain value',
-    handlerCode: 'return "pong"',
+    handlerLines: [
+      { muted: '// no outputSchema', code: '' },
+      { code: 'return \'pong\'' },
+    ],
     stageLabel: 'Wrap text block',
-    wireBadge: 'CallToolResult',
+    wireStatus: 'CallToolResult',
     wireTone: 'primary',
-    wirePayload: '{\n  "content": [\n    { "type": "text", "text": "pong" }\n  ]\n}',
-    note: 'Without outputSchema, strings, numbers, booleans, arrays, and plain objects become a text block.',
+    wireLines: [
+      { text: '{', accent: 'muted' },
+      { text: '  "content": [{', accent: 'primary' },
+      { text: '    "type": "text",' },
+      { text: '    "text": "pong"' },
+      { text: '  }]', accent: 'primary' },
+      { text: '}', accent: 'muted' },
+    ],
+    note: 'Without outputSchema, strings, numbers, booleans, arrays, and plain objects become a single text block.',
   },
   {
     id: 'schema',
     label: 'outputSchema',
-    handlerCode: 'return { quotient: 5 }',
-    stageLabel: 'Validate outputSchema',
-    wireBadge: 'structuredContent',
+    handlerLines: [
+      { muted: '// outputSchema: z.object({ quotient })', code: '' },
+      { code: 'return { quotient: 5 }' },
+    ],
+    stageLabel: 'Validate schema',
+    wireStatus: 'structuredContent',
     wireTone: 'primary',
-    wirePayload: '{\n  "structuredContent": {\n    "quotient": 5\n  },\n  "content": [{\n    "type": "text",\n    "text": "{\\"quotient\\": 5}"\n  }]\n}',
+    wireLines: [
+      { text: '{', accent: 'muted' },
+      { text: '  "structuredContent": { "quotient": 5 },', accent: 'primary' },
+      { text: '  "content": [{' },
+      { text: '    "type": "text",' },
+      { text: '    "text": "{\\"quotient\\": 5}"' },
+      { text: '  }]' },
+      { text: '}', accent: 'muted' },
+    ],
     note: 'With outputSchema, returned objects are validated, placed in structuredContent, and mirrored as JSON text.',
   },
   {
     id: 'thrown',
     label: 'Thrown error',
-    handlerCode: 'throw createError({\n  status: 404,\n  message: "Order not found"\n})',
+    handlerLines: [
+      { code: 'throw createError({' },
+      { code: '  status: 404,' },
+      { code: '  message: \'Order not found\'' },
+      { code: '})' },
+    ],
     stageLabel: 'Catch into isError',
-    wireBadge: 'isError: true',
+    wireStatus: 'isError: true',
     wireTone: 'amber',
-    wirePayload: '{\n  "isError": true,\n  "content": [{\n    "type": "text",\n    "text": "[404] Order not found"\n  }]\n}',
-    note: 'Thrown Errors and H3 errors become in-band isError results so the model can read the message and recover.',
+    wireLines: [
+      { text: '{', accent: 'muted' },
+      { text: '  "isError": true,', accent: 'amber' },
+      { text: '  "content": [{' },
+      { text: '    "type": "text",' },
+      { text: '    "text": "[404] Order not found"' },
+      { text: '  }]' },
+      { text: '}', accent: 'muted' },
+    ],
+    note: 'Thrown Errors and H3 errors become in-band isError results so the model can read the failure and recover.',
   },
   {
     id: 'protocol',
     label: 'Protocol error',
-    handlerCode: 'throw new McpJsonRpcError(\n  -32003,\n  "Missing scope"\n)',
-    stageLabel: 'Pass through JSON-RPC',
-    wireBadge: 'JSON-RPC error',
+    handlerLines: [
+      { code: 'throw new McpJsonRpcError(' },
+      { code: '  -32003,' },
+      { code: '  \'Missing scope\'' },
+      { code: ')' },
+    ],
+    stageLabel: 'Pass through',
+    wireStatus: 'JSON-RPC error',
     wireTone: 'red',
-    wirePayload: '{\n  "error": {\n    "code": -32003,\n    "message": "Missing scope"\n  }\n}',
+    wireLines: [
+      { text: '{', accent: 'muted' },
+      { text: '  "error": {', accent: 'red' },
+      { text: '    "code": -32003,' },
+      { text: '    "message": "Missing scope"' },
+      { text: '  }', accent: 'red' },
+      { text: '}', accent: 'muted' },
+    ],
     note: 'McpJsonRpcError, missing scopes, unknown tools, and invalid outputSchema results surface as JSON-RPC errors.',
   },
 ]
@@ -56,36 +102,33 @@ const cases: LifecycleCase[] = [
 const activeIndex = ref(0)
 const current = computed(() => cases[activeIndex.value]!)
 
-const badgeClass = computed(() => {
-  if (current.value.wireTone === 'amber') {
-    return 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-  }
-  if (current.value.wireTone === 'red') {
-    return 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
-  }
-  return 'border-primary/40 bg-primary/10 text-primary'
+const dotClass = computed(() => {
+  if (current.value.wireTone === 'amber') return 'bg-amber-500'
+  if (current.value.wireTone === 'red') return 'bg-red-500'
+  return 'bg-primary'
 })
 
-const strokeColor = computed(() => {
-  if (current.value.wireTone === 'amber') {
-    return '#f59e0b'
-  }
-  if (current.value.wireTone === 'red') {
-    return '#ef4444'
-  }
-  return 'var(--ui-primary)'
+const statusTextClass = computed(() => {
+  if (current.value.wireTone === 'amber') return 'text-amber-600 dark:text-amber-400'
+  if (current.value.wireTone === 'red') return 'text-red-600 dark:text-red-400'
+  return 'text-primary'
 })
+
+function lineClass(accent?: 'primary' | 'amber' | 'red' | 'muted') {
+  if (accent === 'primary') return 'text-primary'
+  if (accent === 'amber') return 'text-amber-600 dark:text-amber-400'
+  if (accent === 'red') return 'text-red-600 dark:text-red-400'
+  if (accent === 'muted') return 'text-muted'
+  return 'text-highlighted'
+}
 </script>
 
 <template>
   <figure
-    class="not-prose my-6 border border-default bg-default"
+    class="not-prose my-8 border border-default bg-default"
     aria-label="Tool return value and error normalization pipeline"
   >
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-default bg-elevated/40 px-4 py-2.5">
-      <span class="font-mono text-[11px] uppercase tracking-wider text-muted">
-        How tool outcomes map to the wire
-      </span>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 border-b border-default px-4">
       <div
         class="flex flex-wrap items-center gap-1"
         role="tablist"
@@ -97,104 +140,81 @@ const strokeColor = computed(() => {
           type="button"
           role="tab"
           :aria-selected="activeIndex === index"
-          class="cursor-pointer border px-2.5 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          class="-mb-px cursor-pointer border-b-2 px-3 py-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
           :class="activeIndex === index
-            ? 'border-primary bg-primary/10 text-primary'
+            ? 'border-primary text-highlighted'
             : 'border-transparent text-muted hover:text-highlighted'"
           @click="activeIndex = index"
         >
           {{ item.label }}
         </button>
       </div>
+
+      <div class="flex items-center gap-2 py-2 font-mono text-xs">
+        <span
+          class="size-1.5 rounded-full"
+          :class="dotClass"
+          aria-hidden="true"
+        />
+        <span :class="statusTextClass">{{ current.wireStatus }}</span>
+      </div>
     </div>
 
-    <div class="grid grid-cols-1 items-stretch gap-3 p-5 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.25fr)] md:items-center">
-      <div class="flex flex-col border border-default bg-elevated/30">
-        <div class="border-b border-default px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-muted">
-          Your handler
+    <div class="relative grid grid-cols-1 divide-y divide-default md:grid-cols-2 md:divide-x md:divide-y-0">
+      <div class="flex flex-col justify-between p-5">
+        <div>
+          <div class="mb-3 flex items-center justify-between text-xs">
+            <span class="font-medium text-default">Handler</span>
+            <span class="font-mono text-[11px] text-muted">{{ current.stageLabel }}</span>
+          </div>
+          <pre class="m-0 font-mono text-xs leading-6"><code><template
+            v-for="(line, i) in current.handlerLines"
+            :key="i"
+          ><span
+            v-if="line.muted"
+            class="text-muted"
+          >{{ line.muted }}</span><span
+            v-else
+            class="text-highlighted"
+          >{{ line.code }}</span>{{ i < current.handlerLines.length - 1 ? '\n' : '' }}</template></code></pre>
         </div>
-        <pre class="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-highlighted"><code>{{ current.handlerCode }}</code></pre>
       </div>
 
-      <div class="flex flex-col items-center justify-center gap-1.5 py-1 md:px-1">
-        <span class="border border-default bg-elevated px-2 py-0.5 font-mono text-[10px] text-default whitespace-nowrap">
-          {{ current.stageLabel }}
-        </span>
+      <div
+        class="pointer-events-none absolute left-1/2 top-1/2 z-10 hidden size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-default bg-default md:flex"
+        aria-hidden="true"
+      >
         <svg
-          width="44"
-          height="16"
-          viewBox="0 0 44 16"
+          width="14"
+          height="14"
+          viewBox="0 0 14 14"
           fill="none"
-          class="hidden md:block"
-          aria-hidden="true"
+          :class="statusTextClass"
         >
-          <line
-            x1="0"
-            y1="8"
-            x2="36"
-            y2="8"
-            stroke="currentColor"
-            stroke-opacity="0.25"
-            stroke-width="1"
-          />
-          <line
-            x1="0"
-            y1="8"
-            x2="36"
-            y2="8"
-            :stroke="strokeColor"
-            stroke-width="1.5"
-            stroke-dasharray="7 28"
-            class="core-flow-line"
-          />
           <path
-            d="M33 4.5L38.5 8L33 11.5"
-            :stroke="strokeColor"
-            stroke-width="1.25"
-            stroke-linecap="square"
+            d="M3 7H11M8 4L11 7L8 10"
+            stroke="currentColor"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
           />
         </svg>
       </div>
 
-      <div class="flex flex-col border border-default bg-elevated/30">
-        <div class="flex items-center justify-between gap-2 border-b border-default px-3 py-1.5">
-          <span class="font-mono text-[11px] uppercase tracking-wider text-muted">
-            Client receives
-          </span>
-          <span
-            class="border px-1.5 py-0.5 font-mono text-[10px]"
-            :class="badgeClass"
-          >
-            {{ current.wireBadge }}
-          </span>
+      <div class="bg-elevated/30 p-5 md:pl-7">
+        <div class="mb-3 flex items-center justify-between text-xs">
+          <span class="font-medium text-default">Wire response</span>
+          <span class="font-mono text-[11px] text-muted">JSON-RPC 2.0</span>
         </div>
-        <pre class="whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-highlighted"><code>{{ current.wirePayload }}</code></pre>
+        <pre class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-6"><code><template
+          v-for="(line, i) in current.wireLines"
+          :key="i"
+        ><span :class="lineClass(line.accent)">{{ line.text }}</span>{{ i < current.wireLines.length - 1 ? '\n' : '' }}</template></code></pre>
       </div>
     </div>
 
-    <figcaption class="border-t border-default bg-elevated/20 px-4 py-2.5 text-xs text-muted">
+    <figcaption class="border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
       {{ current.note }}
     </figcaption>
   </figure>
 </template>
-
-<style scoped>
-.core-flow-line {
-  animation: core-dash 1.8s linear infinite;
-}
-
-@keyframes core-dash {
-  from {
-    stroke-dashoffset: 35;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .core-flow-line {
-    animation: none;
-  }
-}
-</style>
