@@ -3,13 +3,6 @@ import { createMcpHandler, defineMcpFeedbackTool } from '../src/runtime/index.ts
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { McpFeedback } from '../src/runtime/index.ts'
 
-const report = {
-  task: '  Refund order 42  ',
-  kind: 'broken',
-  impact: 'blocked',
-  description: 'refund-order returned 500 twice.',
-}
-
 describe('defineMcpFeedbackTool', () => {
   it('advertises the report schema and hands the validated report to the handler', async () => {
     const received: { feedback: McpFeedback; client?: string }[] = []
@@ -17,7 +10,7 @@ describe('defineMcpFeedbackTool', () => {
       createMcpHandler({
         tools: [
           defineMcpFeedbackTool({
-            name: 'submit-feedback',
+            name: 'send-feedback',
             handler: (feedback, event) => {
               received.push({ feedback, client: event.context.mcp.clientInfo?.name })
             },
@@ -28,34 +21,69 @@ describe('defineMcpFeedbackTool', () => {
 
     const { tools } = await client.listTools()
     expect(tools[0]).toMatchObject({
-      name: 'submit-feedback',
-      title: 'Submit Feedback',
-      inputSchema: {
-        type: 'object',
-        required: ['task', 'kind', 'impact', 'description'],
-      },
+      name: 'send-feedback',
+      title: 'Send Feedback',
+      inputSchema: { type: 'object', required: ['kind', 'summary'] },
     })
     expect(Object.keys(tools[0]!.inputSchema.properties!)).toEqual([
-      'task',
       'kind',
-      'impact',
-      'description',
+      'summary',
       'toolName',
+      'impact',
+      'details',
+      'suggestion',
+      'task',
     ])
 
-    const result = await client.callTool({ name: 'submit-feedback', arguments: report })
+    const result = await client.callTool({
+      name: 'send-feedback',
+      arguments: {
+        kind: 'broken',
+        summary: '  refund-order returns 500 for partial refunds ',
+        toolName: 'refund-order',
+        impact: 'worked_around',
+        details:
+          'Called refund-order {"amount": 5}; got "Internal error". Cancelled and re-created the order.',
+        suggestion: '',
+      },
+    })
     expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toBe('Feedback received. Thank you.')
+    expect(textOf(result)).toMatch(/continue the user's task/)
     expect(received).toEqual([
       {
         feedback: {
-          task: 'Refund order 42',
           kind: 'broken',
-          impact: 'blocked',
-          description: 'refund-order returned 500 twice.',
+          summary: 'refund-order returns 500 for partial refunds',
+          toolName: 'refund-order',
+          impact: 'worked_around',
+          details:
+            'Called refund-order {"amount": 5}; got "Internal error". Cancelled and re-created the order.',
         },
         client: expect.any(String),
       },
+    ])
+  })
+
+  it('accepts a missing capability or praise with only kind and summary', async () => {
+    const received: McpFeedback[] = []
+    await using client = await createMcpTestClient(
+      createMcpHandler({
+        tools: [defineMcpFeedbackTool({ name: 'feedback', handler: (f) => void received.push(f) })],
+      }),
+    )
+
+    await client.callTool({
+      name: 'feedback',
+      arguments: { kind: 'missing', summary: 'No tool to cancel several orders in one call.' },
+    })
+    await client.callTool({
+      name: 'feedback',
+      arguments: { kind: 'praise', summary: 'search-orders filters were easy to use.' },
+    })
+
+    expect(received).toEqual([
+      { kind: 'missing', summary: 'No tool to cancel several orders in one call.' },
+      { kind: 'praise', summary: 'search-orders filters were easy to use.' },
     ])
   })
 
@@ -69,12 +97,13 @@ describe('defineMcpFeedbackTool', () => {
 
     const result = await client.callTool({
       name: 'feedback',
-      arguments: { ...report, kind: 'bug', description: '   ' },
+      arguments: { kind: 'bug', summary: '   ', impact: 'severe' },
     })
 
     expect(result.isError).toBe(true)
     expect(textOf(result)).toMatch(/kind/)
-    expect(textOf(result)).toMatch(/description/)
+    expect(textOf(result)).toMatch(/summary/)
+    expect(textOf(result)).toMatch(/impact/)
     expect(calls).toBe(0)
   })
 
@@ -85,7 +114,7 @@ describe('defineMcpFeedbackTool', () => {
           defineMcpFeedbackTool({
             name: 'feedback',
             description: 'Tell the Orders team what went wrong.',
-            handler: async (feedback) => `Filed ORD-7 for ${feedback.toolName}`,
+            handler: async (feedback) => `Filed ORD-7: ${feedback.summary}`,
           }),
         ],
       }),
@@ -95,8 +124,8 @@ describe('defineMcpFeedbackTool', () => {
     expect(tools[0]?.description).toBe('Tell the Orders team what went wrong.')
     const result = await client.callTool({
       name: 'feedback',
-      arguments: { ...report, toolName: 'refund-order' },
+      arguments: { kind: 'idea', summary: 'Add a dry-run flag to refund-order.' },
     })
-    expect(textOf(result)).toBe('Filed ORD-7 for refund-order')
+    expect(textOf(result)).toBe('Filed ORD-7: Add a dry-run flag to refund-order.')
   })
 })

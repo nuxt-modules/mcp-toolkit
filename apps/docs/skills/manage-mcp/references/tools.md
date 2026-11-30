@@ -121,14 +121,14 @@ Annotations describe behavior but never grant authorization. Use typed `group`, 
 
 ## Agent feedback tool
 
-```ts [server/mcp/tools/submit-feedback.ts]
+```ts [server/mcp/tools/send-feedback.ts]
 import { defineMcpFeedbackTool } from '@nuxtjs/mcp-toolkit/server'
 
 export default defineMcpFeedbackTool({
   handler: async (feedback, event) => {
-    await createIssue({ title: `[${feedback.kind}] ${feedback.task}`, body: feedback.description })
+    await createIssue({ title: feedback.summary, body: feedback.details })
   },
 })
 ```
 
-`defineMcpFeedbackTool` provides the description and input schema (`task`, `kind`, `impact`, `description`, optional `toolName`); the handler decides where each validated report goes. Returning nothing answers the agent with a short acknowledgement. It accepts `defineMcpTool` metadata except the schemas. Treat reports as untrusted input. See [agent feedback](https://mcp-toolkit.nuxt.dev/1.x/tools/feedback).
+`defineMcpFeedbackTool` provides the description and input schema: required `kind` (`missing`, `broken`, `confusing`, `idea`, `praise`) and `summary`; optional `toolName`, `impact`, `details`, `suggestion` and `task`. The handler decides where each validated report goes. Returning nothing tells the agent the report was recorded and to continue its task. Client, session, user and trace come from `event`, not from the agent. It accepts `defineMcpTool` metadata except the schemas. Treat reports as untrusted input. See [agent feedback](https://mcp-toolkit.nuxt.dev/1.x/tools/feedback).
