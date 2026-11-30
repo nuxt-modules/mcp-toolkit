@@ -23,7 +23,7 @@
       />
     </template>
 
-    <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-0 border-t border-l border-default">
+    <ul class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-0 border-t border-l border-default">
       <slot name="features" />
     </ul>
   </UPageSection>
