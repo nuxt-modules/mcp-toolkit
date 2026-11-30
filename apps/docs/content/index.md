@@ -9,7 +9,7 @@ seo:
 
 ::landing-hero
 ---
-command: npx skills add https://mcp-toolkit.nuxt.dev
+command: npx skills add https://mcp-toolkit.nuxt.dev/1.x
 installCommand: npx nuxt add mcp
 linkLabel: Get Started
 linkTo: /getting-started/installation
