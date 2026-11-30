@@ -9,8 +9,8 @@ interface NitroRequestEvent extends RequestEvent {
   waitUntil?: (promise: Promise<unknown>) => void
 }
 
-export function createMcpHandler(options: McpHandlerOptions = {}, plugins?: McpHandlerSetup) {
-  const handler = createHandler(options, plugins)
+export function createMcpHandler<Plugins>(options: McpHandlerOptions = {}, setup?: McpHandlerSetup<Plugins>) {
+  const handler = createHandler(options, setup)
   return Object.assign(
     defineEventHandler(async (event: NitroRequestEvent) => {
       const { node } = event
