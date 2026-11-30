@@ -57,7 +57,18 @@ fi
 EOF
 }
 
+# Docs use a system font stack; without one of its text fonts, Chrome draws spaces with
+# Noto Color Emoji's wide glyph and agent-browser screenshots look broken.
+install_fonts() {
+  if fc-list : family | grep -qx 'Noto Sans'; then
+    echo "Fonts already installed"
+    return
+  fi
+  sudo apt-get install -y -q fonts-noto-core fonts-roboto || { sudo apt-get update -q && sudo apt-get install -y -q fonts-noto-core fonts-roboto; }
+}
+
 step "Install Node $node_version" install_node
+step "Install docs fonts" install_fonts
 step "Persist Node on login PATH" persist_node_path
 export PATH="$node_root/v$node_version/bin:$PATH"
 echo "node $(node -v), pnpm $(pnpm -v)"

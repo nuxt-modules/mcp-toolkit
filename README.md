@@ -15,7 +15,7 @@
 
 A Nuxt module to easily create a [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server directly in your Nuxt application. Define MCP tools, resources, and prompts with zero configuration - just create files and they're automatically discovered and registered.
 
-The 1.0 beta uses the shared Nitro MCP runtime and requires Nuxt 4.6 or later. Use complete Standard Schema inputs, explicit request events, and independent endpoint directories; see the [Nuxt package guide](packages/nuxt-mcp-toolkit/README.md) and [beta migration guide](apps/docs/content/1.getting-started/7.beta-migration.md). Built-in MCP Apps are deferred.
+The 1.0 beta uses the shared Nitro MCP runtime and requires Nuxt 4.6 or later. Use complete Standard Schema inputs, explicit request events, and independent endpoint directories; see the [Nuxt package guide](packages/nuxt-mcp-toolkit/README.md) and [beta migration guide](apps/docs/content/1.getting-started/6.migration.md). Built-in MCP Apps are deferred.
 
 ## ✨ Features
 
@@ -40,7 +40,7 @@ Nuxt MCP Toolkit provides [Agent Skills](https://agentskills.io/) to help AI cod
 Install the skill from the published documentation site ([Docus Agent Skills](https://docus.dev/en/ai/skills)):
 
 ```bash
-npx skills add https://mcp-toolkit.nuxt.dev
+npx skills add https://mcp-toolkit.nuxt.dev/1.x
 ```
 
 ### What it does
@@ -60,7 +60,7 @@ Create a tool to fetch user data
 Review my MCP implementation
 ```
 
-[Learn more about the skill →](https://mcp-toolkit.nuxt.dev/getting-started/agent-skills)
+[Learn more about the skill →](https://mcp-toolkit.nuxt.dev/1.x/getting-started/agent-skills)
 
 ## 🚀 Installation
 
@@ -74,13 +74,13 @@ pnpm add @nuxtjs/mcp-toolkit@beta zod
 
 Before the first beta publication, use the exact package-preview command from the reviewed PR. An unversioned install selects stable 0.x while `latest` remains there.
 
-Register the module and create typed definitions using the [Nuxt package guide](packages/nuxt-mcp-toolkit/README.md). Existing applications should follow the [migration guide](apps/docs/content/1.getting-started/7.beta-migration.md).
+Register the module and create typed definitions using the [Nuxt package guide](packages/nuxt-mcp-toolkit/README.md). Existing applications should follow the [migration guide](apps/docs/content/1.getting-started/6.migration.md).
 
 <!-- /automd -->
 
 ## 📖 Documentation
 
-📖 **[Full Documentation →](https://mcp-toolkit.nuxt.dev)**
+📖 **[Full Documentation →](https://mcp-toolkit.nuxt.dev/1.x)**
 
 ## 🤝 Contributing
 

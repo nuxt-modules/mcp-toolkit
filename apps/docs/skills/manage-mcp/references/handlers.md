@@ -36,9 +36,9 @@ When `servers` is present, only the configured entries exist. A configuration co
 
 Each entry inherits the top-level server options. Keep shared identity fields at the top level and put authentication on the intended endpoint. Do not set top-level `auth` and then override a named endpoint with `oauth`: that endpoint would inherit both, which is rejected. Configure those mechanisms per server when they differ.
 
-A server scans each configured root through all Nuxt layers. The app's file wins over the same relative file in an extended layer. See [directory ownership](https://mcp-toolkit.nuxt.dev/handlers/organization).
+A server scans each configured root through all Nuxt layers. The app's file wins over the same relative file in an extended layer. See [directory ownership](https://mcp-toolkit.nuxt.dev/1.x/servers/directories-layers).
 
-The old `server/mcp/index.ts` and `server/mcp/handlers/*/index.ts` endpoint conventions are removed. See [migration](https://mcp-toolkit.nuxt.dev/getting-started/beta-migration#endpoints).
+The old `server/mcp/index.ts` and `server/mcp/handlers/*/index.ts` endpoint conventions are removed. See [migration](https://mcp-toolkit.nuxt.dev/1.x/getting-started/migration#endpoints-handlers-become-servers).
 
 ## Export the Nuxt handler
 
@@ -86,7 +86,7 @@ A route name does not grant authorization. Configure authentication independentl
 
 The module's badge and deeplink routes are mounted under the top-level base `mcp.route`. A manually composed route does not automatically gain its own installation routes. Point clients directly at the correct endpoint, or publish a client configuration for it.
 
-See [sharing definitions](https://mcp-toolkit.nuxt.dev/handlers/sharing-practices), [OAuth metadata](https://mcp-toolkit.nuxt.dev/getting-started/oauth), and [connection options](https://mcp-toolkit.nuxt.dev/getting-started/connection).
+See [sharing definitions](https://mcp-toolkit.nuxt.dev/1.x/servers/composition), [OAuth metadata](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth), and [connection options](https://mcp-toolkit.nuxt.dev/1.x/getting-started/connection).
 
 ## Export a reusable definition
 
@@ -133,7 +133,7 @@ Do not treat a shared catalog or a tool allowlist as authorization. Keep endpoin
 
 Inside a definition, use `event.context.mcp.notifier` for catalog or resource changes. Outside a callback, use the generated endpoint's `notify`. The engine's `event.context.mcp.notify` remains its request-scoped callable function.
 
-See [catalog notifications](https://mcp-toolkit.nuxt.dev/advanced/dynamic-definitions) and [directory ownership](https://mcp-toolkit.nuxt.dev/handlers/organization).
+See [catalog notifications](https://mcp-toolkit.nuxt.dev/1.x/advanced/notifications-progress) and [directory ownership](https://mcp-toolkit.nuxt.dev/1.x/servers/directories-layers).
 
 ## Runtime authentication with discovery
 

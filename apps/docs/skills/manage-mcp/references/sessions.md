@@ -68,10 +68,10 @@ Use `continuation.seal(payload, event)` when returning a modern input-required r
 
 The binder receives a generic H3 event, so it validates the identity value it reads. Signed state is readable, expires, and is not automatically single-use. Keep secrets out of it. The binding must require a real verified principal; use server-side records when replay prevention is needed. Authorization still runs on every round.
 
-See [elicitation](https://mcp-toolkit.nuxt.dev/advanced/elicitation) for a complete request/retry example.
+See [elicitation](https://mcp-toolkit.nuxt.dev/1.x/advanced/elicitation) for a complete request/retry example.
 
 ## Enable legacy protocol sessions when needed
 
-`mcp.session: true` enables the shared engine's legacy session handling. `session: { maxSessions: 1000 }` bounds its session count. It does not create a durable user store or change modern requests into session-based requests.
+`mcp.session: true` enables the shared engine's legacy session handling. `session: { maxSessions: 1000 }` bounds its session count. It does not create a durable user store or change modern requests into session-based requests. Without sessions, legacy `notifications/cancelled` messages are acknowledged and ignored, and a batch containing one is refused with HTTP 400; requests still cancel when their response stream closes.
 
 Test the intended legacy client and deployment topology. Keep application state independent of whether a transport session is present.

@@ -134,7 +134,7 @@ export default defineNuxtConfig({
 
 The module mounts protected-resource metadata and verifies JWT signature, issuer, resource audience, expiry, and subject. Claims are available on `event.context.oauth`. Put required `scopes` on definitions; advertising `scopesSupported` alone does not enforce them.
 
-The authorization provider owns login, client registration, and token issuance. Provider connectors are available at `nitro-mcp-toolkit/oauth/clerk`, `/okta`, and `/workos`. See the [Nuxt OAuth guide](https://mcp-toolkit.nuxt.dev/getting-started/oauth) and [manual wiring](https://mcp-toolkit.nuxt.dev/examples/authentication#compose-oauth-manually). Test the actual client/provider flow as well as local token verification.
+The authorization provider owns login, client registration, and token issuance. Provider connectors are available at `nitro-mcp-toolkit/oauth/clerk`, `/okta`, and `/workos`. See the [Nuxt OAuth guide](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth) and [manual wiring](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route). Test the actual client/provider flow as well as local token verification.
 
 ## Named endpoints and layers
 
@@ -174,7 +174,7 @@ export default defineMcpServer({
 })
 ```
 
-Set `NUXT_MCP_ADMIN_TOKEN` in the deployment environment. The engine authenticates every request before invoking tools. The module discovers `index.ts` in the first configured root containing one and imports it into the server. Its fields override module defaults; the credential stays out of generated configuration. Invalid exports and conflicting index/module authentication refuse access. Routing and directory selection stay in Nuxt config. See [configuration](https://mcp-toolkit.nuxt.dev/getting-started/configuration) for static auth and path resolution.
+Set `NUXT_MCP_ADMIN_TOKEN` in the deployment environment. The engine authenticates every request before invoking tools. The module discovers `index.ts` in the first configured root containing one and imports it into the server. Its fields override module defaults; the credential stays out of generated configuration. Invalid exports and conflicting index/module authentication refuse access. Routing and directory selection stay in Nuxt config. See [module options](https://mcp-toolkit.nuxt.dev/1.x/reference/module-options) for static auth and path resolution.
 
 ## Beta scope
 
@@ -190,7 +190,7 @@ Built-in MCP Apps are deferred. Vue files under `app/mcp` do not generate tools 
 
 1.0 replaces the SDK-based Nuxt runtime. Code Mode, direct SDK-server access, global registry-query helpers, and ambient session/elicitation/logger wrappers are removed. Use complete schemas, explicit request events, configured servers, application storage, and the engine's continuation helpers.
 
-Read the [migration guide](https://github.com/nuxt-modules/mcp-toolkit/blob/v1/apps/docs/content/1.getting-started/7.beta-migration.md) and [documentation](https://mcp-toolkit.nuxt.dev).
+Read the [migration guide](https://github.com/nuxt-modules/mcp-toolkit/blob/v1/apps/docs/content/1.getting-started/6.migration.md) and [documentation](https://mcp-toolkit.nuxt.dev/1.x).
 
 ## License
 

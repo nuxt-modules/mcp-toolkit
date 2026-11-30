@@ -127,10 +127,10 @@ Connectors configure verification and discovery. Provider login and client regis
 
 ## Use a live verifier when needed
 
-Opaque tokens and runtime callbacks use `createMcpOAuth({ verify })` in a manually composed Nuxt route. The verifier must validate resource binding and populate verified claims when scopes or identity are needed. Mount the returned protected-resource metadata as well; manual route composition does not auto-mount it. See the [manual OAuth wiring example](https://mcp-toolkit.nuxt.dev/examples/authentication#compose-oauth-manually).
+Opaque tokens and runtime callbacks use `createMcpOAuth({ verify })` in a manually composed Nuxt route. The verifier must validate resource binding and populate verified claims when scopes or identity are needed. Mount the returned protected-resource metadata as well; manual route composition does not auto-mount it. See the [manual OAuth wiring example](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route).
 
 ## Verify the deployed flow
 
 Check unauthenticated rejection and the metadata URL, valid tokens, wrong audience/issuer, expired tokens, missing scopes, and separate users. Then test the real provider login and refresh flow with each intended client. Local JWT verification does not prove provider login or universal client compatibility.
 
-See [authentication examples](https://mcp-toolkit.nuxt.dev/examples/authentication) and [testing](https://mcp-toolkit.nuxt.dev/advanced/evals).
+See [authentication examples](https://mcp-toolkit.nuxt.dev/1.x/authentication/overview) and [testing](https://mcp-toolkit.nuxt.dev/1.x/advanced/testing).

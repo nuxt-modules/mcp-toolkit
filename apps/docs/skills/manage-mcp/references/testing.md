@@ -45,7 +45,7 @@ For modern input-required flows, test capability checks, accepted and declined i
 
 Model evals answer a different question: does a chosen model understand the advertised tools and select the right operation? Run them after deterministic protocol tests pass.
 
-This example follows the installed AI SDK 7 and Evalite 1 beta APIs. Install the matching application dev dependencies (`evalite`, `vitest`, `@ai-sdk/mcp`, and `ai`). Run a development server with the [greet tool](https://mcp-toolkit.nuxt.dev/getting-started/installation#add-a-typed-tool), configure your provider credentials, and set `EVAL_MODEL` to an available provider/model identifier.
+This example follows the installed AI SDK 7 and Evalite 1 beta APIs. Install the matching application dev dependencies (`evalite`, `vitest`, `@ai-sdk/mcp`, and `ai`). Run a development server with the [greet tool](https://mcp-toolkit.nuxt.dev/1.x/getting-started/installation#add-a-tool), configure your provider credentials, and set `EVAL_MODEL` to an available provider/model identifier.
 
 ```ts [test/mcp.eval.ts]
 import { createMCPClient } from '@ai-sdk/mcp'

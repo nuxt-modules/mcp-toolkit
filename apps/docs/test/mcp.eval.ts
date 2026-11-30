@@ -65,11 +65,11 @@ evalite('Documentation Tools - Get Page', {
     },
     {
       input: 'Read the tools documentation',
-      expected: [{ toolName: 'get-page', input: { path: '/tools/overview' } }],
+      expected: [{ toolName: 'get-page', input: { path: '/tools/define-tools' } }],
     },
     {
       input: 'Show me how to create resources',
-      expected: [{ toolName: 'get-page', input: { path: '/resources/overview' } }],
+      expected: [{ toolName: 'get-page', input: { path: '/resources/define-resources' } }],
     },
   ],
   task: async (input) => {
@@ -92,10 +92,10 @@ evalite('Documentation Tools - Get Page', {
 evalite('Documentation Tools - Multi-Step Workflows', {
   data: async () => [
     {
-      input: 'First list all pages, then show me the configuration guide',
+      input: 'First list all pages, then show me the servers guide',
       expected: [
         { toolName: 'list-pages' },
-        { toolName: 'get-page', input: { path: '/getting-started/configuration' } },
+        { toolName: 'get-page', input: { path: '/servers/overview' } },
       ],
     },
   ],
