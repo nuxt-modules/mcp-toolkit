@@ -15,14 +15,18 @@
 }
 
 .chroma-text {
-  /* Original Dia gradient kept for reference */
-  /* background-image: linear-gradient(90deg, #000000 0, #000000 33.33%, #c679c4 40%, #fa3d1d 45%, #ffb005 50%, #e1e1fe 55%, #0358f7 60%, transparent 66.67%, transparent); */
-
-  /* Nuxt-themed gradient */
-  background-image: linear-gradient(90deg, #000000 0, #000000 33.33%, #00DC82 45%, #36E4DA 55%, #00DC82 60%, transparent 66.67%, transparent);
+  /* Both ends stay solid so headings remain legible before hydration, on print, and under reduced motion. */
+  background-image: linear-gradient(
+    90deg,
+    #09090b 0%,
+    #09090b 36%,
+    #00dc82 47%,
+    #36e4da 53%,
+    #09090b 64%,
+    #09090b 100%
+  );
   background-size: 300% 100%;
-  background-position: 100% 0;
-  will-change: background-position;
+  background-position: 0% 0;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -30,9 +34,58 @@
 }
 
 .dark .chroma-text {
-  /* Original Dia gradient kept for reference */
-  /* background-image: linear-gradient(90deg, #ffffff 0, #ffffff 33.33%, #c679c4 40%, #fa3d1d 45%, #ffb005 50%, #e1e1fe 55%, #0358f7 60%, transparent 66.67%, transparent); */
+  background-image: linear-gradient(
+    90deg,
+    #ffffff 0%,
+    #ffffff 36%,
+    #00dc82 47%,
+    #36e4da 53%,
+    #ffffff 64%,
+    #ffffff 100%
+  );
+}
 
-  /* Nuxt-themed gradient */
-  background-image: linear-gradient(90deg, #ffffff 0, #ffffff 33.33%, #00DC82 45%, #36E4DA 55%, #00DC82 60%, transparent 66.67%, transparent);
+.lp-dot-grid {
+  background-image: radial-gradient(circle, color-mix(in oklab, var(--ui-border-accented) 70%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+@keyframes lp-flow-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.lp-flow-line {
+  stroke-dasharray: 4 10;
+  animation: lp-flow-dash 1.8s linear infinite;
+}
+
+@keyframes lp-beacon {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.lp-beacon {
+  animation: lp-beacon 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chroma-text {
+    background-position: 0% 0 !important;
+    filter: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .lp-flow-line,
+  .lp-beacon {
+    animation: none !important;
+  }
 }

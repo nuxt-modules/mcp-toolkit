@@ -5,7 +5,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="relative overflow-hidden">
+  <div class="relative overflow-hidden border-t border-default">
     <UPageCTA
       :links="links"
       class="relative z-10"

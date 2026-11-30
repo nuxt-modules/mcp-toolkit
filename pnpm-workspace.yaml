@@ -17,6 +17,8 @@ allowBuilds:
   sharp: true
   '@mongodb-js/zstd': true
   node-liblzma: true
+  '@vgpu/adapter-node': false
+  webgpu: false
 
 overrides:
   '@nuxtjs/mcp-toolkit': workspace:*
@@ -38,6 +40,8 @@ minimumReleaseAgeExclude:
   - 'nuxt'
   - 'nuxt-*'
   - 'docus'
+  - 'vgpu'
+  - '@vgpu/*'
   # Vercel
   - '@vercel/*'
   - '@ai-sdk/*'

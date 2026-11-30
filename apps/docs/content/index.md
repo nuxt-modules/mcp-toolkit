@@ -1,165 +1,199 @@
 ---
+title: Nuxt MCP Toolkit
+description: Add typed Model Context Protocol (MCP) servers to Nuxt on Nitro 2 & 3. Expose tools, resources, and prompts with OAuth 2.1 to Claude, Cursor, and VS Code.
 seo:
   ogImage: /og.jpg
-  title: Expose your Nuxt app to any LLM with MCP — Nuxt MCP Toolkit
-  description: Add a Model Context Protocol (MCP) server to your Nuxt application. Connect your features to AI clients with a Nitro-like Developer Experience.
+  title: Build typed MCP servers in Nuxt
+  description: Add typed Model Context Protocol (MCP) servers to Nuxt on Nitro 2 & 3. Expose tools, resources, and prompts with OAuth 2.1 to Claude, Cursor, and VS Code.
 ---
 
 ::landing-hero
 ---
+badge:
+  label: 1.0 Beta · Nitro 2 & 3 · h3-mcp
+  to: /1.x/getting-started/migration
 command: npx skills add https://mcp-toolkit.nuxt.dev
-installCommand: npx nuxt add mcp
+installCommand: pnpm add @nuxtjs/mcp-toolkit@beta
 linkLabel: Get Started
-linkTo: /getting-started/installation
+linkTo: /1.x/getting-started/installation
+secondary:
+  label: Migrate from 0.x
+  to: /1.x/getting-started/migration
 ---
 #title
-Expose your application to any AI
+Expose your Nuxt app to any AI
 
 #description
-Add a Model Context Protocol (MCP) server to your Nuxt application. Connect your features to AI clients with a Nitro-like Developer Experience.
-::
-
-::landing-features
-#title
-Make your App accessible to AI
-
-#description
-Use the Model Context Protocol to standardize how LLMs interact with your Nuxt application.
-
-#features
-:landing-feature-item{description="Use familiar patterns like defineMcpTool and defineMcpResource. It feels just like writing API routes." icon="i-lucide-code-2" title="Nitro-like API" to="/tools/overview"}
-
-:landing-feature-item{description="Automatic discovery of tools, resources and prompts. Just create files in the server/mcp directory." icon="i-lucide-sparkles" title="Zero Configuration" to="/getting-started/installation"}
-
-:landing-feature-item{description="Define your tools with Zod schemas and full TypeScript inference. No more guessing argument types." icon="i-lucide-shield-check" title="Type-Safe Tools" to="/advanced/typescript"}
-
-:landing-feature-item{description="Built on the official MCP SDK, ensuring compatibility with all MCP clients like Claude, Cursor, ChatGPT and more." icon="i-lucide-check-circle-2" title="Standard Compatible" to="/getting-started/connection"}
-
-:landing-feature-item{description="Ship interactive UI widgets to AI hosts. Author Vue SFCs in app/mcp/ — bundled, sandboxed, and rendered inline by MCP Apps-compatible hosts." icon="i-lucide-app-window" title="MCP Apps" to="/apps/overview"}
-
-:landing-feature-item{description="Let LLMs write JavaScript that orchestrates tools in a secure V8 sandbox. Cut token overhead by up to 82%." icon="i-lucide-terminal" title="Code Mode" to="/advanced/code-mode"}
-
-:landing-feature-item{description="Intercept requests to add authentication, logging and rate limiting. Access event context from your tools." icon="i-lucide-shield" title="Middleware" to="/advanced/middleware"}
-
-:landing-feature-item{description="Cache tool and resource responses with Nitro. Just add cache: '1h' to any definition." icon="i-lucide-zap" title="Built-in Cache" to="/tools/errors-caching"}
-
-:landing-feature-item{description="Persist state across tool calls with useMcpSession(). Build multi-step workflows and track conversations." icon="i-lucide-save" title="Sessions" to="/advanced/sessions"}
-
-:landing-feature-item{description="Show different tools per user with enabled guards. Control visibility based on authentication, roles or context." icon="i-lucide-toggle-right" title="Dynamic Definitions" to="/advanced/dynamic-definitions"}
-
-:landing-feature-item{description="InstallButton component, SVG badges and deeplinks to let users add your MCP server to their IDE instantly." icon="i-lucide-download" title="1-Click Install" to="/getting-started/connection"}
-
-:landing-feature-item{description="Create separate MCP endpoints with their own tools, resources and configuration. Organize by domain or version." icon="i-lucide-server" title="Multiple Handlers" to="/handlers/overview"}
-
-:landing-feature-item{description="Verify LLMs call the right tools with the AI SDK and Evalite. Catch regressions before they reach production." icon="i-lucide-flask-conical" title="Evals" to="/advanced/evals"}
-
-:landing-feature-item{description="Let AI assistants help you build, review and troubleshoot your MCP server with the Agent Skills specification." icon="i-lucide-wand-2" title="Agent Skills" to="/getting-started/agent-skills"}
-
-:landing-feature-item{description="Organize tools, resources and prompts into groups with tags. Auto-inferred from subdirectories or set explicitly." icon="i-lucide-tags" title="Groups & Tags" to="/tools/groups-organization#groups-and-tags"}
-
-:landing-feature-item{description="Debug your MCP server in real-time with the built-in inspector. View tools, resources, prompts, connections and logs." icon="i-lucide-bug" title="DevTools Integrated" to="/getting-started/inspector"}
-
-  :::landing-feature-cta
-  ---
-  icon: i-lucide-arrow-right
-  label: Get Started
-  to: /getting-started/installation
-  ---
-  #title
-  Start building now
-  :::
+Build typed Model Context Protocol (MCP) servers on Nitro 2 and 3. Drop tools, resources, and prompts into `server/mcp`, isolate multiple servers, and protect private endpoints with OAuth 2.1.
 ::
 
 ::landing-code
 #title
-Just Write Code
+Write TypeScript, ship an MCP server
 
 #description
-Define tools, resources and prompts using standard TypeScript files. No complex configuration or boilerplate required.
+Define tools, resources, prompts, and authenticated servers in standard TypeScript files under `server/mcp`. The module discovers every file and serves it over HTTP.
 
 #tools
 ```ts
-// server/mcp/tools/weather.ts
+// server/mcp/tools/calculate-total.ts
 import { z } from 'zod'
+import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
 
 export default defineMcpTool({
-  description: 'Get current weather for a location',
-  inputSchema: {
-    city: z.string().describe('City name'),
-    unit: z.enum(['celsius', 'fahrenheit']).default('celsius')
-  },
-  annotations: { readOnlyHint: true },
-  cache: '1h',
-  handler: async ({ city, unit }) => {
-    const data = await fetchWeather(city)
-    return { temperature: data.temp, unit, city }
-  }
+  description: 'Add a list of numbers',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  inputSchema: z.object({
+    values: z.array(z.number()).min(1).describe('Numbers to sum'),
+  }),
+  outputSchema: z.object({ total: z.number() }),
+  handler: ({ values }) => ({
+    total: values.reduce((sum, value) => sum + value, 0),
+  }),
 })
 ```
 
 #resources
 ```ts
-// server/mcp/resources/readme.ts
+// server/mcp/resources/guide.ts
+import { z } from 'zod'
+import { defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
+
 export default defineMcpResource({
-  file: 'README.md',
-  description: 'The project documentation',
-  annotations: {
-    audience: ['user', 'assistant'],
-    lastModified: new Date().toISOString(),
-  }
+  uriTemplate: 'docs://guides/{slug}',
+  description: 'Read an application guide',
+  mimeType: 'text/markdown',
+  handler: async (_uri, variables) => {
+    const { slug } = z.object({ slug: z.string().min(1) }).parse(variables)
+    return await readGuide(slug)
+  },
 })
 ```
 
 #prompts
 ```ts
-// server/mcp/prompts/summarize.ts
+// server/mcp/prompts/weekly-digest.ts
 import { z } from 'zod'
+import { defineMcpPrompt } from '@nuxtjs/mcp-toolkit/server'
 
 export default defineMcpPrompt({
-  description: 'Summarize a text',
-  inputSchema: {
-    text: z.string().describe('Text to summarize'),
-    format: z.enum(['bullet-points', 'paragraph']).default('paragraph')
-  },
-  handler: async ({ text, format }) =>
-    `Summarize this text as ${format}:\n\n${text}`
+  scopes: ['admin:analytics'],
+  description: 'Generate a weekly activity digest',
+  inputSchema: z.object({
+    sinceDays: z.coerce.number().int().min(1).max(60).default(7),
+  }),
+  handler: ({ sinceDays }) =>
+    `Summarize feedback and traffic for the last ${sinceDays} days.`,
 })
 ```
+
+#servers
+```ts
+// server/mcp-admin/index.ts
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
+import { betterAuth } from '@nuxtjs/mcp-toolkit/oauth/better-auth'
+
+export default defineMcpServer({
+  name: 'admin',
+  description: 'Team-only MCP server for analytics and feedback.',
+  oauth: betterAuth({
+    resource: 'https://nuxt.com/mcp/admin',
+    issuer: 'https://nuxt.com',
+    jwks: 'https://nuxt.com/api/auth/jwks',
+    scopesSupported: ['offline_access', 'admin:analytics', 'admin:chats'],
+  }),
+  authorize: ({ sub }) => isMcpAdmin(sub),
+})
+```
+::
+
+::landing-architecture
+---
+href: https://github.com/nuxt/nuxt.com/pull/2567
+hrefLabel: nuxt/nuxt.com#2567
+linkLabel: Read the nuxt.com walkthrough
+to: /1.x/examples/admin-mcp-server
+---
+#title
+One Nuxt app, isolated MCP servers
+
+#description
+Configure public and private endpoints with `mcp.servers` and `defineMcpServer`. Enforce OAuth 2.1, server policies, per-tool scopes, and service tokens before any handler runs.
+::
+
+::landing-features
+#title
+Built for production MCP servers
+
+#description
+Powered by a web-standard Nitro runtime on `h3-mcp`, with typed definitions, multi-server composition, and full developer tooling.
+
+#features
+:landing-feature-item{description="Runs on nitro-mcp-toolkit and h3-mcp with no Node built-ins. Deploy on Nitro 2 or Nitro 3 across Node, Vercel, Cloudflare Workers, Deno, and Bun." icon="i-lucide-cpu" title="Nitro 2 & 3 engine" to="/1.x/advanced/protocol-runtimes"}
+
+:landing-feature-item{description="Create files in server/mcp/{tools,resources,prompts}, including across Nuxt layers. Filenames become names with no manual registry." icon="i-lucide-folder-search" title="File-based discovery" to="/1.x/servers/directories-layers"}
+
+:landing-feature-item{description="Scale from one /mcp route to named mcp.servers, defineMcpServer files, directory overlays, or explicit createMcpHandler() routes." icon="i-lucide-layers" title="Composition APIs" to="/1.x/servers/composition"}
+
+:landing-feature-item{description="Built-in OAuth 2.1 resource server with Better Auth, Clerk, Okta, and WorkOS adapters plus automatic RFC 9728 discovery metadata." icon="i-lucide-shield-check" title="OAuth 2.1 & providers" to="/1.x/authentication/providers"}
+
+:landing-feature-item{description="Require per-definition scopes with 403 insufficient_scope challenges, run authorize() per request, and accept scoped service tokens." icon="i-lucide-lock" title="Scopes & service tokens" to="/1.x/authentication/scopes"}
+
+:landing-feature-item{description="Validate inputs and outputs with Zod, Valibot, or ArkType. Return plain objects for structuredContent with a JSON text fallback." icon="i-lucide-braces" title="Standard Schema & outputs" to="/1.x/tools/define-tools"}
+
+:landing-feature-item{description="Import stable Mcp* types from @nuxtjs/mcp-toolkit/server with full inference and no leaked internal engine types." icon="i-lucide-file-code-2" title="Toolkit-owned types" to="/1.x/reference/types"}
+
+:landing-feature-item{description="Answer 2026-07-28 and 2025-era MCP clients on one URL by default (era: 'dual'), including elicitation and progress notifications." icon="i-lucide-network" title="Dual protocol support" to="/1.x/advanced/protocol-runtimes"}
+
+:landing-feature-item{description="Read verified identity, cancellation, and middleware state from (args, event) in every handler, and pair with Nitro cached functions." icon="i-lucide-zap" title="Request context & caching" to="/1.x/advanced/request-context"}
+
+:landing-feature-item{description="Ship InstallButton, SVG badges, IDE deeplinks for Cursor and VS Code, and an llms.txt section that advertises your endpoint." icon="i-lucide-download" title="1-click client install" to="/1.x/getting-started/connection"}
+
+:landing-feature-item{description="Drive a real MCP client against your handlers in memory during CI, and verify tool selection with the AI SDK and Evalite." icon="i-lucide-flask-conical" title="Testing & evals" to="/1.x/advanced/testing"}
+
+:landing-feature-item{description="Inspect live tools, resources, and prompts in Nuxt DevTools, and install Agent Skills so coding agents build and review tools with you." icon="i-lucide-wand-2" title="DevTools & Agent Skills" to="/1.x/getting-started/agent-skills"}
 ::
 
 ::landing-dev-tools
 ---
 darkImage: /mcp-devtools-dark.png
-imageAlt: Nuxt MCP DevTools
+imageAlt: MCP Inspector tab in Nuxt DevTools
 lightImage: /mcp-devtools-light.png
+linkLabel: Inspector docs
+to: /1.x/getting-started/inspector
 ---
 #title
-Built-in Inspector
+Built-in DevTools Inspector
 
 #description
-Debug your MCP server in real-time. View registered tools, resources, and prompts, and monitor client connections and request logs.
+Launch the bundled MCP Inspector directly from Nuxt DevTools. List and call tools, read resources, expand prompts, and pass local auth headers with no client setup.
 ::
 
 ::landing-cta
 ---
 links:
   - label: Get Started
-    to: /getting-started/installation
+    to: /1.x/getting-started/installation
     icon: i-lucide-arrow-right
     trailing: true
+    color: primary
+    size: xl
+  - label: Migrate from 0.x
+    to: /1.x/getting-started/migration
+    icon: i-lucide-git-branch
     color: neutral
+    variant: outline
     size: xl
   - label: Star on GitHub
     to: https://github.com/nuxt-modules/mcp-toolkit
     icon: i-lucide-github
-    trailing: true
     color: neutral
     variant: ghost
     size: xl
 ---
 #title
-Ready to build your first MCP Server?
+Ready to build your Nuxt MCP server?
 
 #description
-Get started in minutes with our comprehensive guide and examples.
+Install the 1.0 beta, define your first typed tool, and connect Claude, Cursor, or VS Code in minutes.
 ::

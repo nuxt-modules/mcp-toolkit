@@ -1,52 +1,62 @@
 <script setup lang="ts">
-import {
-  Shader,
-  DotGrid,
-  Glow,
-  GridDistortion,
-  ImageTexture,
-} from 'shaders/vue'
+// The WGSL shader compiles into a running GPU loop on mount, so shader edits
+// need a page reload to take effect.
+import type { McpShaderHandle } from '~/utils/mcp-shader'
+
+const canvas = useTemplateRef('canvas')
+const colorMode = useColorMode()
+const backend = ref<'webgpu' | 'webgl2'>('webgpu')
+
+let handle: McpShaderHandle | undefined
+
+function mountShader(el: HTMLCanvasElement, kind: 'webgpu' | 'webgl2') {
+  handle?.stop()
+  handle = undefined
+
+  const shared = {
+    dark: colorMode.value === 'dark',
+    static: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  }
+
+  if (kind === 'webgpu' && 'gpu' in navigator) {
+    handle = startMcpShader(el, {
+      ...shared,
+      onLost: () => {
+        // Switch to a fresh canvas element so WebGL2 can acquire a clean context.
+        backend.value = 'webgl2'
+      },
+    })
+    return
+  }
+
+  handle = startMcpShaderGl(el, shared)
+}
+
+watch(canvas, (el) => {
+  handle?.stop()
+  handle = undefined
+  if (!el) return
+  if (backend.value === 'webgpu' && !('gpu' in navigator)) {
+    backend.value = 'webgl2'
+    return
+  }
+  mountShader(el, backend.value)
+}, { flush: 'post', immediate: true })
+
+watch(() => colorMode.value, mode => handle?.setTheme(mode === 'dark'))
+
+onBeforeUnmount(() => {
+  handle?.stop()
+  handle = undefined
+})
 </script>
 
 <template>
-  <Motion
-    :initial="{ opacity: 0 }"
-    :animate="{ opacity: 1 }"
-    :transition="{ duration: 2, ease: 'easeOut' }"
-  >
-    <Shader class="size-full invert dark:invert-0">
-      <ImageTexture
-        id="idmi372riw2o0ok3vcx"
-        url="/mcp.png"
-        :visible="false"
-        mask-type="alpha"
-        object-fit="contain"
-        :transform="{ edges: 'transparent', scale: 1.2, anchorX: 0.5, anchorY: 0.5, offsetX: 0, offsetY: 0, rotation: 0 }"
-      />
-      <DotGrid
-        color="#ffffff"
-        :density="80"
-        :dot-size="0.3"
-        :twinkle="1"
-        mask-type="alpha"
-        :transform="{ edges: 'transparent', scale: 1, anchorX: 0.5, anchorY: 0.5, offsetX: 0, offsetY: 0, rotation: 0 }"
-        mask-source="idmi372riw2o0ok3vcx"
-      />
-      <Glow
-        :size="7.55"
-        mask-type="alpha"
-        :intensity="0.23"
-        :threshold="0.13"
-        :transform="{ edges: 'transparent', scale: 1, anchorX: 0.5, anchorY: 0.5, offsetX: 0, offsetY: 0, rotation: 0 }"
-      />
-      <GridDistortion
-        :decay="3"
-        edges="stretch"
-        :swirl="0"
-        :radius="1"
-        :grid-size="20"
-        :intensity="1"
-      />
-    </Shader>
-  </Motion>
+  <div aria-hidden="true">
+    <canvas
+      :key="backend"
+      ref="canvas"
+      class="size-full"
+    />
+  </div>
 </template>
