@@ -35,7 +35,7 @@ Use a complete schema rather than a raw Zod shape. Defaults are applied before t
 
 Names and titles come from filenames unless explicitly set. A subdirectory supplies an inferred group. Duplicate advertised names within an endpoint fail validation.
 
-A string is a user message. Return explicit messages for an assistant response or a multi-message conversation; the old `role` property is removed. See [arguments and message results](https://mcp-toolkit.nuxt.dev/prompts/define-prompts).
+A string is a user message. Return explicit messages for an assistant response or a multi-message conversation; the old `role` property is removed. See [arguments and message results](https://mcp-toolkit.nuxt.dev/1.x/prompts/define-prompts).
 
 ## Choose one argument contract
 

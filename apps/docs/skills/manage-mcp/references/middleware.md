@@ -47,7 +47,7 @@ export default defineMcpTool({
 
 Input tools receive `(args, event)`; no-input tools receive `event`. The MCP event uses H3 v2 even on a Nitro 2 host. APIs requiring a native H3 v1 event need host integration; do not force the type with a cast.
 
-The old endpoint `middleware(event, next)` option and `extractToolNames` helper are removed. Use native middleware for host concerns, endpoint authentication for access, and [tool-call hooks](https://mcp-toolkit.nuxt.dev/advanced/observability) for operation metrics. Read protocol context in the callback rather than consuming the request body in middleware.
+The old endpoint `middleware(event, next)` option and `extractToolNames` helper are removed. Use native middleware for host concerns, endpoint authentication for access, and [tool-call hooks](https://mcp-toolkit.nuxt.dev/1.x/advanced/observability) for operation metrics. Read protocol context in the callback rather than consuming the request body in middleware.
 
 ## Record settled calls
 
@@ -102,4 +102,4 @@ The callback receives the same settled-call payload. Composed routes use their o
 | `mcp:config:resolved` | Explicit endpoint configuration and current-request authorization |
 | `mcp:server:created` | Definition composition and installed engine extension plugins |
 
-The new runtime has no SDK server to mutate. Keep protocol behavior in the shared engine and application business logic in services. See [observability](https://mcp-toolkit.nuxt.dev/advanced/observability), [custom roots](https://mcp-toolkit.nuxt.dev/servers/directories-layers), and [endpoint composition](https://mcp-toolkit.nuxt.dev/servers/composition).
+The new runtime has no SDK server to mutate. Keep protocol behavior in the shared engine and application business logic in services. See [observability](https://mcp-toolkit.nuxt.dev/1.x/advanced/observability), [custom roots](https://mcp-toolkit.nuxt.dev/1.x/servers/directories-layers), and [endpoint composition](https://mcp-toolkit.nuxt.dev/1.x/servers/composition).
