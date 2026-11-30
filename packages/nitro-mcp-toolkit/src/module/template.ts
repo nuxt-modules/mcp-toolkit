@@ -141,19 +141,3 @@ export function renderServers(
 
   return `${BANNER}\n${exports.join('\n')}\n`
 }
-
-/**
- * App-specific names (`adminMcp`, …) the published stub cannot list. Merged
- * onto `nitro-mcp-toolkit/servers` once Nitro writes its types.
- */
-export function renderServerTypes(instances: readonly { exportName: string }[]): string {
-  const names = instances
-    .map((instance) => `  export const ${instance.exportName}: McpHandler`)
-    .join('\n')
-
-  return `declare module 'nitro-mcp-toolkit/servers' {
-  import type { McpHandler } from 'nitro-mcp-toolkit'
-${names}
-}
-`
-}
