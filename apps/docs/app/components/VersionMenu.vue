@@ -36,12 +36,18 @@ const items = computed<DropdownMenuItem[]>(() => DOCS_VERSIONS.map(v => ({
     :content="{ align: 'start' }"
   >
     <UButton
-      :label="version.prerelease ? `${version.label} (beta)` : version.label"
       color="neutral"
       variant="subtle"
       size="xs"
       trailing-icon="i-lucide-chevron-down"
       aria-label="Documentation version"
-    />
+    >
+      {{ version.label }}
+      <!-- The smallest phones keep the header on one line; the page's beta alert still says it. -->
+      <span
+        v-if="version.prerelease"
+        class="max-[379px]:hidden"
+      >(beta)</span>
+    </UButton>
   </UDropdownMenu>
 </template>

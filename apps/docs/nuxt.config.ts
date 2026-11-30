@@ -240,9 +240,10 @@ export default defineNuxtConfig({
 
   llms: {
     domain: 'https://mcp-toolkit.nuxt.dev',
-    sections: DOCS_VERSIONS.map(version => ({
+    // Stable first, so an agent reading top-down reaches the API most projects run.
+    sections: DOCS_VERSIONS.toSorted((a, b) => Number(a.prerelease) - Number(b.prerelease)).map(version => ({
       title: `${version.label}${version.prerelease ? ' (beta)' : ''}`,
-      description: `Documentation for \`@nuxtjs/mcp-toolkit@${version.distTag}\`.${version.prerelease ? ` The stable release is documented in ${DEFAULT_DOCS_VERSION.label}.` : ''}`,
+      description: `Documentation for \`@nuxtjs/mcp-toolkit@${version.distTag}\`.${version.prerelease ? ` Its APIs may still change during the beta. The stable release is documented in ${DEFAULT_DOCS_VERSION.label}.` : ''}`,
       contentCollection: version.collection,
     })),
     title: 'Nuxt MCP Toolkit',

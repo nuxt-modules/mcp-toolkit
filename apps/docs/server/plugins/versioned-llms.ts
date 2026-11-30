@@ -31,7 +31,7 @@ export default defineNitroPlugin((nitroApp) => {
   nitroApp.hooks.hook('llms:generate', (_event: H3Event, options: LlmsOptions) => {
     const sets = options.sections.find(section => section.title === 'Documentation Sets')
     if (!sets) return
-    sets.links = DOCS_VERSIONS.map(version => ({
+    sets.links = DOCS_VERSIONS.toSorted((a, b) => Number(a.prerelease) - Number(b.prerelease)).map(version => ({
       title: `Nuxt MCP Toolkit ${version.label}${version.prerelease ? ' (beta)' : ''}`,
       description: `Every page of the ${version.label} documentation (\`@nuxtjs/mcp-toolkit@${version.distTag}\`) in one file.${version.slug === DEFAULT_DOCS_VERSION.slug ? ' Also served at /llms-full.txt.' : ''}`,
       href: `${options.domain}/${version.slug}/llms-full.txt`,
