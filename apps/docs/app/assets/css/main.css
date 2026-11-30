@@ -8,6 +8,20 @@
 
 .dark {
   --ui-bg: #060606;
+  color-scheme: dark;
+}
+
+/* Clip horizontal overflow without breaking position: sticky; keep sideways trackpad swipe navigation working. */
+html,
+body {
+  overflow-x: clip;
+}
+
+/* Disable vertical rubber-band bounce on mouse/trackpad-only devices while keeping pull-to-refresh on touchscreens. */
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  html {
+    overscroll-behavior-y: none;
+  }
 }
 
 .main-gradient {
