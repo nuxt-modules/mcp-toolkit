@@ -30,6 +30,8 @@ overrides:
   'undici@5.29.0': 8.12.3
   # Docus and Nuxt Studio still constrain Sharp to the vulnerable 0.34 release.
   'sharp@<0.35.0': 0.35.5
+  # vgpu@0.3.1 pins @modelcontextprotocol/server 2.0.0 (GHSA-jm63-cq47-j5jp, GHSA-f897-62hf-6gxq).
+  '@modelcontextprotocol/server@2.0.0': 2.4.0
 
 minimumReleaseAge: 2880
 

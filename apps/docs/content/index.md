@@ -109,49 +109,39 @@ export default defineMcpServer({
 
 ::landing-architecture
 ---
-href: https://github.com/nuxt/nuxt.com/pull/2567
-hrefLabel: nuxt/nuxt.com#2567
-linkLabel: Read the nuxt.com walkthrough
+linkLabel: See how nuxt.com wires both servers
 to: /1.x/examples/admin-mcp-server
 ---
 #title
-One Nuxt app, isolated MCP servers
+Public and private endpoints in one app
 
 #description
-Configure public and private endpoints with `mcp.servers` and `defineMcpServer`. Enforce OAuth 2.1, server policies, per-tool scopes, and service tokens before any handler runs.
+Serve open tools at `/mcp` and lock down internal tools at `/mcp/admin`. Each folder keeps its own catalog and auth rules.
 ::
 
 ::landing-features
 #title
-Built for production MCP servers
+Everything you need to ship an MCP server
 
 #description
-Powered by a web-standard Nitro runtime on `h3-mcp`, with typed definitions, multi-server composition, and full developer tooling.
+Write standard TypeScript files in your Nuxt app—the toolkit handles discovery, validation, authentication, and deployment.
 
 #features
-:landing-feature-item{description="Runs on nitro-mcp-toolkit and h3-mcp with no Node built-ins. Deploy on Nitro 2 or Nitro 3 across Node, Vercel, Cloudflare Workers, Deno, and Bun." icon="i-lucide-cpu" title="Nitro 2 & 3 engine" to="/1.x/advanced/protocol-runtimes"}
+:landing-feature-item{description="Drop files into server/mcp/tools, resources, or prompts. Routes, names, and schemas wire up automatically." icon="i-lucide-folder-search" title="File-based discovery" to="/1.x/servers/directories-layers"}
 
-:landing-feature-item{description="Create files in server/mcp/{tools,resources,prompts}, including across Nuxt layers. Filenames become names with no manual registry." icon="i-lucide-folder-search" title="File-based discovery" to="/1.x/servers/directories-layers"}
+:landing-feature-item{description="Validate inputs and outputs with Zod, Valibot, or ArkType, and return plain objects with full TypeScript inference." icon="i-lucide-braces" title="Type-safe schemas" to="/1.x/tools/define-tools"}
 
-:landing-feature-item{description="Scale from one /mcp route to named mcp.servers, defineMcpServer files, directory overlays, or explicit createMcpHandler() routes." icon="i-lucide-layers" title="Composition APIs" to="/1.x/servers/composition"}
+:landing-feature-item{description="Protect private endpoints with Better Auth, Clerk, Okta, WorkOS, or service tokens, and restrict tools by scope." icon="i-lucide-shield-check" title="OAuth 2.1 & scopes" to="/1.x/authentication/providers"}
 
-:landing-feature-item{description="Built-in OAuth 2.1 resource server with Better Auth, Clerk, Okta, and WorkOS adapters plus automatic RFC 9728 discovery metadata." icon="i-lucide-shield-check" title="OAuth 2.1 & providers" to="/1.x/authentication/providers"}
+:landing-feature-item{description="Run a public /mcp endpoint and a private /mcp/admin endpoint in one Nuxt app with separate catalogs and auth." icon="i-lucide-layers" title="Multiple isolated servers" to="/1.x/servers/composition"}
 
-:landing-feature-item{description="Require per-definition scopes with 403 insufficient_scope challenges, run authorize() per request, and accept scoped service tokens." icon="i-lucide-lock" title="Scopes & service tokens" to="/1.x/authentication/scopes"}
+:landing-feature-item{description="Web-standard runtime for Nitro 2 and Nitro 3 with no Node built-ins. Deploy to Vercel, Cloudflare Workers, Node, Deno, or Bun." icon="i-lucide-cloud" title="Deploy anywhere Nitro runs" to="/1.x/advanced/protocol-runtimes"}
 
-:landing-feature-item{description="Validate inputs and outputs with Zod, Valibot, or ArkType. Return plain objects for structuredContent with a JSON text fallback." icon="i-lucide-braces" title="Standard Schema & outputs" to="/1.x/tools/define-tools"}
+:landing-feature-item{description="Add an InstallButton or deeplink so users connect your MCP server to Cursor, VS Code, or Claude in one click." icon="i-lucide-download" title="One-click client install" to="/1.x/getting-started/connection"}
 
-:landing-feature-item{description="Import stable Mcp* types from @nuxtjs/mcp-toolkit/server with full inference and no leaked internal engine types." icon="i-lucide-file-code-2" title="Toolkit-owned types" to="/1.x/reference/types"}
+:landing-feature-item{description="List tools, run arguments, and inspect responses straight from Nuxt DevTools without leaving your app." icon="i-lucide-terminal" title="Built-in DevTools Inspector" to="/1.x/getting-started/inspector"}
 
-:landing-feature-item{description="Answer 2026-07-28 and 2025-era MCP clients on one URL by default (era: 'dual'), including elicitation and progress notifications." icon="i-lucide-network" title="Dual protocol support" to="/1.x/advanced/protocol-runtimes"}
-
-:landing-feature-item{description="Read verified identity, cancellation, and middleware state from (args, event) in every handler, and pair with Nitro cached functions." icon="i-lucide-zap" title="Request context & caching" to="/1.x/advanced/request-context"}
-
-:landing-feature-item{description="Ship InstallButton, SVG badges, IDE deeplinks for Cursor and VS Code, and an llms.txt section that advertises your endpoint." icon="i-lucide-download" title="1-click client install" to="/1.x/getting-started/connection"}
-
-:landing-feature-item{description="Drive a real MCP client against your handlers in memory during CI, and verify tool selection with the AI SDK and Evalite." icon="i-lucide-flask-conical" title="Testing & evals" to="/1.x/advanced/testing"}
-
-:landing-feature-item{description="Inspect live tools, resources, and prompts in Nuxt DevTools, and install Agent Skills so coding agents build and review tools with you." icon="i-lucide-wand-2" title="DevTools & Agent Skills" to="/1.x/getting-started/agent-skills"}
+:landing-feature-item{description="Drive a real MCP client against your handlers in memory during CI with Vitest—no extra server or tunnel required." icon="i-lucide-flask-conical" title="Test like any route" to="/1.x/advanced/testing"}
 ::
 
 ::landing-dev-tools
@@ -159,14 +149,14 @@ Powered by a web-standard Nitro runtime on `h3-mcp`, with typed definitions, mul
 darkImage: /mcp-devtools-dark.png
 imageAlt: MCP Inspector tab in Nuxt DevTools
 lightImage: /mcp-devtools-light.png
-linkLabel: Inspector docs
+linkLabel: Read the Inspector docs
 to: /1.x/getting-started/inspector
 ---
 #title
 Built-in DevTools Inspector
 
 #description
-Launch the bundled MCP Inspector directly from Nuxt DevTools. List and call tools, read resources, expand prompts, and pass local auth headers with no client setup.
+Test tools, read resources, and expand prompts straight from Nuxt DevTools—no external client setup needed.
 ::
 
 ::landing-cta
