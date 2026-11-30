@@ -148,6 +148,37 @@ Auth, elicitation, testing, and deployment
 Isolate public and private servers, ask users for input mid-call, run contract tests in Vitest, and deploy anywhere Nitro runs.
 ::
 
+::landing-observability
+---
+linkLabel: Read the Observability docs
+to: /1.x/advanced/observability
+---
+#title
+Know what every agent did, and why it failed
+
+#description
+Each request, auth decision, and tool call is reported with its outcome and duration. Log each request as one evlog wide event, or trace it with OpenTelemetry in Sentry, Datadog, or any OTLP backend.
+
+#event
+```json
+{
+  "level": "error",
+  "path": "/mcp",
+  "order": { "id": "o_42" },
+  "mcp": {
+    "method": { "name": "tools/call" },
+    "client": { "name": "claude-code", "version": "2.1.0" },
+    "operation": { "kind": "tool", "outcome": "error", "duration_ms": 37 }
+  },
+  "gen_ai": {
+    "tool": { "name": "refund", "call": { "arguments": "{\"orderId\":\"o_42\"}" } }
+  },
+  "jsonrpc": { "request": { "id": "7" } },
+  "error": { "message": "Refund window closed", "why": "Order older than 30 days" }
+}
+```
+::
+
 ::landing-dev-tools
 ---
 darkImage: /mcp-devtools-dark.png
