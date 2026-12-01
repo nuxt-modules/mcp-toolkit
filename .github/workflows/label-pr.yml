@@ -4,8 +4,6 @@ on:
   pull_request_target:
     types:
       - opened
-    branches:
-      - main
 
 permissions: {}
 
@@ -45,7 +43,7 @@ jobs:
               ci: 'ci',
               docs: 'documentation',
               enhancement: 'enhancement',
-              chore: 'dependencies',
+              'chore(deps)': 'dependencies',
               perf: 'performance',
               style: 'style',
               test: 'test',
