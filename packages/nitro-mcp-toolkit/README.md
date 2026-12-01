@@ -442,7 +442,7 @@ Every endpoint also writes one OpenTelemetry server span per MCP message, such a
 
 One observer ships as a subpath with an optional peer dependency:
 
-- `evlog()` from `nitro-mcp-toolkit/evlog` (evlog 2.38 or later) puts MCP fields on evlog's wide event, under OpenTelemetry MCP semantic-convention names. With evlog's Nitro module it joins the event that module writes, so `useLogger(event)` in a tool adds to the same event; `mcp({ evlog: true })` installs it. Elsewhere it creates and emits the request logger itself. Argument and result capture is opt-in and runs evlog's `redact` rules first.
+- `evlog()` from `nitro-mcp-toolkit/evlog` (evlog 2.38 or later) puts MCP fields on evlog's wide event, under OpenTelemetry MCP semantic-convention names. With evlog's Nitro module it joins the event that module writes, so `useLogger(event)` in a tool adds to the same event; `mcp()` installs it whenever that module is present, and `mcp({ evlog: false })` leaves it out. Elsewhere it creates and emits the request logger itself. Argument and result capture is opt-in and runs evlog's `redact` rules first.
 
 `otel()` from `nitro-mcp-toolkit/otel` types the `tracing` options against `@opentelemetry/api`, to pass your own tracer. `registerVercelOTel()` from `nitro-mcp-toolkit/vercel` registers `@vercel/otel` by hand.
 
