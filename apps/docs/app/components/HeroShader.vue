@@ -1,9 +1,14 @@
 <script setup lang="ts">
 // The WGSL shader compiles into a running GPU loop on mount, so shader edits
 // need a page reload to take effect.
+import { useElementSize } from '@vueuse/core'
 import type { McpShaderHandle } from '~/utils/mcp-shader'
 
+const root = useTemplateRef('root')
 const canvas = useTemplateRef('canvas')
+// The hero hides the shader on small screens; only start a GPU device while it is laid out.
+const { width } = useElementSize(root)
+const shown = computed(() => width.value > 0)
 const colorMode = useColorMode()
 const backend = ref<'webgpu' | 'webgl2'>('webgpu')
 
@@ -32,10 +37,10 @@ function mountShader(el: HTMLCanvasElement, kind: 'webgpu' | 'webgl2') {
   handle = startMcpShaderGl(el, shared)
 }
 
-watch(canvas, (el) => {
+watch([canvas, shown], ([el, isShown]) => {
   handle?.stop()
   handle = undefined
-  if (!el) return
+  if (!el || !isShown) return
   if (backend.value === 'webgpu' && !('gpu' in navigator)) {
     backend.value = 'webgl2'
     return
@@ -53,6 +58,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="root"
     aria-hidden="true"
     class="overflow-hidden"
   >
