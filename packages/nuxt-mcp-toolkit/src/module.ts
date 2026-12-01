@@ -87,7 +87,7 @@ export default defineNuxtModule<ModuleOptions>({
       config.modules ??= []
       config.modules.push(...instances)
     })
-    const hooks = resolver.resolve('runtime/server/types/hooks.d.ts')
+    const hooks = resolver.resolve(`runtime/server/types/hooks-nitro${nitroVersion}.d.ts`)
     const virtual = resolver.resolve('runtime/types/virtual-modules.d.ts')
     nuxt.hook('prepare:types', ({ references }) => {
       references.push({ path: hooks }, { path: virtual })
