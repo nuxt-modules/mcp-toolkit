@@ -45,7 +45,7 @@ jobs:
               ci: 'ci',
               docs: 'documentation',
               enhancement: 'enhancement',
-              chore: 'dependencies',
+              'chore(deps)': 'dependencies',
               perf: 'performance',
               style: 'style',
               test: 'test',
