@@ -9,7 +9,7 @@ import {
   createMcpHandler as createSdkHandler,
 } from '@modelcontextprotocol/server'
 import { engineBatchLimit, peekBody } from '../cancellation.ts'
-import { McpError, asProtocolError, protocolData } from '../errors.ts'
+import { McpError, asProtocolError, configError, protocolData } from '../errors.ts'
 import { serveWithEngine } from '../handler.ts'
 import { describeIssues, validate } from '../schema.ts'
 import { onClose } from '../stream.ts'
@@ -48,7 +48,10 @@ const INVALID_PARAMS = -32602
 function jsonSchema(schema: StandardTypedV1, side: 'input' | 'output'): JsonObject {
   const converter = (schema as Standard)['~standard'].jsonSchema
   if (!converter)
-    throw new TypeError('The SDK engine needs a Standard JSON Schema (Zod 4, ArkType, Valibot).')
+    throw configError(
+      'mcp.INVALID_SCHEMA',
+      'The SDK engine needs a Standard JSON Schema (Zod 4, ArkType, Valibot).',
+    )
   return converter[side]({ target: TARGET })
 }
 
@@ -96,7 +99,8 @@ async function guard<T>(
 
 function toolInputSchema(schema: StandardTypedV1): JsonObject & { type: 'object' } {
   const json = jsonSchema(schema, 'input')
-  if (json.type !== 'object') throw new TypeError('A tool input schema must describe an object.')
+  if (json.type !== 'object')
+    throw configError('mcp.INVALID_SCHEMA', 'A tool input schema must describe an object.')
   return { ...json, type: 'object' }
 }
 
@@ -163,10 +167,20 @@ export const sdkEngine: McpEngine<never> = {
   create(spec, plugins) {
     const { server: info, era = 'dual', session, limits, catalog, selectTools } = spec
     if (plugins !== undefined)
-      throw new TypeError('The SDK engine does not support extension plugins yet.')
+      throw configError(
+        'mcp.UNSUPPORTED_BY_ENGINE',
+        'The SDK engine does not support extension plugins yet.',
+      )
     if (session === true || (typeof session === 'object' && session.enabled !== false))
-      throw new TypeError('The SDK engine does not support legacy sessions.')
-    if (era === 'legacy') throw new TypeError("The SDK engine cannot serve `era: 'legacy'` alone.")
+      throw configError(
+        'mcp.UNSUPPORTED_BY_ENGINE',
+        'The SDK engine does not support legacy sessions.',
+      )
+    if (era === 'legacy')
+      throw configError(
+        'mcp.UNSUPPORTED_BY_ENGINE',
+        "The SDK engine cannot serve `era: 'legacy'` alone.",
+      )
 
     const gate = createGate(spec)
 

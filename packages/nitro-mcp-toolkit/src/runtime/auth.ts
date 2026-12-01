@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 import type { H3Event } from 'h3/generic'
 import type { McpOAuth } from './oauth.ts'
 
@@ -33,14 +34,20 @@ export function assertMcpOAuth(oauth: McpOAuth): void {
     !oauth.auth.schemes?.includes('bearer') ||
     typeof oauth.metadataHandler !== 'function'
   ) {
-    throw new TypeError('MCP oauth must be created with createMcpOAuth or a provider adapter.')
+    throw configError(
+      'mcp.INVALID_OAUTH',
+      'MCP oauth must be created with createMcpOAuth or a provider adapter.',
+    )
   }
 }
 
 /** Type runtime auth modules and refuse an invalid export before serving requests. */
 export function defineMcpAuth(auth: McpAuthOptions): McpAuthOptions {
   if (!auth || typeof auth !== 'object') {
-    throw new TypeError('MCP auth modules must default-export authentication options.')
+    throw configError(
+      'mcp.INVALID_AUTH_MODULE',
+      'MCP auth modules must default-export authentication options.',
+    )
   }
 
   return auth

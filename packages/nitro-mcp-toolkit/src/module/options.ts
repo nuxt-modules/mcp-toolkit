@@ -1,3 +1,4 @@
+import { configError } from '../runtime/errors.ts'
 import type { Icon } from '../runtime/spec.ts'
 import type { DefinitionDir } from './discover.ts'
 import type { McpEra, McpLimitsOptions } from '../runtime/handler.ts'
@@ -222,7 +223,7 @@ function normalizeRoute(route: string): string {
   const trimmed = route.trim().replace(/\/+$/, '')
 
   if (trimmed === '') {
-    throw new Error('[nitro-mcp-toolkit] `route` cannot be empty.')
+    throw configError('mcp.INVALID_ROUTE', '`route` cannot be empty.')
   }
 
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
@@ -230,12 +231,16 @@ function normalizeRoute(route: string): string {
 
 export function resolveOAuthOptions(oauth: McpModuleOAuthOptions): ResolvedMcpOAuthOptions {
   if (oauth.authorizationServers.length === 0) {
-    throw new Error('[nitro-mcp-toolkit] `oauth.authorizationServers` needs at least one issuer.')
+    throw configError(
+      'mcp.INVALID_OAUTH',
+      '`oauth.authorizationServers` needs at least one issuer.',
+    )
   }
 
   if (!oauth.jwt?.jwks) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `oauth` on `mcp()` needs `jwt`. Configure opaque tokens with `createMcpOAuth({ verify })` in the MCP directory index file.',
+    throw configError(
+      'mcp.INVALID_OAUTH',
+      '`oauth` on `mcp()` needs `jwt`. Configure opaque tokens with `createMcpOAuth({ verify })` in the MCP directory index file.',
     )
   }
 
@@ -263,17 +268,18 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
   } = options
 
   if (oauth && auth !== undefined) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `oauth` and `auth` cannot both be set. `oauth` already requires a bearer token.',
+    throw configError(
+      'mcp.AUTH_CONFLICT',
+      '`oauth` and `auth` cannot both be set. `oauth` already requires a bearer token.',
     )
   }
 
   if (typeof auth === 'string' && auth.trim() === '') {
-    throw new Error('[nitro-mcp-toolkit] `auth` must name an authentication module.')
+    throw configError('mcp.INVALID_AUTH_MODULE', '`auth` must name an authentication module.')
   }
 
   if (engine !== undefined && engine !== 'h3-mcp' && engine !== 'sdk') {
-    throw new Error("[nitro-mcp-toolkit] `engine` must be 'h3-mcp' or 'sdk'.")
+    throw configError('mcp.INVALID_ENGINE', "`engine` must be 'h3-mcp' or 'sdk'.")
   }
 
   return {

@@ -1,3 +1,4 @@
+import { configError } from '../runtime/errors.ts'
 import { readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'pathe'
 import { discoverDefinitions, discoverPlugins, discoverServerConfig } from './discover.ts'
@@ -65,8 +66,9 @@ function publishForDiscovery(nitro: McpNitro, route: string, slug: string, handl
 /** Select a root module when the convention is unambiguous. */
 function oneRootFile(route: string, name: string, paths: string[]): string | undefined {
   if (paths.length > 1) {
-    throw new Error(
-      `[nitro-mcp-toolkit] ${route} has more than one ${name} file ` +
+    throw configError(
+      'mcp.DUPLICATE_SERVER_FILE',
+      `${route} has more than one ${name} file ` +
         `(${paths.map((path) => basename(path)).join(', ')}). Keep one.`,
     )
   }
@@ -103,15 +105,15 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       const asId = `#mcp/${slug}/oauth-authorization-server`
 
       if (handlerId in nitro.options.virtual) {
-        throw new Error(
-          `[nitro-mcp-toolkit] Two MCP servers are mounted on ${route}. ` +
-            'Give each `mcp()` its own `route`.',
+        throw configError(
+          'mcp.ROUTE_CONFLICT',
+          `Two MCP servers are mounted on ${route}. ` + 'Give each `mcp()` its own `route`.',
         )
       }
 
       const authPath = auth ? resolve(nitro.options.rootDir, auth) : undefined
       if (authPath && !statSync(authPath, { throwIfNoEntry: false })?.isFile()) {
-        throw new Error(`[nitro-mcp-toolkit] ${route} auth module not found: ${authPath}`)
+        throw configError('mcp.INVALID_AUTH_MODULE', `${route} auth module not found: ${authPath}`)
       }
 
       const definitionsDir = (typeof dir === 'string' ? [dir] : dir).map((root) =>

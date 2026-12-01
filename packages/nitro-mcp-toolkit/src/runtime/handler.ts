@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 import { H3Event, HTTPError, toResponse } from 'h3'
 import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
@@ -381,8 +382,9 @@ export function serveWithEngine<Plugins>(
 
   if (oauth !== undefined) assertMcpOAuth(oauth)
   if (oauth !== undefined && configuredAuth !== undefined)
-    throw new TypeError('MCP auth and oauth cannot both be configured.')
-  if (authorize && !oauth) throw new TypeError('MCP authorize requires OAuth.')
+    throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
+  if (authorize && !oauth)
+    throw configError('mcp.AUTHORIZE_WITHOUT_OAUTH', 'MCP authorize requires OAuth.')
   const authentication =
     observers.some((observer) => observer.auth) && configured && configured.validate
       ? { ...configured, validate: observeAuthentication(configured.validate, observers) }

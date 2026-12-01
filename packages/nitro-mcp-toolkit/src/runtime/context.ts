@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 import type { H3Event } from 'h3/generic'
 import type { ClientCapabilities, Implementation } from './spec.ts'
 
@@ -79,8 +80,9 @@ export type McpEvent = H3Event & {
 export function attachNotify(event: H3Event, notify: McpNotifier): McpEvent {
   const mcp = event.context.mcp
   if (!mcp) {
-    throw new Error(
-      '[nitro-mcp-toolkit] No MCP request in scope. Handlers must be reached through the handler returned by `createMcpHandler`.',
+    throw configError(
+      'mcp.NO_MCP_REQUEST',
+      'No MCP request in scope. Handlers must be reached through the handler returned by `createMcpHandler`.',
     )
   }
 

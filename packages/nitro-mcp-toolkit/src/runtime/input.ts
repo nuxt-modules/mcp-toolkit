@@ -1,4 +1,4 @@
-import { mcpErrors } from './errors.ts'
+import { configError, mcpErrors } from './errors.ts'
 import type { H3Event } from 'h3/generic'
 import type {
   ClientCapabilities,
@@ -260,14 +260,23 @@ export function defineRequestState<T = unknown>(
 ): RequestStateCodec<T> {
   const subtle = globalThis.crypto?.subtle
   if (subtle === undefined)
-    throw new TypeError('defineRequestState requires the Web Crypto API (crypto.subtle)')
+    throw configError(
+      'mcp.INVALID_REQUEST_STATE_OPTIONS',
+      'defineRequestState requires the Web Crypto API (crypto.subtle)',
+    )
   const keyBytes =
     typeof options.key === 'string' ? utf8.encode(options.key) : Uint8Array.from(options.key)
   if (keyBytes.byteLength < 32)
-    throw new RangeError('defineRequestState: key must be at least 32 bytes')
+    throw configError(
+      'mcp.INVALID_REQUEST_STATE_OPTIONS',
+      'defineRequestState: key must be at least 32 bytes',
+    )
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
   if (!Number.isFinite(ttlMs) || ttlMs <= 0)
-    throw new RangeError('defineRequestState: ttlMs must be a positive finite number')
+    throw configError(
+      'mcp.INVALID_REQUEST_STATE_OPTIONS',
+      'defineRequestState: ttlMs must be a positive finite number',
+    )
   const { bind } = options
 
   let imported: Promise<CryptoKey> | undefined

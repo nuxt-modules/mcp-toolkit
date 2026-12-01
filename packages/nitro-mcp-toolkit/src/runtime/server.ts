@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 import { assertMcpOAuth, defineMcpAuth } from './auth.ts'
 import type { McpOAuth } from './oauth.ts'
 import type { McpHandlerOptions } from './handler.ts'
@@ -25,11 +26,14 @@ export type McpServerConfig = Pick<
 
 export function defineMcpServer(config: McpServerConfig): McpServerConfig {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    throw new TypeError('MCP index modules must default-export server configuration.')
+    throw configError(
+      'mcp.INVALID_SERVER_CONFIG',
+      'MCP index modules must default-export server configuration.',
+    )
   }
   if (config.auth !== undefined && config.auth !== false) defineMcpAuth(config.auth)
   if (config.oauth !== undefined) assertMcpOAuth(config.oauth)
   if (config.oauth !== undefined && config.auth !== undefined)
-    throw new TypeError('MCP auth and oauth cannot both be configured.')
+    throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
   return config
 }
