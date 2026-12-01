@@ -131,7 +131,7 @@ mcp({
 })
 ```
 
-Each tool, resource, or prompt module defaults to one definition. A plugins module defaults to a `defineMcpPlugins(...)` array, appended after the discovered plugins. Module specifiers are imported as written, so Nitro virtual modules work too. Included definitions are additive; duplicate names still fail validation. Generated definitions can name themselves, or take their name and title from the module basename.
+Each tool, resource, or prompt module defaults to one definition. A plugins module defaults to a `defineMcpPlugins(...)` array, appended after the discovered plugins; like `plugins.ts`, it needs the default h3-mcp engine. Module specifiers are imported as written, so Nitro virtual modules work too. Included definitions are additive; duplicate names still fail validation. Generated definitions can name themselves, or take their name and title from the module basename.
 
 Use `dir: []` for a server composed entirely of included modules.
 
