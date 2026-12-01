@@ -143,6 +143,8 @@ const SPECIFIC_CLIENTS: [RegExp, string][] = [
   [/gemini/i, 'gemini'],
   [/grok/i, 'grok'],
   [/hermes-agent|nousresearch/i, 'hermes'],
+  [/opencode/i, 'opencode'],
+  [/perplexity/i, 'perplexity'],
   [/mcp-inspector|modelcontextprotocol\/inspector/i, 'mcp-inspector'],
 ]
 const USER_AGENTS: [RegExp, string][] = [
@@ -151,14 +153,27 @@ const USER_AGENTS: [RegExp, string][] = [
   [/^Cursor\b/i, 'cursor'],
   [/^Muse\b/i, 'muse'],
   [/^v0\b/i, 'v0'],
+  [/^Devin\b/i, 'devin'],
+  [/^omp\b/i, 'omp'],
 ]
 const CLIENT_HOSTS: [RegExp, string][] = [
   [/(^|\.)claude\.ai$/, 'claude'],
   [/(^|\.)(chatgpt|openai)\.com$/, 'chatgpt'],
   [/(^|\.)v0\.(app|dev)$/, 'v0'],
 ]
-const HTTP_LIBRARY =
-  /^(python-httpx2?|python-requests|aiohttp|undici|node|node-fetch|axios|Go-http-client|curl|okhttp|Java)\b/i
+// An SDK or runtime names what made the request, not the product built on it,
+// so these are checked last, after the client ID had its chance.
+const RUNTIMES: [RegExp, string][] = [
+  [/^ai-sdk\b/i, 'ai-sdk'],
+  [/^(node|undici|node-fetch|axios)\b/i, 'node'],
+  [/^(python-httpx2?|python-requests|python-urllib|aiohttp)\b/i, 'python'],
+  [/^Go-http-client\b/i, 'go'],
+  [/^Bun\b/i, 'bun'],
+  [/^Deno\b/i, 'deno'],
+  [/^zig\b/i, 'zig'],
+  [/^curl\b/i, 'curl'],
+  [/^(okhttp|Java)\b/i, 'java'],
+]
 
 const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/
 
@@ -187,7 +202,8 @@ export function mcpClientName(userAgent: string | null, clientId: unknown): stri
     firstMatch(USER_AGENTS, agent) ??
     firstMatch(SPECIFIC_CLIENTS, url && `${url.hostname}${url.pathname}`) ??
     firstMatch(CLIENT_HOSTS, url?.hostname) ??
-    (agent && HTTP_LIBRARY.test(agent) ? 'http-library' : 'other')
+    firstMatch(RUNTIMES, agent) ??
+    'other'
   )
 }
 
