@@ -149,7 +149,6 @@ export default defineNuxtConfig({
   modules: [
     '@nuxtjs/mcp-toolkit',
     'motion-v/nuxt',
-    'nuxt-studio',
     '@vercel/analytics',
     '@vercel/speed-insights',
   ],
@@ -271,19 +270,5 @@ export default defineNuxtConfig({
 
   mcp: {
     name: 'Nuxt MCP Toolkit',
-  },
-
-  studio: {
-    route: '/admin',
-    repository: {
-      provider: 'github',
-      owner: 'nuxt-modules',
-      repo: 'mcp-toolkit',
-      branch: 'main',
-      rootDir: 'apps/docs',
-    },
-    development: {
-      sync: true,
-    },
   },
 })
