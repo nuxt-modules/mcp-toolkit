@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as moduleEntry from '../src/module/index.ts'
 import * as runtime from '../src/runtime/index.ts'
+import * as install from '../src/runtime/install.ts'
 import * as testing from '../src/testing/index.ts'
 
 // The published surface is the one thing that cannot change without warning, so
@@ -44,6 +45,15 @@ describe('public exports', () => {
     expect(Object.keys(moduleEntry).sort()).toMatchInlineSnapshot(`
       [
         "default",
+      ]
+    `)
+  })
+
+  it('exposes the install entry', () => {
+    expect(Object.keys(install).sort()).toMatchInlineSnapshot(`
+      [
+        "mcpInstallBadge",
+        "mcpInstallLink",
       ]
     `)
   })

@@ -20,19 +20,10 @@ describe('Endpoint', async () => {
     await cleanupMcpTests()
   })
 
-  it('serves installation badges through the Nuxt request API', async () => {
-    const response = await fetch(url('/mcp/badge.svg?label=Demo'))
-    expect(response.status).toBe(200)
-    expect(response.headers.get('content-type')).toContain('image/svg+xml')
-    expect(await response.text()).toContain('Demo')
-  })
-
-  it('serves client installation links with Unicode server names', async () => {
-    const response = await fetch(url(`/mcp/deeplink?name=${encodeURIComponent('Démo ✓')}`))
-    expect(response.status).toBe(200)
-    const html = await response.text()
-    expect(html).toContain('cursor://anysphere.cursor-deeplink/mcp/install')
-    expect(html).toContain(encodeURIComponent('Démo ✓'))
+  it('serves no installation routes unless install is enabled', async () => {
+    const badge = await fetch(url('/mcp/badge.svg'))
+    expect(badge.headers.get('content-type')).not.toContain('image/svg+xml')
+    expect(await (await fetch(url('/mcp/deeplink'))).text()).not.toContain('mcp/install')
   })
 
   it.each([

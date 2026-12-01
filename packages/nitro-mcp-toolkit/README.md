@@ -274,6 +274,41 @@ import adminMcp from '#mcp/admin-mcp/handler'
 
 A handler mounted by hand exposes the same `definitions`, read off your own route.
 
+### Install links and badges
+
+`nitro-mcp-toolkit/install` builds the link that adds a server to Cursor or VS Code, and an SVG badge to put beside it. The module mounts no routes for them; add one only if you want it:
+
+```ts
+// server/routes/mcp/badge.svg.ts
+import { mcpInstallBadge } from 'nitro-mcp-toolkit/install'
+
+export default defineHandler(
+  () =>
+    new Response(mcpInstallBadge({ client: 'vscode' }), {
+      headers: { 'content-type': 'image/svg+xml' },
+    }),
+)
+```
+
+```ts
+// server/routes/mcp/install.ts
+import { mcpInstallLink } from 'nitro-mcp-toolkit/install'
+import { mcp } from 'nitro-mcp-toolkit/servers'
+
+export default defineHandler((event) => {
+  const link = mcpInstallLink({
+    client: 'vscode',
+    name: mcp.server.name,
+    url: new URL('/mcp', event.url).href,
+  })
+  return new Response(`<a href="${link}">Install in VS Code</a>`, {
+    headers: { 'content-type': 'text/html' },
+  })
+})
+```
+
+Browsers do not follow an HTTP redirect to `cursor:` or `vscode:` links, so serve them from a page. Badge colors accept bare hex digits only, and any other value uses the default.
+
 ## Tools
 
 A tool is a function a client can call. Arguments are validated against `inputSchema` and typed from it.

@@ -39,6 +39,10 @@
       "types": "./dist/runtime/evlog.d.mts",
       "import": "./dist/runtime/evlog.mjs"
     },
+    "./install": {
+      "types": "./dist/runtime/install.d.mts",
+      "import": "./dist/runtime/install.mjs"
+    },
     "./otel": {
       "types": "./dist/runtime/otel.d.mts",
       "import": "./dist/runtime/otel.mjs"

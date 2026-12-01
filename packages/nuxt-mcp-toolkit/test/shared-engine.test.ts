@@ -110,6 +110,27 @@ describe('Nuxt with the shared Nitro engine', async () => {
     expect(JSON.parse(textOf(await client.callTool({ name: 'manual' })))).toEqual({ user: 'demo-user', era, sameContext: true })
   })
 
+  it('serves installation badges for each server', async () => {
+    const response = await fetch(url('/admin/mcp/badge.svg?label=Demo&color=<x>'))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('image/svg+xml')
+    const svg = await response.text()
+    expect(svg).toContain('Demo')
+    expect(svg).toContain('fill="#171717"')
+  })
+
+  it('links each server under its own name and route', async () => {
+    const html = await (await fetch(url('/admin/mcp/deeplink?ide=vscode'))).text()
+    const config = JSON.parse(decodeURIComponent(html.match(/href="vscode:mcp\/install\?([^"]+)"/)![1]!))
+    expect(config).toEqual({ name: 'indexed-nuxt-admin', type: 'http', url: url('/admin/mcp') })
+  })
+
+  it('keeps Unicode server names in installation links', async () => {
+    const html = await (await fetch(url(`/mcp/deeplink?name=${encodeURIComponent('Démo ✓')}`))).text()
+    expect(html).toContain('cursor://anysphere.cursor-deeplink/mcp/install')
+    expect(html).toContain(encodeURIComponent('Démo ✓'))
+  })
+
   it('keeps concurrent users in separate request contexts', async () => {
     const results = await Promise.all(['Ada', 'Grace'].map(async (user) => {
       await using client = await createMcpTestClient(handler, {
