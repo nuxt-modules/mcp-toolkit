@@ -255,6 +255,51 @@ function webhook(options: McpFeedbackWebhookOptions): McpFeedbackDestination {
   }
 }
 
+/** The part of a Sentry SDK (`@sentry/nuxt`, `@sentry/node`, …) the destination uses. */
+export interface McpFeedbackSentry {
+  getClient(): unknown
+  captureFeedback(params: {
+    message: string
+    source?: string
+    tags?: Record<string, string>
+  }): string
+}
+
+/**
+ * Send each report to Sentry User Feedback through the SDK your app already
+ * initialised, so it joins the request's trace. Pass the SDK itself: Sentry
+ * keeps one client per SDK version, which a copy of its own would not see.
+ *
+ * @example
+ * ```ts
+ * import * as Sentry from '@sentry/node'
+ *
+ * feedback({ send: sentry(Sentry) })
+ * ```
+ */
+export function sentry(sdk: McpFeedbackSentry): McpFeedbackDestination {
+  return (report) => {
+    if (!sdk.getClient()) throw new Error('Sentry is not initialised.')
+    const label = report.impact ? `${report.kind}, ${report.impact}` : report.kind
+    const message = [
+      `[${label}] ${report.summary}`,
+      report.details,
+      report.suggestion && `Suggestion: ${report.suggestion}`,
+      report.task && `Task: ${report.task}`,
+    ]
+    const tags: Record<string, string> = {
+      'mcp.feedback.id': report.id,
+      'mcp.feedback.kind': report.kind,
+      'mcp.server.name': report.server.name,
+    }
+    if (report.impact) tags['mcp.feedback.impact'] = report.impact
+    if (report.toolName) tags['mcp.tool.name'] = report.toolName
+    if (report.client) tags['mcp.client.name'] = report.client.name
+    // Like the webhook, the user and session stay on the server.
+    sdk.captureFeedback({ message: message.filter(Boolean).join('\n\n'), source: 'mcp', tags })
+  }
+}
+
 /**
  * Serve a tool agents call to report a missing capability, a broken or
  * confusing tool, or something that worked well. Reports reach the

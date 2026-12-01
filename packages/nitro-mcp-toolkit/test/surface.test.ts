@@ -71,7 +71,10 @@ describe('public exports', () => {
   })
 
   it('exposes the feedback feature on its own entry', async () => {
-    expect(Object.keys(await import('../src/runtime/feedback.ts')).sort()).toEqual(['feedback'])
+    expect(Object.keys(await import('../src/runtime/feedback.ts')).sort()).toEqual([
+      'feedback',
+      'sentry',
+    ])
   })
 
   it('exposes the SDK engine on its own entry', async () => {

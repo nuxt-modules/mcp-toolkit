@@ -186,7 +186,7 @@ export interface McpHandlerOptions {
    * ```ts
    * import { feedback } from 'nitro-mcp-toolkit/feedback'
    *
-   * createMcpHandler({ tools, feedback: feedback({ github: { repo: 'acme/orders' } }) })
+   * createMcpHandler({ tools, feedback: feedback({ webhook: { url: 'https://hooks.example.com/mcp' } }) })
    * ```
    */
   feedback?: McpFeedbackFeature

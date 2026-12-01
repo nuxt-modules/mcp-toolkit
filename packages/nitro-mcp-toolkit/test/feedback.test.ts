@@ -6,7 +6,9 @@ import {
   defineMcpTool,
   mcpHooksObserver,
 } from '../src/runtime/index.ts'
-import { feedback } from '../src/runtime/feedback.ts'
+import * as Sentry from '@sentry/core'
+import { ServerRuntimeClient } from '@sentry/core/server'
+import { feedback, sentry } from '../src/runtime/feedback.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { McpFeedbackReport, McpHooks } from '../src/runtime/index.ts'
 import type { McpFeedbackOptions } from '../src/runtime/feedback.ts'
@@ -204,6 +206,75 @@ describe('feedback', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/FEEDBACK_WEBHOOK_URL/))
     vi.unstubAllEnvs()
+  })
+
+  it('sends reports to Sentry User Feedback through the app SDK', async () => {
+    const sent: unknown[] = []
+    const sentryClient = new ServerRuntimeClient({
+      dsn: 'https://key@o1.ingest.sentry.io/1',
+      integrations: [],
+      stackParser: Sentry.createStackParser(),
+      transport: () => ({
+        send: async (envelope) => {
+          Sentry.forEachEnvelopeItem(envelope, ([, payload], type) => {
+            if (type === 'feedback') sent.push(payload)
+          })
+          return {}
+        },
+        flush: async () => true,
+      }),
+    })
+    Sentry.setCurrentClient(sentryClient)
+    sentryClient.init()
+
+    const { client: connecting } = serve({ send: sentry(Sentry) })
+    await using client = await connecting
+    await client.callTool({
+      name: 'send-feedback',
+      arguments: {
+        kind: 'broken',
+        impact: 'blocked',
+        toolName: 'refund-order',
+        summary: 'refund-order fails for every order.',
+        details: 'It answered "database unavailable" three times.',
+      },
+    })
+    await sentryClient.flush()
+    Sentry.getCurrentScope().setClient(undefined)
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      contexts: {
+        feedback: {
+          message:
+            '[broken, blocked] refund-order fails for every order.\n\nIt answered "database unavailable" three times.',
+          source: 'mcp',
+        },
+      },
+      tags: {
+        'mcp.feedback.kind': 'broken',
+        'mcp.feedback.impact': 'blocked',
+        'mcp.tool.name': 'refund-order',
+        'mcp.server.name': 'orders',
+      },
+    })
+    expect(sent[0]).not.toHaveProperty('user')
+  })
+
+  it('logs a Sentry destination with no initialised client and still records the report', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { reports, client: connecting } = serve({ send: sentry(Sentry) })
+    await using client = await connecting
+    const result = await client.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'idea', summary: 'Add dry runs.' },
+    })
+    expect(result.isError).toBeFalsy()
+    expect(reports).toHaveLength(1)
+    expect(error).toHaveBeenCalledWith(
+      expect.stringMatching(/destination failed/),
+      expect.objectContaining({ message: 'Sentry is not initialised.' }),
+    )
   })
 
   it('refuses a literal credential from untyped config', () => {
