@@ -21,7 +21,7 @@ OUTPUT: Returns a structured list with:
 - url: Full URL for reference`,
   handler: async () => {
     const event = useEvent()
-    const siteUrl = getRequestURL(event).origin
+    const siteUrl = useRuntimeConfig(event).llms.domain
 
     try {
       const pages = await queryCollection(event, 'docs')
