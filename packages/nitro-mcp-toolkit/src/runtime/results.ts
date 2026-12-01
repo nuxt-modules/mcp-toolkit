@@ -1,3 +1,4 @@
+import { formatError } from 'evlog/catalog'
 import { errorGuidance } from './errors.ts'
 import type { CallToolResult, ContentBlock, InputRequiredResult } from './spec.ts'
 
@@ -115,12 +116,8 @@ function errorResult(error: unknown): CallToolResult {
   const guidance = errorGuidance(error)
   if (!guidance) return { content: textBlock(error.message), isError: true }
 
-  const { status, why, fix, link, data } = guidance
-  const lines = [status === undefined ? error.message : `[${status}] ${error.message}`]
-  if (why) lines.push(`Why: ${why}`)
-  if (fix) lines.push(`Fix: ${fix}`)
-  if (link) lines.push(`More info: ${link}`)
-  if (data !== undefined) lines.push(JSON.stringify(data, null, 2))
+  const lines = [formatError(error)]
+  if (guidance.data !== undefined) lines.push(JSON.stringify(guidance.data, null, 2))
   return { content: textBlock(lines.join('\n')), isError: true }
 }
 
