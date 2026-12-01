@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createMcpHandler, defineMcpResource, defineMcpTool } from '../src/runtime/index.ts'
 import { otel } from '../src/runtime/otel.ts'
+import { mcpClientName } from '../src/runtime/tracing.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 import type { McpHandlerOptions } from '../src/runtime/index.ts'
 import type { McpTestClientOptions } from '../src/testing/index.ts'
@@ -210,6 +211,27 @@ describe('built-in tracing', () => {
     const call = await span('tools/call add')
     expect(call.attributes['vercel.rpc.client.name']).toBe('cursor')
     expect(JSON.stringify(call.attributes)).not.toContain('darwin')
+  })
+
+  it.each([
+    ['opencode/latest/2.4.1/cli', undefined, 'opencode'],
+    ['Perplexity-MCP/1.0', undefined, 'perplexity'],
+    ['Devin-MCP-Client/1.0', undefined, 'devin'],
+    ['omp/19.2.0', undefined, 'omp'],
+    ['ai-sdk/2.0.69 node.js/24', undefined, 'ai-sdk'],
+    ['ai-sdk/2.0.69 node.js/24', 'https://claude.ai/oauth/client.json', 'claude'],
+    ['undici', undefined, 'node'],
+    ['Python-urllib/3.13', undefined, 'python'],
+    ['Go-http-client/2.0', undefined, 'go'],
+    ['Bun/1.4.4', undefined, 'bun'],
+    ['zig/0.17.1 (std.http)', undefined, 'zig'],
+    ['curl/8.11.0', undefined, 'curl'],
+    ['okhttp/4.12.0', undefined, 'java'],
+    ['nodejs-agent/1.0', undefined, 'other'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', undefined, 'other'],
+    [null, undefined, 'other'],
+  ])('names user agent %s with client ID %s as %s', (userAgent, clientId, name) => {
+    expect(mcpClientName(userAgent, clientId)).toBe(name)
   })
 
   it('marks authenticated calls and records no span for a request refused at the door', async () => {
