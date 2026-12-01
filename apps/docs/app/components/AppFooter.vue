@@ -9,7 +9,7 @@ const columns = [
     title: 'Documentation',
     links: [
       { label: 'Getting Started', to: '/1.x/getting-started/installation' },
-      { label: 'Define Tools', to: '/1.x/tools/define-tools' },
+      { label: 'Define Tools', to: '/1.x/core/tools/define-tools' },
       { label: 'Servers & Composition', to: '/1.x/servers/overview' },
       { label: 'OAuth 2.1 & Scopes', to: '/1.x/authentication/overview' },
       { label: 'Migrate from 0.x', to: '/1.x/getting-started/migration' },

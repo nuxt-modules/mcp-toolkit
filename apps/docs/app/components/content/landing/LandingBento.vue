@@ -256,7 +256,7 @@ expect(res.structuredContent).toEqual({ total: 42 })`
 
         <div class="flex justify-end border-t border-default pt-4">
           <NuxtLink
-            to="/1.x/advanced/elicitation"
+            to="/1.x/core/tools/elicitation"
             class="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-primary transition-colors motion-reduce:transition-none"
           >
             <span>Elicitation guide</span>
