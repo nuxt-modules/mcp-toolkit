@@ -2,7 +2,6 @@
 title: Nuxt MCP Toolkit
 description: Add typed Model Context Protocol (MCP) servers to Nuxt on Nitro 2 & 3. Expose tools, resources, and prompts with OAuth 2.1 to any MCP client.
 seo:
-  ogImage: /og.jpg
   title: Build typed MCP servers in Nuxt
   description: Add typed Model Context Protocol (MCP) servers to Nuxt on Nitro 2 & 3. Expose tools, resources, and prompts with OAuth 2.1 to any MCP client.
 ---
