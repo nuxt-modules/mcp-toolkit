@@ -1,0 +1,551 @@
+import { peekBody } from './cancellation.ts'
+import { rejection } from './observe.ts'
+import { onClose } from './stream.ts'
+import type { H3Event } from 'h3'
+import type { McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
+
+// The slice of the OpenTelemetry API the spans need, read from its global
+// registry so the toolkit carries no dependency on `@opentelemetry/api`.
+
+/** @internal */
+export interface McpTraceContext {
+  getValue(key: symbol): unknown
+  setValue(key: symbol, value: unknown): McpTraceContext
+}
+
+/** @internal */
+export interface McpSpanContext {
+  traceId: string
+  spanId: string
+  traceFlags: number
+  isRemote?: boolean
+}
+
+/** @internal */
+export interface McpSpan {
+  setAttribute(key: string, value: string): unknown
+  setStatus(status: { code: number }): unknown
+  updateName(name: string): unknown
+  recordException(exception: Error): unknown
+  end(): void
+}
+
+/** The tracer methods the toolkit calls, which any OpenTelemetry `Tracer` has. */
+export interface McpTracer {
+  startSpan(
+    name: string,
+    options: { kind: number; startTime: number; links: { context: McpSpanContext }[] },
+    context?: McpTraceContext,
+  ): McpSpan
+}
+
+interface Carrier<T> {
+  get(carrier: T, key: string): string | undefined
+  keys(carrier: T): string[]
+}
+
+interface OpenTelemetry {
+  trace?: { getTracer(name: string): McpTracer }
+  context?: { active(): McpTraceContext; with<T>(context: McpTraceContext, next: () => T): T }
+  propagation?: {
+    extract<T>(context: McpTraceContext, carrier: T, getter: Carrier<T>): McpTraceContext
+  }
+}
+
+type Capture = boolean | ((value: unknown, operation: McpOperationInfo) => unknown)
+
+export interface McpTracingOptions {
+  /** @default the registered provider's `nitro-mcp-toolkit` tracer */
+  tracer?: McpTracer
+  /** Low-cardinality name for this endpoint, written as `vercel.rpc.route`. @default 'mcp' */
+  route?: string
+  /**
+   * Record arguments as `gen_ai.tool.call.arguments` (or `gen_ai.prompt.variables`),
+   * and a resource's URI as `mcp.resource.uri`. Arguments are user data: pass a
+   * function to redact them first.
+   *
+   * @default false
+   */
+  captureArguments?: Capture
+  /** Record a tool's result as `gen_ai.tool.call.result`. @default false */
+  captureResult?: Capture
+}
+
+const API_KEY = Symbol.for('opentelemetry.js.api.1')
+const SPAN_KEY = Symbol.for('OpenTelemetry Context Key SPAN')
+const SPAN_KIND_SERVER = 1
+const STATUS_ERROR = 2
+const MAX_REQUEST_ID_LENGTH = 128
+const PROTOCOL_VERSION_META = 'io.modelcontextprotocol/protocolVersion'
+const URL_ELICITATION_REQUIRED = -32042
+
+const MCP_METHODS = new Set([
+  'initialize',
+  'server/discover',
+  'ping',
+  'tools/list',
+  'tools/call',
+  'resources/list',
+  'resources/read',
+  'resources/templates/list',
+  'resources/subscribe',
+  'resources/unsubscribe',
+  'prompts/list',
+  'prompts/get',
+  'completion/complete',
+  'logging/setLevel',
+  'notifications/initialized',
+  'notifications/cancelled',
+  'notifications/roots/list_changed',
+  'notifications/progress',
+  'notifications/tasks/status',
+  'tasks/get',
+  'tasks/result',
+  'tasks/list',
+  'tasks/cancel',
+  'subscriptions/listen',
+  'events/list',
+  'events/subscribe',
+  'events/unsubscribe',
+])
+
+const TARGETS: Record<string, string> = {
+  'tools/call': 'gen_ai.tool.name',
+  'prompts/get': 'gen_ai.prompt.name',
+}
+
+const REQUEST_ERRORS = new Map([
+  [-32700, 'invalid_request'],
+  [-32600, 'invalid_request'],
+  [-32601, 'not_found'],
+  [-32602, 'invalid_request'],
+  [-32002, 'not_found'],
+  [-32003, 'forbidden'],
+  [-32004, 'not_found'],
+  [-32021, 'invalid_request'],
+  [-32022, 'invalid_request'],
+  [-32011, 'not_found'],
+  [-32012, 'forbidden'],
+  [-32013, 'rate_limited'],
+  [-32014, 'invalid_request'],
+  [-32015, 'invalid_request'],
+])
+
+const SERVER_FAILURES = new Set(['execution_failure', 'tool_error'])
+
+// The client vocabulary Vercel's MCP observability groups by. Raw user agents
+// are never recorded.
+const SPECIFIC_CLIENTS: [RegExp, string][] = [
+  [/claude-code/i, 'claude-code'],
+  [/codex/i, 'codex'],
+  [/Visual Studio Code|\bvscode\b|copilot/i, 'vscode'],
+  [/windsurf|codeium/i, 'windsurf'],
+  [/gemini/i, 'gemini'],
+  [/grok/i, 'grok'],
+  [/hermes-agent|nousresearch/i, 'hermes'],
+  [/mcp-inspector|modelcontextprotocol\/inspector/i, 'mcp-inspector'],
+]
+const USER_AGENTS: [RegExp, string][] = [
+  [/^Claude-User\b/i, 'claude'],
+  [/^openai-mcp\b/i, 'chatgpt'],
+  [/^Cursor\b/i, 'cursor'],
+  [/^Muse\b/i, 'muse'],
+  [/^v0\b/i, 'v0'],
+]
+const CLIENT_HOSTS: [RegExp, string][] = [
+  [/(^|\.)claude\.ai$/, 'claude'],
+  [/(^|\.)(chatgpt|openai)\.com$/, 'chatgpt'],
+  [/(^|\.)v0\.(app|dev)$/, 'v0'],
+]
+const HTTP_LIBRARY =
+  /^(python-httpx2?|python-requests|aiohttp|undici|node|node-fetch|axios|Go-http-client|curl|okhttp|Java)\b/i
+
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/
+
+const headerCarrier: Carrier<Headers> = {
+  get: (headers, key) => headers.get(key) ?? undefined,
+  keys: (headers) => [...headers.keys()],
+}
+const metaCarrier: Carrier<Record<string, unknown>> = {
+  get: (meta, key) => (typeof meta[key] === 'string' ? meta[key] : undefined),
+  keys: (meta) => Object.keys(meta),
+}
+
+function firstMatch(rules: [RegExp, string][], candidate: string | undefined) {
+  if (candidate) for (const [pattern, name] of rules) if (pattern.test(candidate)) return name
+  return undefined
+}
+
+/** @internal */
+export function mcpClientName(userAgent: string | null, clientId: unknown): string {
+  const agent = userAgent?.slice(0, 256)
+  let url: URL | undefined
+  if (typeof clientId === 'string' && /^https:\/\//i.test(clientId) && URL.canParse(clientId))
+    url = new URL(clientId)
+  return (
+    firstMatch(SPECIFIC_CLIENTS, agent) ??
+    firstMatch(USER_AGENTS, agent) ??
+    firstMatch(SPECIFIC_CLIENTS, url && `${url.hostname}${url.pathname}`) ??
+    firstMatch(CLIENT_HOSTS, url?.hostname) ??
+    (agent && HTTP_LIBRARY.test(agent) ? 'http-library' : 'other')
+  )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function dated(value: unknown): string | undefined {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined
+}
+
+function clientTrace(meta: Record<string, unknown> | undefined): McpSpanContext | undefined {
+  const match = typeof meta?.traceparent === 'string' && TRACEPARENT.exec(meta.traceparent.trim())
+  if (!match) return undefined
+  const [, version, traceId, spanId, flags] = match
+  if (version === 'ff' || /^0+$/.test(traceId!) || /^0+$/.test(spanId!)) return undefined
+  return { traceId: traceId!, spanId: spanId!, traceFlags: parseInt(flags!, 16), isRemote: true }
+}
+
+function captured(capture: Capture | undefined, value: unknown, operation: McpOperationInfo) {
+  if (!capture || value === undefined) return undefined
+  const kept = capture === true ? value : capture(value, operation)
+  return kept === undefined ? undefined : JSON.stringify(kept)
+}
+
+function report(error: unknown): void {
+  console.error('[nitro-mcp-toolkit] MCP tracing failed:', error)
+}
+
+interface Message {
+  method: string
+  id?: string | number
+  name?: string
+  meta?: Record<string, unknown>
+  startTime: number
+  span?: McpSpan
+  /** The parent context with this message's span set, once it started. */
+  active?: McpTraceContext
+  settled?: McpOperationEnd['outcome']
+  done: boolean
+}
+
+interface Trace {
+  event: H3Event
+  tracer: McpTracer
+  api: OpenTelemetry
+  parent?: McpTraceContext
+  /** Whether `parent` carries a span: the platform's, or one the HTTP request continued. */
+  inbound: boolean
+  protocolVersion?: string
+  messages: Message[]
+}
+
+interface Answer {
+  result?: { isError?: unknown; resultType?: unknown; protocolVersion?: unknown }
+  error?: { code?: unknown }
+}
+
+function readMessage(value: unknown, startTime: number): Message | undefined {
+  if (!isRecord(value) || typeof value.method !== 'string') return undefined
+  const params = isRecord(value.params) ? value.params : undefined
+  const meta = isRecord(params?._meta) ? params._meta : undefined
+  return {
+    method: MCP_METHODS.has(value.method) ? value.method : 'other',
+    ...(typeof value.id === 'string' || typeof value.id === 'number' ? { id: value.id } : {}),
+    ...(typeof params?.name === 'string' ? { name: params.name } : {}),
+    ...(meta ? { meta } : {}),
+    startTime,
+    done: false,
+  }
+}
+
+function pending(trace: Trace, id: unknown): Message | undefined {
+  return trace.messages.find((message) => !message.done && message.id === id)
+}
+
+function startSpan(trace: Trace, message: Message): McpSpan {
+  if (message.span) return message.span
+  const link = clientTrace(message.meta)
+  let parent = trace.parent
+  let links = link ? [{ context: link }] : []
+  // With no request-level trace to join, continue the client's own instead.
+  if (link && !trace.inbound && parent && trace.api.propagation) {
+    parent = trace.api.propagation.extract(parent, message.meta!, metaCarrier)
+    links = []
+  }
+  const span = trace.tracer.startSpan(
+    message.method,
+    { kind: SPAN_KIND_SERVER, startTime: message.startTime, links },
+    parent,
+  )
+  message.span = span
+  if (parent) message.active = parent.setValue(SPAN_KEY, span)
+  return span
+}
+
+type Outcome = { outcome: string; errorType?: string; code?: number }
+
+function outcomeOf(
+  message: Message,
+  answer: Answer | undefined,
+  status: number,
+  cancelled: boolean,
+): Outcome {
+  if (message.id === undefined) return { outcome: 'success' }
+  if (message.settled === 'cancelled' || (!answer && cancelled))
+    return { outcome: 'request_error', errorType: 'cancelled' }
+  if (!answer) {
+    return status >= 400 && status < 500
+      ? { outcome: 'request_error', errorType: 'invalid_request' }
+      : { outcome: 'execution_failure', errorType: 'internal_error' }
+  }
+  if (answer.error) {
+    const code = typeof answer.error.code === 'number' ? answer.error.code : undefined
+    if (code === URL_ELICITATION_REQUIRED) return { outcome: 'input_required', code }
+    const errorType = code === undefined ? undefined : REQUEST_ERRORS.get(code)
+    return errorType
+      ? { outcome: 'request_error', errorType, code }
+      : { outcome: 'execution_failure', errorType: 'internal_error', code }
+  }
+  if (answer.result?.resultType === 'input_required') return { outcome: 'input_required' }
+  if (message.method !== 'tools/call' || answer.result?.isError !== true)
+    return { outcome: 'success' }
+  if (message.settled === 'tool_error') return { outcome: 'tool_error', errorType: 'tool_error' }
+  // A failed call the tool never saw was refused by input validation.
+  if (message.settled === undefined)
+    return { outcome: 'request_error', errorType: 'invalid_request' }
+  return { outcome: 'execution_failure', errorType: 'internal_error' }
+}
+
+/**
+ * Built-in MCP tracing: one OpenTelemetry server span per JSON-RPC message,
+ * written through whichever provider the app registered, and nothing at all
+ * when it registered none.
+ *
+ * @internal
+ */
+export function createTracing(options: McpTracingOptions, authenticated: boolean) {
+  const { route = 'mcp' } = options
+  const traces = new WeakMap<H3Event, Trace>()
+
+  function finish(
+    trace: Trace,
+    message: Message,
+    answer: Answer | undefined,
+    status: number,
+    cancelled: boolean,
+  ) {
+    message.done = true
+    const { outcome, errorType, code } = outcomeOf(message, answer, status, cancelled)
+    const span = startSpan(trace, message)
+    const target =
+      answer && ('result' in answer || code === URL_ELICITATION_REQUIRED) && TARGETS[message.method]
+        ? message.name
+        : undefined
+    const id = message.id === undefined ? undefined : String(message.id)
+    const protocolVersion =
+      message.method === 'initialize'
+        ? dated(answer?.result?.protocolVersion)
+        : (dated(message.meta?.[PROTOCOL_VERSION_META]) ?? trace.protocolVersion)
+    const oauth = trace.event.context.oauth
+    const attributes: Record<string, string | undefined> = {
+      'mcp.method.name': message.method,
+      'vercel.rpc.route': route,
+      'vercel.rpc.client.name': mcpClientName(
+        trace.event.req.headers.get('user-agent'),
+        oauth?.client_id ?? oauth?.azp,
+      ),
+      // Requests refused at the door get no span, so every traced one passed.
+      'vercel.rpc.auth.outcome': authenticated ? 'authorized' : 'anonymous',
+      'vercel.rpc.outcome': outcome,
+      'gen_ai.operation.name': message.method === 'tools/call' ? 'execute_tool' : undefined,
+      'jsonrpc.request.id': id && id.length <= MAX_REQUEST_ID_LENGTH ? id : undefined,
+      'mcp.protocol.version': protocolVersion,
+      'error.type': errorType,
+      'rpc.response.status_code': code === undefined ? undefined : String(code),
+    }
+    for (const [key, value] of Object.entries(attributes))
+      if (value !== undefined) span.setAttribute(key, value)
+    if (target) {
+      span.setAttribute(TARGETS[message.method]!, target)
+      span.updateName(`${message.method} ${target}`)
+    }
+    if (SERVER_FAILURES.has(outcome)) span.setStatus({ code: STATUS_ERROR })
+    span.end()
+  }
+
+  function finishAll(trace: Trace, status: number, cancelled: boolean) {
+    for (const message of trace.messages)
+      if (!message.done) finish(trace, message, undefined, status, cancelled)
+    traces.delete(trace.event)
+  }
+
+  function answered(trace: Trace, value: unknown, status: number) {
+    if (!isRecord(value) || 'method' in value || !('result' in value || 'error' in value)) return
+    const message = pending(trace, value.id)
+    if (message) finish(trace, message, value, status, false)
+  }
+
+  function respond(trace: Trace, response: Response): Response {
+    const { status } = response
+    if (rejection(status, trace.event)) {
+      traces.delete(trace.event)
+      return response
+    }
+    for (const message of trace.messages)
+      if (message.id === undefined) finish(trace, message, undefined, status, false)
+
+    const type = response.headers.get('content-type') ?? ''
+    if (response.body && type.includes('text/event-stream')) {
+      const decoder = new TextDecoder()
+      let buffer = ''
+      const read = (chunk: Uint8Array) => {
+        buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n')
+        let end: number
+        while ((end = buffer.indexOf('\n\n')) !== -1) {
+          const data = buffer
+            .slice(0, end)
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(line[5] === ' ' ? 6 : 5))
+            .join('\n')
+          buffer = buffer.slice(end + 2)
+          if (data) answered(trace, parseJson(data), status)
+        }
+      }
+      return new Response(
+        onClose(
+          response.body,
+          (cancelled) => guard(() => finishAll(trace, status, cancelled)),
+          (chunk) => guard(() => read(chunk)),
+        ),
+        { status, statusText: response.statusText, headers: response.headers },
+      )
+    }
+    if (response.body && type.includes('json')) {
+      response
+        .clone()
+        .json()
+        .then(
+          (body: unknown) => {
+            for (const value of Array.isArray(body) ? body : [body]) answered(trace, value, status)
+          },
+          () => undefined,
+        )
+        .then(() => finishAll(trace, status, false))
+        .catch(report)
+      return response
+    }
+    finishAll(trace, status, false)
+    return response
+  }
+
+  async function begin(
+    event: H3Event,
+    tracer: McpTracer,
+    api: OpenTelemetry,
+    bodyLimit: number | undefined,
+  ): Promise<Trace | undefined> {
+    const body = await peekBody(event, bodyLimit)
+    const startTime = Date.now()
+    const messages = (Array.isArray(body) ? body : [body])
+      .map((value) => readMessage(value, startTime))
+      .filter((message) => message !== undefined)
+    if (!messages.length) return undefined
+    const active = api.context?.active()
+    const parent =
+      active && api.propagation
+        ? api.propagation.extract(active, event.req.headers, headerCarrier)
+        : active
+    return {
+      event,
+      tracer,
+      api,
+      parent,
+      inbound: parent?.getValue(SPAN_KEY) !== undefined,
+      protocolVersion: dated(event.req.headers.get('mcp-protocol-version')),
+      messages,
+    }
+  }
+
+  const observer: McpObserver = {
+    name: 'tracing',
+    operation(info) {
+      const trace = traces.get(info.event)
+      const message = trace && pending(trace, info.requestId)
+      if (!trace || !message) return
+      const span = startSpan(trace, message)
+      const args = captured(options.captureArguments, info.arguments, info)
+      if (args !== undefined)
+        span.setAttribute(
+          info.kind === 'prompt' ? 'gen_ai.prompt.variables' : 'gen_ai.tool.call.arguments',
+          args,
+        )
+      if (info.uri && options.captureArguments) span.setAttribute('mcp.resource.uri', info.uri)
+      const { active } = message
+      const manager = trace.api.context
+      return {
+        ...(active && manager ? { run: <T>(next: () => T) => manager.with(active, next) } : {}),
+        end(end) {
+          // A list call may run several template callbacks; keep the worst.
+          if (message.settled === undefined || message.settled === 'success')
+            message.settled = end.outcome
+          if (end.outcome === 'error' && end.error instanceof Error) span.recordException(end.error)
+          if (end.outcome !== 'success' || info.method !== 'tools/call') return
+          const result = captured(options.captureResult, end.result, info)
+          if (result !== undefined) span.setAttribute('gen_ai.tool.call.result', result)
+        },
+      }
+    },
+  }
+
+  return {
+    observer,
+    /** Serve one request through `next`, tracing its messages when a tracer is registered. */
+    async serve(
+      event: H3Event,
+      next: (event: H3Event) => Promise<Response>,
+      bodyLimit: number | undefined,
+    ): Promise<Response> {
+      if (event.req.method !== 'POST') return next(event)
+      const api: OpenTelemetry = Reflect.get(globalThis, API_KEY) ?? {}
+      const tracer = options.tracer ?? api.trace?.getTracer('nitro-mcp-toolkit')
+      if (!tracer) return next(event)
+
+      const trace = await begin(event, tracer, api, bodyLimit).catch((error: unknown) => {
+        report(error)
+        return undefined
+      })
+      if (!trace) return next(event)
+      traces.set(event, trace)
+
+      let response: Response
+      try {
+        response = await next(event)
+      } catch (error) {
+        guard(() => finishAll(trace, 500, false))
+        throw error
+      }
+      return guard(() => respond(trace, response)) ?? response
+    },
+  }
+}
+
+function guard<T>(run: () => T): T | undefined {
+  try {
+    return run()
+  } catch (error) {
+    report(error)
+    return undefined
+  }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    // An event that is not JSON-RPC, such as a keep-alive comment's payload.
+    return undefined
+  }
+}

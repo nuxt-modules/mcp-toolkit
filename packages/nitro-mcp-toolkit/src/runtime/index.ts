@@ -54,6 +54,7 @@ export type {
   McpSessionOptions,
 } from './handler.ts'
 export type { McpExtensionPlugin } from './plugins.ts'
+export type { McpTracer, McpTracingOptions } from './tracing.ts'
 export type {
   McpOAuth,
   McpOAuthClaims,

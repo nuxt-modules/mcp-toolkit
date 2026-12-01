@@ -1,0 +1,282 @@
+import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api'
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks'
+import { W3CTraceContextPropagator } from '@opentelemetry/core'
+import {
+  BasicTracerProvider,
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from '@opentelemetry/sdk-trace-base'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { createMcpHandler, defineMcpResource, defineMcpTool } from '../src/runtime/index.ts'
+import { otel } from '../src/runtime/otel.ts'
+import { createMcpTestClient } from '../src/testing/index.ts'
+import type { McpHandlerOptions } from '../src/runtime/index.ts'
+import type { McpTestClientOptions } from '../src/testing/index.ts'
+import { onSdk } from './helpers/engine.ts'
+
+const exporter = new InMemorySpanExporter()
+const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
+const tracer = provider.getTracer('test')
+
+function register() {
+  trace.setGlobalTracerProvider(provider)
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable())
+  propagation.setGlobalPropagator(new W3CTraceContextPropagator())
+}
+function unregister() {
+  trace.disable()
+  context.disable()
+  propagation.disable()
+}
+
+beforeAll(register)
+afterAll(unregister)
+beforeEach(() => exporter.reset())
+
+function serve(options: McpHandlerOptions, client: McpTestClientOptions = {}) {
+  return createMcpTestClient(
+    createMcpHandler({ name: 'traced', version: '1.0.0', ...options }),
+    client,
+  )
+}
+
+/** Spans end once the response has been read, which can trail the client by a tick. */
+async function spans() {
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  return exporter.getFinishedSpans().filter((span) => span.instrumentationScope.name !== 'test')
+}
+
+async function span(name: string) {
+  const found = (await spans()).filter((span) => span.name === name)
+  expect(found).toHaveLength(1)
+  return found[0]!
+}
+
+const add = defineMcpTool({
+  name: 'add',
+  inputSchema: z.object({ a: z.number(), b: z.number() }),
+  handler: ({ a, b }) => a + b,
+})
+
+describe.each(['modern', 'legacy'] as const)('built-in tracing, %s era', (era) => {
+  it('records one server span per message, with the target only once the server answered', async () => {
+    await using client = await serve({ tools: [add] }, { era })
+    await client.listTools()
+    await client.callTool({ name: 'add', arguments: { a: 2, b: 3 } })
+
+    const call = await span('tools/call add')
+    expect(call.kind).toBe(SpanKind.SERVER)
+    expect(call.status.code).toBe(SpanStatusCode.UNSET)
+    expect(call.attributes).toMatchObject({
+      'mcp.method.name': 'tools/call',
+      'gen_ai.tool.name': 'add',
+      'gen_ai.operation.name': 'execute_tool',
+      'vercel.rpc.outcome': 'success',
+      'vercel.rpc.route': 'mcp',
+      'vercel.rpc.auth.outcome': 'anonymous',
+    })
+    expect(call.attributes['jsonrpc.request.id']).toEqual(expect.any(String))
+    expect(call.attributes['mcp.protocol.version']).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(call.attributes).not.toHaveProperty('gen_ai.tool.call.arguments')
+    expect(call.attributes).not.toHaveProperty('error.type')
+
+    const list = await span('tools/list')
+    expect(list.attributes['vercel.rpc.outcome']).toBe('success')
+  })
+
+  it('tells a thrown error, a tool error and a refused request apart', async () => {
+    await using client = await serve(
+      {
+        tools: [
+          add,
+          defineMcpTool({
+            name: 'boom',
+            handler: () => {
+              throw new TypeError('bad input')
+            },
+          }),
+          defineMcpTool({
+            name: 'soft',
+            handler: () => ({ content: [{ type: 'text', text: 'no' }], isError: true }),
+          }),
+        ],
+      },
+      { era },
+    )
+
+    await client.callTool({ name: 'boom' })
+    await client.callTool({ name: 'soft' })
+    await client.callTool({ name: 'missing' }).catch(() => undefined)
+    await client.callTool({ name: 'add', arguments: { a: 'two' } }).catch(() => undefined)
+
+    const boom = await span('tools/call boom')
+    expect(boom.status.code).toBe(SpanStatusCode.ERROR)
+    expect(boom.attributes).toMatchObject({
+      'vercel.rpc.outcome': 'execution_failure',
+      'error.type': 'internal_error',
+    })
+    expect(boom.events.map((event) => event.name)).toEqual(['exception'])
+
+    const soft = await span('tools/call soft')
+    expect(soft.status.code).toBe(SpanStatusCode.ERROR)
+    expect(soft.attributes).toMatchObject({
+      'vercel.rpc.outcome': 'tool_error',
+      'error.type': 'tool_error',
+    })
+    expect(soft.events).toEqual([])
+
+    // Client mistakes are not server failures, and never name a tool that does not exist.
+    const refused = (await spans()).filter(
+      (span) =>
+        span.name !== 'tools/call boom' &&
+        span.name !== 'tools/call soft' &&
+        span.attributes['mcp.method.name'] === 'tools/call',
+    )
+    expect(refused.map((span) => span.attributes['vercel.rpc.outcome'])).toEqual([
+      'request_error',
+      'request_error',
+    ])
+    // h3-mcp answers an unknown tool with -32004 on 2025 revisions, -32602 on 2026-07-28.
+    expect(refused.map((span) => span.attributes['error.type'])).toEqual([
+      era === 'legacy' && !onSdk ? 'not_found' : 'invalid_request',
+      'invalid_request',
+    ])
+    expect(refused.every((span) => span.status.code === SpanStatusCode.UNSET)).toBe(true)
+    expect(refused[0]?.name).toBe('tools/call')
+    expect(refused[0]?.attributes).not.toHaveProperty('gen_ai.tool.name')
+  })
+})
+
+describe('built-in tracing', () => {
+  it('joins the request trace, links the client trace from _meta, and parents handler spans', async () => {
+    const requestTrace = '4bf92f3577b34da6a3ce929d0e0e4736'
+    const requestSpan = '00f067aa0ba902b7'
+    const clientTrace = '0af7651916cd43dd8448eb211c80319c'
+    const clientSpan = 'b7ad6b7169203331'
+    await using client = await serve(
+      {
+        tools: [
+          defineMcpTool({
+            name: 'fetch-user',
+            handler: async () => {
+              await Promise.resolve()
+              tracer.startSpan('db.query').end()
+              return 'ok'
+            },
+          }),
+        ],
+      },
+      { headers: { traceparent: `00-${requestTrace}-${requestSpan}-01` } },
+    )
+
+    await client.callTool({
+      name: 'fetch-user',
+      _meta: { traceparent: `00-${clientTrace}-${clientSpan}-01` },
+    })
+
+    const call = await span('tools/call fetch-user')
+    expect(call.spanContext().traceId).toBe(requestTrace)
+    expect(call.parentSpanContext?.spanId).toBe(requestSpan)
+    expect(call.links.map((link) => link.context.spanId)).toEqual([clientSpan])
+    const query = exporter.getFinishedSpans().find((span) => span.name === 'db.query')
+    expect(query?.parentSpanContext?.spanId).toBe(call.spanContext().spanId)
+  })
+
+  it("continues the client's trace from _meta when the request carries none", async () => {
+    const clientTrace = '0af7651916cd43dd8448eb211c80319c'
+    const clientSpan = 'b7ad6b7169203331'
+    await using client = await serve({ tools: [add] })
+
+    await client.callTool({
+      name: 'add',
+      arguments: { a: 1, b: 1 },
+      _meta: { traceparent: `00-${clientTrace}-${clientSpan}-01` },
+    })
+
+    const call = await span('tools/call add')
+    expect(call.spanContext().traceId).toBe(clientTrace)
+    expect(call.parentSpanContext?.spanId).toBe(clientSpan)
+    expect(call.links).toEqual([])
+  })
+
+  it('names the client from a fixed vocabulary and never records the raw user agent', async () => {
+    await using client = await serve(
+      { tools: [add] },
+      { headers: { 'user-agent': 'Cursor/1.4.2 (darwin arm64)' } },
+    )
+    await client.callTool({ name: 'add', arguments: { a: 1, b: 1 } })
+
+    const call = await span('tools/call add')
+    expect(call.attributes['vercel.rpc.client.name']).toBe('cursor')
+    expect(JSON.stringify(call.attributes)).not.toContain('darwin')
+  })
+
+  it('marks authenticated calls and records no span for a request refused at the door', async () => {
+    const options = { tools: [add], auth: { tokens: ['test-token'] } }
+    await using client = await serve(options, { headers: { authorization: 'Bearer test-token' } })
+    await client.callTool({ name: 'add', arguments: { a: 1, b: 1 } })
+    expect((await span('tools/call add')).attributes['vercel.rpc.auth.outcome']).toBe('authorized')
+
+    exporter.reset()
+    await expect(serve(options, { headers: { authorization: 'Bearer wrong' } })).rejects.toThrow()
+    expect(await spans()).toEqual([])
+  })
+
+  it('captures arguments and results only when asked, through the redaction function', async () => {
+    await using client = await serve({
+      tools: [
+        defineMcpTool({
+          name: 'login',
+          inputSchema: z.object({ user: z.string(), password: z.string() }),
+          handler: ({ user }) => ({ welcome: user }),
+        }),
+      ],
+      resources: [
+        defineMcpResource({
+          name: 'page',
+          uriTemplate: 'docs://pages/{slug}',
+          handler: (_uri, { slug }) => slug,
+        }),
+      ],
+      tracing: otel({
+        tracer: provider.getTracer('custom'),
+        captureArguments: (args) =>
+          typeof args === 'object' && args !== null && 'password' in args
+            ? { ...args, password: '[redacted]' }
+            : args,
+        captureResult: true,
+      }),
+    })
+
+    await client.callTool({ name: 'login', arguments: { user: 'ada', password: 'correct-horse' } })
+    await client.readResource({ uri: 'docs://pages/intro' })
+
+    const login = await span('tools/call login')
+    expect(login.attributes['gen_ai.tool.call.arguments']).toBe(
+      JSON.stringify({ user: 'ada', password: '[redacted]' }),
+    )
+    expect(JSON.stringify(login.attributes)).not.toContain('correct-horse')
+    expect(login.attributes['gen_ai.tool.call.result']).toContain('ada')
+    const read = await span('resources/read')
+    expect(read.attributes['mcp.resource.uri']).toBe('docs://pages/intro')
+  })
+
+  it('records nothing when turned off', async () => {
+    await using client = await serve({ tools: [add], tracing: false })
+    await client.callTool({ name: 'add', arguments: { a: 1, b: 1 } })
+    expect(await spans()).toEqual([])
+  })
+
+  it('records nothing, and still answers, when no tracer provider is registered', async () => {
+    unregister()
+    try {
+      await using client = await serve({ tools: [add] })
+      const result = await client.callTool({ name: 'add', arguments: { a: 1, b: 1 } })
+      expect(result.isError).toBeFalsy()
+      expect(await spans()).toEqual([])
+    } finally {
+      register()
+    }
+  })
+})

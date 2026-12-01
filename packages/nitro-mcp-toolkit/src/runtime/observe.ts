@@ -1,5 +1,6 @@
 import { McpJsonRpcError } from 'h3-mcp'
 import { isInputRequired, thrownErrors } from './results.ts'
+import { insufficientScope } from './scopes.ts'
 import type { H3Event } from 'h3'
 import type { CallToolResult, Implementation, InputRequiredResult, ToolAnnotations } from 'h3-mcp'
 import type { McpAuthScheme } from './auth.ts'
@@ -261,6 +262,14 @@ async function observe<R>(
     if (info.signal?.aborted) settled = { ...settled!, outcome: 'cancelled' }
     finish(scopes, { ...settled!, durationMs: performance.now() - startedAt })
   }
+}
+
+/** Why the toolkit refused a request before any definition ran, from its response status. @internal */
+export function rejection(status: number, event: H3Event): McpRequestEnd['rejected'] {
+  if (status === 401) return 'unauthenticated'
+  if (status === 403 && !insufficientScope.has(event)) return 'forbidden'
+  if (status === 400 && event.req.headers.has('x-mcp-tools')) return 'unknown-tools'
+  return undefined
 }
 
 /** @internal */

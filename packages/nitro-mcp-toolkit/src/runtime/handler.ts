@@ -9,12 +9,24 @@ import type { McpNodeEvent } from './node-event.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
+import { engineBodyLimit } from './cancellation.ts'
+import { onClose } from './stream.ts'
+import { createTracing } from './tracing.ts'
+import type { McpTracingOptions } from './tracing.ts'
 import type { Icon, PluginOptions } from 'h3-mcp'
 import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims } from './oauth.ts'
 import type { McpNotifier } from './context.ts'
-import { catalogMark, finish, notifyAuth, observeAdded, start, subjectOf } from './observe.ts'
+import {
+  catalogMark,
+  finish,
+  notifyAuth,
+  observeAdded,
+  rejection,
+  start,
+  subjectOf,
+} from './observe.ts'
 import type { McpObserver, McpRequestEnd, McpRequestInfo } from './observe.ts'
 import type {
   McpCatalog,
@@ -130,6 +142,18 @@ export interface McpHandlerOptions {
    * ```
    */
   observers?: readonly McpObserver[]
+  /**
+   * OpenTelemetry server spans, one per MCP message, written to whichever
+   * tracer provider the app registered: on Vercel, the MCP observability
+   * dashboard reads them. Without a registered provider nothing is recorded.
+   * `false` turns them off.
+   *
+   * @example
+   * ```ts
+   * createMcpHandler({ tools, tracing: { captureArguments: true } })
+   * ```
+   */
+  tracing?: false | McpTracingOptions
 }
 
 /**
@@ -201,42 +225,6 @@ function observeAuthentication(
     })
     return granted
   }
-}
-
-function rejection(status: number, event: H3Event): McpRequestEnd['rejected'] {
-  if (status === 401) return 'unauthenticated'
-  if (status === 403 && !insufficientScope.has(event)) return 'forbidden'
-  if (status === 400 && event.req.headers.has('x-mcp-tools')) return 'unknown-tools'
-  return undefined
-}
-
-/** Pass a stream through, calling `done` once when it ends, fails or is cancelled. */
-function onClose(body: ReadableStream<Uint8Array>, done: () => void): ReadableStream<Uint8Array> {
-  let closed = false
-  const close = () => {
-    if (closed) return
-    closed = true
-    done()
-  }
-  const reader = body.getReader()
-  return new ReadableStream({
-    async pull(controller) {
-      try {
-        const { done: finished, value } = await reader.read()
-        if (finished) {
-          close()
-          controller.close()
-        } else controller.enqueue(value)
-      } catch (error) {
-        close()
-        controller.error(error)
-      }
-    },
-    cancel(reason) {
-      close()
-      return reader.cancel(reason)
-    },
-  })
 }
 
 /**
@@ -343,16 +331,22 @@ export function serveWithEngine<Plugins>(
     auth: configuredAuth,
     oauth,
     authorize,
-    observers = [],
+    observers: configuredObservers = [],
+    tracing: tracingOptions,
   } = options
+  const configured = oauth?.auth ?? configuredAuth
+  const tracing =
+    tracingOptions === false
+      ? undefined
+      : createTracing(tracingOptions ?? {}, Boolean(configured && configured.enabled !== false))
+  const observers = tracing ? [...configuredObservers, tracing.observer] : configuredObservers
 
   if (oauth !== undefined) assertMcpOAuth(oauth)
   if (oauth !== undefined && configuredAuth !== undefined)
     throw new TypeError('MCP auth and oauth cannot both be configured.')
   if (authorize && !oauth) throw new TypeError('MCP authorize requires OAuth.')
-  const configured = oauth?.auth ?? configuredAuth
   const authentication =
-    observers.length && configured && configured.validate
+    observers.some((observer) => observer.auth) && configured && configured.validate
       ? { ...configured, validate: observeAuthentication(configured.validate, observers) }
       : configured
   const auth =
@@ -470,6 +464,9 @@ export function serveWithEngine<Plugins>(
     return oauth ? withOAuthChallenge(response, event, oauth) : response
   }
 
+  const bodyLimit = engineBodyLimit(limits)
+  const traced = tracing ? (event: H3Event) => tracing.serve(event, answer, bodyLimit) : answer
+
   const run = observers.some((observer) => observer.request)
     ? async (event: H3Event): Promise<Response> => {
         const startedAt = performance.now()
@@ -484,7 +481,7 @@ export function serveWithEngine<Plugins>(
           finish(scopes, { ...fields, durationMs: performance.now() - startedAt })
         let response: Response
         try {
-          response = await answer(event)
+          response = await traced(event)
         } catch (error) {
           end({ status: 500, error })
           throw error
@@ -507,7 +504,7 @@ export function serveWithEngine<Plugins>(
           },
         )
       }
-    : answer
+    : traced
 
   const fetch = (request: Request, context?: H3EventContext) => run(new H3Event(request, context))
   const serve = (event: H3Event | McpNodeEvent) =>

@@ -3,6 +3,8 @@ export interface McpNitro {
     rootDir: string
     buildDir: string
     dev: boolean
+    preset: string
+    plugins: string[]
     virtual: Record<string, string | (() => string | Promise<string>)>
     handlers: {
       route?: string

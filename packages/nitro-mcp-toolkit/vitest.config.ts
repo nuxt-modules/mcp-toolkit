@@ -18,7 +18,7 @@ const engineTests = [
   'oauth-runtime',
   'oauth',
   'origin',
-  'otel',
+  'tracing',
   'prelaunch',
   'prompt',
   'resource',

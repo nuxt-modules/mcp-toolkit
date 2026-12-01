@@ -76,11 +76,11 @@ JSON Schema’s `examples` annotation can describe expected inputs. Zod 4 emits 
 - `useMcpServer`, `getSdkServer`, direct SDK registration, and SDK callback-extra types.
 - `useMcpSession` and `invalidateMcpSession`; use explicit application storage.
 - `useMcpElicitation`; use the engine's input-request helpers with capability checks.
-- `useMcpLogger`; use `event.context.mcp.log` for client logging and the `evlog()` or `otel()` observer, or your own, for server diagnostics.
+- `useMcpLogger`; use `event.context.mcp.log` for client logging and the built-in tracing, the `evlog()` observer, or your own, for server diagnostics.
 - `mcp:server:created`, `mcp:config:resolved`, and `mcp:definitions:paths`.
 - Per-definition `cache: '5m'`; cache application services with Nitro utilities.
 
-`mcp:tool:called` remains available for configured endpoints, next to `mcp:request`, `mcp:operation`, and `mcp:auth` hooks. `onToolCall` is replaced by `observers`. A listener or observer error is logged and no longer reaches the caller. Use the `evlog()` or `otel()` observer for server diagnostics; protocol Logging is deprecated. The old typed `inputExamples` helper is not currently available. Use schema examples for general documentation, or `_meta.inputExamples` only for a client integration that expects that custom convention; it is not a standard MCP input-example field.
+`mcp:tool:called` remains available for configured endpoints, next to `mcp:request`, `mcp:operation`, and `mcp:auth` hooks. `onToolCall` is replaced by `observers`. A listener or observer error is logged and no longer reaches the caller. Use the built-in tracing or the `evlog()` observer for server diagnostics; protocol Logging is deprecated. The old typed `inputExamples` helper is not currently available. Use schema examples for general documentation, or `_meta.inputExamples` only for a client integration that expects that custom convention; it is not a standard MCP input-example field.
 
 ## MCP Apps are deferred
 

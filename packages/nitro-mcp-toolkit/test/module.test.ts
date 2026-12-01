@@ -111,6 +111,7 @@ describe('the mcp() module', () => {
       export default createMcpHandler({
         name: "admin-fixture",
         version: "1.0.0",
+        tracing: {"route":"admin/mcp"},
         observers: [mcpHooksObserver({ callHook: (name, ...args) => useNitroHooks().callHook(name, ...args) })],
         tools,
         resources,
@@ -142,6 +143,53 @@ describe('the mcp() module', () => {
     expect(code).toContain('origin: {"allow":["https://app.example.com"]}')
 
     await iconic.close()
+  })
+
+  it('registers @vercel/otel once on the vercel preset, and only for traced endpoints', async () => {
+    const app = (preset: string, ...modules: ReturnType<typeof mcp>[]) =>
+      createNitro({ rootDir: fixtureDir, dev: false, preset, modules })
+    const tracingPlugins = (nitro: Nitro) =>
+      nitro.options.plugins.filter((plugin) => plugin === '#mcp/vercel-tracing')
+
+    const vercel = await app('vercel', mcp(), mcp({ route: '/admin/mcp', dir: 'server/mcp-admin' }))
+    expect(tracingPlugins(vercel)).toHaveLength(1)
+    expect(await render(vercel, '#mcp/vercel-tracing')).toContain(
+      "import { registerVercelOTel } from 'nitro-mcp-toolkit/vercel'",
+    )
+    expect(await render(vercel, '#mcp/admin-mcp/handler')).toContain(
+      'tracing: {"route":"admin/mcp"}',
+    )
+
+    const untraced = await app('vercel', mcp({ tracing: false }))
+    expect(tracingPlugins(untraced)).toEqual([])
+    expect(await render(untraced, '#mcp/mcp/handler')).toContain('tracing: false')
+
+    const standard = await app('standard', mcp())
+    expect(tracingPlugins(standard)).toEqual([])
+
+    await Promise.all([vercel.close(), untraced.close(), standard.close()])
+  })
+
+  it("keeps the module's tracing route when an index file sets its own tracing", async () => {
+    const root = await tempApp('nitro-mcp-tracing-index-')
+    await mkdir(join(root, 'server/mcp'), { recursive: true })
+    await writeFile(
+      join(root, 'server/mcp/index.ts'),
+      'export default { tracing: { captureResult: true } }',
+    )
+    const app = await createNitro({
+      rootDir: root,
+      dev: false,
+      preset: 'standard',
+      modules: [mcp({ route: '/shop/mcp' })],
+    })
+
+    expect(await render(app, '#mcp/shop-mcp/handler')).toContain(
+      '  tracing: server.tracing === false ? false : { ...{"route":"shop/mcp"}, ...server.tracing },',
+    )
+
+    await app.close()
+    await rm(root, { recursive: true, force: true })
   })
 
   it('passes a static auth config through, tokens and all', async () => {
@@ -308,6 +356,7 @@ describe('the mcp() module', () => {
 
       export default createMcpHandler({
         name: "oauth-fixture",
+        tracing: {"route":"oauth/mcp"},
         oauth,
         observers: [mcpHooksObserver({ callHook: (name, ...args) => useNitroHooks().callHook(name, ...args) })],
         tools,
