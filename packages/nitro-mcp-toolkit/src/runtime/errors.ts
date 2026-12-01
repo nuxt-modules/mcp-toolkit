@@ -1,3 +1,4 @@
+import { defineErrorCatalog } from 'evlog/catalog'
 import { HTTPError } from 'h3'
 
 // Registry-shared brands, so a copy of the class inlined into another bundle still matches.
@@ -66,65 +67,63 @@ function isMcpError(value: unknown): value is McpError {
 }
 
 /**
- * The errors the toolkit itself raises. Each one is documented under its id at
- * {@link MCP_ERRORS_URL}.
+ * The errors the toolkit itself raises. Each one is documented under its code
+ * at {@link MCP_ERRORS_URL}, and `meta.jsonrpc` is the JSON-RPC code it is sent
+ * with.
  */
-export const mcpErrorCatalog = {
-  'mcp.INSUFFICIENT_SCOPE': {
-    code: -32003,
-    status: 403,
-    why: 'The access token does not grant every scope this definition declares.',
-    fix: 'Sign in again and grant the missing scopes, or call a definition the token already covers.',
+export const mcpErrors = defineErrorCatalog(
+  'mcp',
+  {
+    INSUFFICIENT_SCOPE: {
+      status: 403,
+      meta: { jsonrpc: -32003 },
+      message: ({ kind, name, missing }: { kind: string; name: string; missing: string[] }) =>
+        `The ${kind} ${JSON.stringify(name)} requires ${missing.join(', ')}.`,
+      why: 'The access token does not grant every scope this definition declares.',
+      fix: 'Sign in again and grant the missing scopes, or call a definition the token already covers.',
+    },
+    OUTPUT_SCHEMA_MISMATCH: {
+      status: 500,
+      meta: { jsonrpc: INTERNAL_ERROR },
+      message: ({ tool, issues }: { tool: string; issues?: string }) =>
+        issues === undefined
+          ? `The tool ${JSON.stringify(tool)} returned no structuredContent, but declares an outputSchema.`
+          : `The tool ${JSON.stringify(tool)} returned a result that does not match its outputSchema: ${issues}.`,
+      why: 'The tool declares an outputSchema, and the MCP specification requires its structured results to conform to it.',
+      fix: 'Return data that matches the outputSchema from the handler, or change the schema to describe what it returns.',
+    },
+    INPUT_UNAVAILABLE: {
+      status: 500,
+      meta: { jsonrpc: INTERNAL_ERROR },
+      message: 'Input requests require protocol version 2026-07-28',
+      why: 'Only the 2026-07-28 protocol revision can ask the client for input mid-call; this request came from an older client.',
+      fix: 'Check canRequestInput(event, request) before inputRequired(), and fall back to tool arguments or an error result for older clients.',
+    },
+    INVALID_INPUT_REQUEST: {
+      status: 500,
+      meta: { jsonrpc: INTERNAL_ERROR },
+      message: 'Invalid input request',
+      why: 'The tool built an input request the protocol cannot send: no inputRequests or requestState, an unknown method or elicitation mode, an oversized requestState, or a request state sealed without what it needs.',
+      fix: 'Build requests with mcpElicit() or mcpElicitUrl(), keep requestState under 64 KiB, and pass the event when sealing a bound defineRequestState().',
+    },
+    MISSING_CLIENT_CAPABILITY: {
+      status: 400,
+      meta: { jsonrpc: -32021 },
+      message: 'Missing required client capability',
+      why: 'The tool asked for input the client did not declare it can provide, such as a URL elicitation from a client that only supports forms.',
+      fix: 'Use a client that declares the capabilities listed in data.requiredCapabilities, or have the tool check canRequestInput() first.',
+    },
+    INVALID_REQUEST_STATE: {
+      status: 400,
+      meta: { jsonrpc: INVALID_PARAMS },
+      message: 'Invalid request state',
+      why: 'The requestState sent back was altered, has expired, or was sealed for another caller.',
+      fix: 'Call the tool again without requestState to start over.',
+    },
   },
-  'mcp.OUTPUT_SCHEMA_MISMATCH': {
-    code: -32603,
-    status: 500,
-    why: 'The tool declares an outputSchema, and the MCP specification requires its structured results to conform to it.',
-    fix: 'Return data that matches the outputSchema from the handler, or change the schema to describe what it returns.',
-  },
-  'mcp.INPUT_UNAVAILABLE': {
-    code: -32603,
-    status: 500,
-    why: 'Only the 2026-07-28 protocol revision can ask the client for input mid-call; this request came from an older client.',
-    fix: 'Check canRequestInput(event, request) before inputRequired(), and fall back to tool arguments or an error result for older clients.',
-  },
-  'mcp.INVALID_INPUT_REQUEST': {
-    code: -32603,
-    status: 500,
-    why: 'The tool built an input request the protocol cannot send: no inputRequests or requestState, an unknown method or elicitation mode, an oversized requestState, or a request state sealed without what it needs.',
-    fix: 'Build requests with mcpElicit() or mcpElicitUrl(), keep requestState under 64 KiB, and pass the event when sealing a bound defineRequestState().',
-  },
-  'mcp.MISSING_CLIENT_CAPABILITY': {
-    code: -32021,
-    status: 400,
-    why: 'The tool asked for input the client did not declare it can provide, such as a URL elicitation from a client that only supports forms.',
-    fix: 'Use a client that declares the capabilities listed in data.requiredCapabilities, or have the tool check canRequestInput() first.',
-  },
-  'mcp.INVALID_REQUEST_STATE': {
-    code: -32602,
-    status: 400,
-    why: 'The requestState sent back was altered, has expired, or was sealed for another caller.',
-    fix: 'Call the tool again without requestState to start over.',
-  },
-} satisfies Record<string, { code: number; status: number; why: string; fix: string }>
-
-export type McpErrorId = keyof typeof mcpErrorCatalog
-
-/** @internal */
-export function catalogError(
-  id: McpErrorId,
-  message: string,
-  data?: Record<string, unknown>,
-): McpError {
-  return new McpError({
-    ...mcpErrorCatalog[id],
-    id,
-    message,
-    // The docs slug a heading the way GitHub does, which drops the dot.
-    link: `${MCP_ERRORS_URL}#${id.toLowerCase().replaceAll('.', '')}`,
-    ...(data ? { data } : {}),
-  })
-}
+  // The docs slug a heading the way GitHub does, which drops the dot.
+  { link: ({ code }) => `${MCP_ERRORS_URL}#${code.toLowerCase().replaceAll('.', '')}` },
+)
 
 function isObject(value: unknown): value is Record<PropertyKey, unknown> {
   return typeof value === 'object' && value !== null
@@ -147,6 +146,19 @@ function text(value: unknown): string | undefined {
  */
 export function asProtocolError(error: unknown): McpError | undefined {
   if (isMcpError(error)) return error
+  if (mcpErrors.is(error)) {
+    const { code, message, status, why, fix, link, payload } = error
+    return new McpError({
+      message,
+      code: error.definition.meta.jsonrpc,
+      ...(status !== undefined ? { status } : {}),
+      id: code,
+      ...(why !== undefined ? { why } : {}),
+      ...(fix !== undefined ? { fix } : {}),
+      ...(link !== undefined ? { link } : {}),
+      ...(payload !== undefined ? { data: payload } : {}),
+    })
+  }
   if (
     error instanceof Error &&
     H3_MCP_ERROR in error &&

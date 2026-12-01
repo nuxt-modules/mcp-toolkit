@@ -1,6 +1,6 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
-import { asProtocolError, catalogError } from './errors.ts'
+import { asProtocolError, mcpErrors } from './errors.ts'
 import { isInputRequired, toCallToolResult, toErrorResult } from './results.ts'
 import { describeIssues, resolveSchema, validate } from './schema.ts'
 import { requireScopes } from './scopes.ts'
@@ -113,17 +113,11 @@ async function checkOutput(
 ): Promise<void> {
   if (isInputRequired(result) || result.isError) return
   if (result.structuredContent === undefined) {
-    throw catalogError(
-      'mcp.OUTPUT_SCHEMA_MISMATCH',
-      `The tool ${JSON.stringify(name)} returned no structuredContent, but declares an outputSchema.`,
-    )
+    throw mcpErrors.OUTPUT_SCHEMA_MISMATCH({ tool: name })
   }
   const { issues } = await validate(schema, result.structuredContent)
   if (issues) {
-    throw catalogError(
-      'mcp.OUTPUT_SCHEMA_MISMATCH',
-      `The tool ${JSON.stringify(name)} returned a result that does not match its outputSchema: ${describeIssues(issues)}.`,
-    )
+    throw mcpErrors.OUTPUT_SCHEMA_MISMATCH({ tool: name, issues: describeIssues(issues) })
   }
 }
 

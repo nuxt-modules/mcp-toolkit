@@ -10,6 +10,7 @@ import {
   mcpElicit,
   mcpElicitUrl,
 } from '../src/runtime/index.ts'
+import { asProtocolError } from '../src/runtime/errors.ts'
 import type { RequestContext } from 'h3-mcp'
 
 function event(mcp: RequestContext = {}): H3Event {
@@ -26,6 +27,16 @@ const confirm = mcpElicit({
     required: ['confirm'],
   },
 })
+
+// The JSON-RPC error the engines send for what a call throws.
+function protocolErrorOf(run: () => unknown): unknown {
+  try {
+    run()
+  } catch (error) {
+    return asProtocolError(error)
+  }
+  throw new Error('expected the call to throw')
+}
 
 const modern = (): H3Event => event({ era: 'modern', clientCapabilities: { elicitation: {} } })
 
@@ -58,7 +69,11 @@ describe('defineRequestState', () => {
       defineRequestState({ key: 'o'.repeat(32) }).open(withState(sealed)),
       bound.open(withState(forAlice)),
     ]) {
-      await expect(attempt).rejects.toMatchObject({
+      const error = await attempt.then(
+        () => undefined,
+        (reason: unknown) => reason,
+      )
+      expect(asProtocolError(error)).toMatchObject({
         id: 'mcp.INVALID_REQUEST_STATE',
         code: -32602,
         status: 400,
@@ -107,21 +122,23 @@ describe('inputRequired', () => {
   })
 
   it('refuses a legacy request', () => {
-    expect(() => inputRequired(event({ era: 'legacy' }), { inputRequests: { confirm } })).toThrow(
-      expect.objectContaining({ id: 'mcp.INPUT_UNAVAILABLE', code: -32603 }),
-    )
+    expect(
+      protocolErrorOf(() =>
+        inputRequired(event({ era: 'legacy' }), { inputRequests: { confirm } }),
+      ),
+    ).toMatchObject({ id: 'mcp.INPUT_UNAVAILABLE', code: -32603 })
   })
 
   // A bare `elicitation: {}` means form support only, so a URL request is missing `url`.
   it('names the capabilities a URL elicitation needs from a form-only client', () => {
     const signIn = mcpElicitUrl({ message: 'Sign in', url: 'https://example.com/login' })
-    expect(() => inputRequired(modern(), { inputRequests: { confirm, signIn } })).toThrow(
-      expect.objectContaining({
-        id: 'mcp.MISSING_CLIENT_CAPABILITY',
-        code: -32021,
-        data: { requiredCapabilities: { elicitation: { url: {} } } },
-      }),
-    )
+    expect(
+      protocolErrorOf(() => inputRequired(modern(), { inputRequests: { confirm, signIn } })),
+    ).toMatchObject({
+      id: 'mcp.MISSING_CLIENT_CAPABILITY',
+      code: -32021,
+      data: { requiredCapabilities: { elicitation: { url: {} } } },
+    })
   })
 
   it('refuses a spec with neither field', () => {

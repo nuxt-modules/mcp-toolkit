@@ -47,6 +47,7 @@ export default defineBuildConfig({
           '@vercel/otel',
           'evlog',
           'evlog/toolkit',
+          'evlog/catalog',
         ],
       },
     },
