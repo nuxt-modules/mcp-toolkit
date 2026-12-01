@@ -165,6 +165,17 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
    * ```
    */
   feedback?: boolean | McpModuleFeedbackOptions
+  /**
+   * Publish this endpoint for discovery: its MCP Server Card at
+   * `<route>/server-card`, and an entry in the app's
+   * `/.well-known/ai-catalog.json`. The card names the endpoint and its URL,
+   * never its tools, resources or prompts. Leave it off for an endpoint whose
+   * URL should not be advertised.
+   *
+   * @experimental Follows the Server Card extension, which is still in Beta.
+   * @default false
+   */
+  discovery?: boolean
 }
 
 /** A credential the module reads from the environment at runtime, never a literal value. */
@@ -200,6 +211,7 @@ export interface ResolvedMcpModuleOptions {
   auth?: string
   oauth?: ResolvedMcpOAuthOptions
   include?: McpModuleOptions['include']
+  discovery: boolean
 }
 
 /** `/Mcp/` and `mcp` alike become `/mcp`, so a route always matches as written. */
@@ -243,6 +255,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
     engine,
     evlog,
     feedback,
+    discovery = false,
     ...server
   } = options
 
@@ -266,6 +279,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
     ...(feedback ? { feedback: feedback === true ? {} : feedback } : {}),
     route: normalizeRoute(route),
     dir,
+    discovery,
     server: { ...server, ...(auth && typeof auth !== 'string' ? { auth } : {}) },
     ...(typeof auth === 'string' ? { auth } : {}),
     ...(include ? { include } : {}),

@@ -86,6 +86,8 @@ A route name does not grant authorization. Configure authentication independentl
 
 With `mcp: { install: true }`, the module mounts `<route>/deeplink` and `<route>/badge.svg` for every server in `mcp.servers`. A manually composed route does not gain them; build links with `mcpInstallLink` and `mcpInstallBadge` from `@nuxtjs/mcp-toolkit/install`, or publish a client configuration for it.
 
+`mcp: { discovery: true }` publishes every server in `mcp.servers` at `<route>/server-card` and lists it in `/.well-known/ai-catalog.json`; set `discovery: false` on a server whose URL must not be advertised. The card holds the server's identity and URL, never its tools.
+
 See [sharing definitions](https://mcp-toolkit.nuxt.dev/1.x/servers/composition), [OAuth metadata](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth), and [connection options](https://mcp-toolkit.nuxt.dev/1.x/getting-started/connection).
 
 ## Export a reusable definition

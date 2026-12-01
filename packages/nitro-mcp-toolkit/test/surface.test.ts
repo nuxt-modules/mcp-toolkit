@@ -51,8 +51,10 @@ describe('public exports', () => {
   it('exposes the install entry', () => {
     expect(Object.keys(install).sort()).toMatchInlineSnapshot(`
       [
+        "mcpAiCatalogHandler",
         "mcpInstallBadge",
         "mcpInstallLink",
+        "mcpServerCardHandler",
       ]
     `)
   })

@@ -28,8 +28,8 @@ describe('a built Nitro app using the module', () => {
       preset: 'standard',
       modules: [
         ...modules,
-        mcp(composedOptions),
-        mcp({ route: '/indexed/mcp', dir: 'server/mcp-runtime' }),
+        mcp({ ...composedOptions, discovery: true }),
+        mcp({ route: '/indexed/mcp', dir: 'server/mcp-runtime', discovery: true }),
         mcp({ route: '/conflicting/mcp', dir: 'server/mcp-runtime', auth: { tokens: ['other'] } }),
         mcp({ route: '/runtime-auth/mcp', dir: 'server/mcp-admin', auth: './server/auth.ts' }),
       ],
@@ -228,5 +228,37 @@ describe('a built Nitro app using the module', () => {
 
   it('leaves a server without a plugins file advertising no extension', () => {
     expect(client.getServerCapabilities()?.extensions).toBeUndefined()
+  })
+
+  it('publishes a Server Card and catalog entry only for endpoints that opted in', async () => {
+    const fetchJson = async (path: string) => {
+      const response = await server.fetch(new Request(`https://mcp.example.com${path}`))
+      return { type: response.headers.get('content-type'), body: await response.json() }
+    }
+
+    expect(await fetchJson('/.well-known/ai-catalog.json')).toEqual({
+      type: 'application/ai-catalog+json',
+      body: {
+        specVersion: '1.0',
+        entries: ['composed', 'indexed'].map((name) => ({
+          identifier: `urn:air:mcp.example.com:mcp:${name}-mcp`,
+          type: 'application/mcp-server-card+json',
+          url: `https://mcp.example.com/${name}/mcp/server-card`,
+        })),
+      },
+    })
+    // The card reads the identity the index file gives the endpoint at runtime.
+    expect(await fetchJson('/indexed/mcp/server-card')).toMatchObject({
+      type: 'application/mcp-server-card+json',
+      body: {
+        name: 'com.example.mcp/indexed-mcp',
+        version: '0.0.0',
+        description: 'indexed-server MCP server',
+        remotes: [{ type: 'streamable-http', url: 'https://mcp.example.com/indexed/mcp' }],
+      },
+    })
+    for (const path of ['/mcp/server-card', '/admin/mcp/server-card']) {
+      expect((await server.fetch(new Request(`https://mcp.example.com${path}`))).status).toBe(404)
+    }
   })
 })

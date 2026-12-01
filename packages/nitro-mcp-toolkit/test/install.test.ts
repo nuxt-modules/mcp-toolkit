@@ -1,5 +1,11 @@
+import { H3Event } from 'h3'
 import { describe, expect, it } from 'vitest'
-import { mcpInstallBadge, mcpInstallLink } from '../src/runtime/install.ts'
+import {
+  mcpAiCatalogHandler,
+  mcpInstallBadge,
+  mcpInstallLink,
+  mcpServerCardHandler,
+} from '../src/runtime/install.ts'
 
 const url = 'https://example.com/admin/mcp'
 
@@ -50,5 +56,95 @@ describe('mcpInstallBadge', () => {
   it('leaves the icon out when asked', () => {
     expect(mcpInstallBadge({ icon: false })).not.toContain('<path')
     expect(mcpInstallBadge()).toContain('<path')
+  })
+})
+
+describe('mcpServerCardHandler', () => {
+  const server = {
+    name: 'docs',
+    version: '2.1.0',
+    title: 'Docs',
+    description: 'x'.repeat(120),
+    websiteUrl: 'https://example.com/docs',
+  }
+  const serve = mcpServerCardHandler({ server }, '/admin/mcp')
+
+  it('builds a schema-valid card from the endpoint identity and the request host', async () => {
+    const response = await serve(
+      new H3Event(new Request('https://mcp.example.com/admin/mcp/server-card')),
+    )
+    expect(response.headers.get('content-type')).toBe('application/mcp-server-card+json')
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+    expect(response.headers.get('cache-control')).toBe('public, max-age=3600')
+    expect(await response.json()).toEqual({
+      $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+      name: 'com.example.mcp/admin-mcp',
+      version: '2.1.0',
+      description: `${'x'.repeat(99)}…`,
+      title: 'Docs',
+      websiteUrl: 'https://example.com/docs',
+      remotes: [{ type: 'streamable-http', url: 'https://mcp.example.com/admin/mcp' }],
+    })
+  })
+
+  it('answers a matching If-None-Match with 304 and no body', async () => {
+    const url = 'https://mcp.example.com/admin/mcp/server-card'
+    const etag = (await serve(new H3Event(new Request(url)))).headers.get('etag')!
+    const cached = await serve(
+      new H3Event(new Request(url, { headers: { 'if-none-match': `"stale", ${etag}` } })),
+    )
+    expect(cached.status).toBe(304)
+    expect(cached.headers.get('etag')).toBe(etag)
+    expect(await cached.text()).toBe('')
+
+    // Another host yields another card, so it must not validate against this tag.
+    const other = await serve(
+      new H3Event(
+        new Request('https://other.example.org/admin/mcp/server-card', {
+          headers: { 'if-none-match': etag },
+        }),
+      ),
+    )
+    expect(other.status).toBe(200)
+  })
+
+  it('reads the origin from a Nitro 2 event', async () => {
+    const response = await serve({
+      node: {
+        req: { url: '/admin/mcp/server-card', [Symbol.asyncIterator]: async function* () {} },
+        res: { once: () => {} },
+      },
+      method: 'GET',
+      headers: new Headers({ host: 'localhost:3000' }),
+      context: {},
+    })
+    expect(await response.json()).toMatchObject({
+      name: 'localhost/admin-mcp',
+      remotes: [{ url: 'http://localhost:3000/admin/mcp' }],
+    })
+  })
+})
+
+describe('mcpAiCatalogHandler', () => {
+  it('lists the card of each route on the request origin', async () => {
+    const response = await mcpAiCatalogHandler(['/mcp', '/team/mcp'])(
+      new H3Event(new Request('https://example.com/.well-known/ai-catalog.json')),
+    )
+    expect(response.headers.get('content-type')).toBe('application/ai-catalog+json')
+    expect(await response.json()).toEqual({
+      specVersion: '1.0',
+      entries: [
+        {
+          identifier: 'urn:air:example.com:mcp:mcp',
+          type: 'application/mcp-server-card+json',
+          url: 'https://example.com/mcp/server-card',
+        },
+        {
+          identifier: 'urn:air:example.com:mcp:team-mcp',
+          type: 'application/mcp-server-card+json',
+          url: 'https://example.com/team/mcp/server-card',
+        },
+      ],
+    })
   })
 })

@@ -81,13 +81,18 @@ function bodyOf(event: McpNodeEvent): ReadableStream<Uint8Array> | undefined {
   return '__unenv__' in req ? undefined : streamOf(req)
 }
 
-function requestOf(event: McpNodeEvent, signal: AbortSignal): Request {
+export function urlOf(event: McpNodeEvent): URL {
   const { headers, node } = event
   const secure = node.req.socket?.encrypted === true || headers.get('x-forwarded-proto') === 'https'
-  const url = new URL(
+  return new URL(
     node.req.url ?? '/',
     `${secure ? 'https' : 'http'}://${headers.get('host') ?? 'localhost'}`,
   )
+}
+
+function requestOf(event: McpNodeEvent, signal: AbortSignal): Request {
+  const { headers } = event
+  const url = urlOf(event)
   // Undici refuses a streamed body without `duplex`, which `RequestInit` does not list yet.
   const init: RequestInit & { duplex: 'half' } = {
     method: event.method,

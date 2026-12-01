@@ -10,20 +10,17 @@ export interface McpServerInstance {
   slug: string
   exportName: string
   handlerId: string
+  /** Listed in the app's AI Catalog, with a Server Card of its own. */
+  discovery: boolean
 }
 
 const instances = new WeakMap<Nitro, McpServerInstance[]>()
 const watching = new WeakSet<Nitro>()
 const pendingPatch = new WeakMap<Nitro, ReturnType<typeof setTimeout>>()
 
-/** `/admin/mcp` becomes `admin-mcp`, so two instances get distinct module ids. */
-export function slugify(route: string): string {
-  return (
-    route
-      .replace(/^\//, '')
-      .replace(/[^a-z0-9]+/gi, '-')
-      .toLowerCase() || 'root'
-  )
+/** Routes of the endpoints that publish a Server Card, in mounting order. */
+export function discoverableRoutes(nitro: Nitro): string[] {
+  return (instances.get(nitro) ?? []).filter((entry) => entry.discovery).map((entry) => entry.route)
 }
 
 /** `admin-mcp` becomes `adminMcp`, the name a route imports from `/servers`. */

@@ -35,6 +35,21 @@ describe('Nuxt with the shared Nitro engine', async () => {
     })
   }
 
+  it('publishes every server for discovery except one that opts out', async () => {
+    const catalog = await fetch(url('/.well-known/ai-catalog.json'))
+    expect(catalog.headers.get('content-type')).toBe('application/ai-catalog+json')
+    const { entries } = await catalog.json() as { entries: { url: string }[] }
+    expect(entries.map(entry => new URL(entry.url).pathname)).toEqual(['/mcp/server-card', '/runtime/mcp/server-card'])
+
+    const card = await (await fetch(url('/mcp/server-card'))).json()
+    expect(card).toMatchObject({ version: '0.0.0', description: 'shared-engine-fixture MCP server' })
+    expect(card.remotes).toEqual([{ type: 'streamable-http', url: url('/mcp') }])
+    expect(card).not.toHaveProperty('tools')
+    // Nuxt's page renderer answers unknown paths, so check that no card came back.
+    const admin = await fetch(url('/admin/mcp/server-card'))
+    expect(admin.headers.get('content-type')).not.toBe('application/mcp-server-card+json')
+  })
+
   it('automatically mounts public resource metadata for OAuth declared in a runtime index', async () => {
     const response = await fetch(url('/.well-known/oauth-protected-resource/runtime/mcp'))
     expect(response.status).toBe(200)

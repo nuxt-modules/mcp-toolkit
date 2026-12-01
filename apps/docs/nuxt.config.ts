@@ -69,7 +69,7 @@ export default defineNuxtConfig({
     discovery: {
       mcpServerCard: false,
       links: [
-        { href: '/.well-known/mcp/server-card.json', rel: 'service-desc', type: 'application/json', anchor: '/mcp', title: 'MCP server card' },
+        { href: '/mcp/server-card', rel: 'service-desc', type: 'application/mcp-server-card+json', anchor: '/mcp', title: 'MCP server card' },
         { href: '/mcp', rel: 'service', title: 'MCP endpoint', header: false },
       ],
     },
@@ -101,5 +101,7 @@ export default defineNuxtConfig({
 
   mcp: {
     name: 'Nuxt MCP Toolkit',
+    description: 'Search and read the Nuxt MCP Toolkit documentation.',
+    discovery: true,
   },
 })
