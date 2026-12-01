@@ -68,7 +68,7 @@ The toolkit delegates continuation helpers to h3-mcp. Use `defineRequestState` f
 
 Replace per-tool `cache: '10m'` with a Nitro cached application function using `maxAge: 600` seconds and an explicit `swr` setting. Keep that function outside the handler; check current authorization before calling it, and include verified identity in the key for private data. See the [complete cached product example](https://mcp-toolkit.nuxt.dev/1.x/advanced/caching#cache-public-data).
 
-JSON Schema’s `examples` annotation can describe expected inputs. Zod 4 emits it from `.meta({ examples })`. See [annotations and metadata](https://mcp-toolkit.nuxt.dev/1.x/tools/annotations-metadata) for the distinction between schema examples, custom `_meta.inputExamples`, and MCP metadata.
+JSON Schema’s `examples` annotation can describe expected inputs. Zod 4 emits it from `.meta({ examples })`. See [annotations and metadata](https://mcp-toolkit.nuxt.dev/1.x/core/tools/annotations-metadata) for the distinction between schema examples, custom `_meta.inputExamples`, and MCP metadata.
 
 ## Removed runtime helpers
 

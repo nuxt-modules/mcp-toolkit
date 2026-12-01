@@ -68,7 +68,7 @@ Use `continuation.seal(payload, event)` when returning a modern input-required r
 
 The binder receives a generic H3 event, so it validates the identity value it reads. Signed state is readable, expires, and is not automatically single-use. Keep secrets out of it. The binding must require a real verified principal; use server-side records when replay prevention is needed. Authorization still runs on every round.
 
-See [elicitation](https://mcp-toolkit.nuxt.dev/1.x/advanced/elicitation) for a complete request/retry example.
+See [elicitation](https://mcp-toolkit.nuxt.dev/1.x/core/tools/elicitation) for a complete request/retry example.
 
 ## Enable legacy protocol sessions when needed
 
