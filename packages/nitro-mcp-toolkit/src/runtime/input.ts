@@ -1,4 +1,4 @@
-import { catalogError } from './errors.ts'
+import { mcpErrors } from './errors.ts'
 import type { H3Event } from 'h3/generic'
 import type {
   ClientCapabilities,
@@ -72,12 +72,12 @@ function missingCapabilities(
   for (const request of Object.values(requests)) {
     const required = isRecord(request) ? requiredCapabilities(request) : undefined
     if (required === undefined) {
-      throw catalogError(
-        'mcp.INVALID_INPUT_REQUEST',
-        request?.method === 'elicitation/create'
-          ? 'Unsupported elicitation mode'
-          : 'Unsupported input request method',
-      )
+      throw mcpErrors.INVALID_INPUT_REQUEST({
+        message:
+          request?.method === 'elicitation/create'
+            ? 'Unsupported elicitation mode'
+            : 'Unsupported input request method',
+      })
     }
     for (const [capability, mode] of required) {
       if (declares(capabilities, capability, mode)) continue
@@ -127,33 +127,26 @@ export function getSupportedInputs<TRequests extends InputRequestMap>(
 export function inputRequired(event: H3Event, spec: InputRequiredSpec): InputRequiredResult {
   const context = event.context.mcp
   if (context?.era !== 'modern') {
-    throw catalogError(
-      'mcp.INPUT_UNAVAILABLE',
-      'Input requests require protocol version 2026-07-28',
-    )
+    throw mcpErrors.INPUT_UNAVAILABLE()
   }
   const { inputRequests, requestState, _meta } = spec
   const keys = inputRequests === undefined ? [] : Object.keys(inputRequests)
   if (keys.length === 0 && requestState === undefined) {
-    throw catalogError(
-      'mcp.INVALID_INPUT_REQUEST',
-      'An input_required result needs inputRequests or requestState',
-    )
+    throw mcpErrors.INVALID_INPUT_REQUEST({
+      message: 'An input_required result needs inputRequests or requestState',
+    })
   }
   const missing =
     inputRequests === undefined
       ? undefined
       : missingCapabilities(context.clientCapabilities, inputRequests)
   if (missing !== undefined) {
-    throw catalogError('mcp.MISSING_CLIENT_CAPABILITY', 'Missing required client capability', {
-      requiredCapabilities: missing,
-    })
+    throw mcpErrors.MISSING_CLIENT_CAPABILITY({ data: { requiredCapabilities: missing } })
   }
   if (requestState !== undefined && requestState.length > MAX_REQUEST_STATE_LENGTH) {
-    throw catalogError(
-      'mcp.INVALID_INPUT_REQUEST',
-      `requestState is too long to be echoed back (${requestState.length} > ${MAX_REQUEST_STATE_LENGTH})`,
-    )
+    throw mcpErrors.INVALID_INPUT_REQUEST({
+      message: `requestState is too long to be echoed back (${requestState.length} > ${MAX_REQUEST_STATE_LENGTH})`,
+    })
   }
   return {
     resultType: 'input_required',
@@ -256,7 +249,7 @@ function tagEquals(a: string, b: string): boolean {
   return diff === 0
 }
 
-const invalidRequestState = () => catalogError('mcp.INVALID_REQUEST_STATE', 'Invalid request state')
+const invalidRequestState = () => mcpErrors.INVALID_REQUEST_STATE()
 
 /**
  * Seal state a multi round-trip tool needs on the retry into a signed, expiring
@@ -290,18 +283,16 @@ export function defineRequestState<T = unknown>(
   return {
     async seal(payload, event) {
       if (payload === undefined) {
-        throw catalogError(
-          'mcp.INVALID_INPUT_REQUEST',
-          'Sealed request state payload must not be undefined',
-        )
+        throw mcpErrors.INVALID_INPUT_REQUEST({
+          message: 'Sealed request state payload must not be undefined',
+        })
       }
       const envelope: { p: T; exp: number; b?: string } = { p: payload, exp: Date.now() + ttlMs }
       if (bind !== undefined) {
         if (event === undefined) {
-          throw catalogError(
-            'mcp.INVALID_INPUT_REQUEST',
-            'Sealing a bound request state requires the request event',
-          )
+          throw mcpErrors.INVALID_INPUT_REQUEST({
+            message: 'Sealing a bound request state requires the request event',
+          })
         }
         envelope.b = await bindTag(event, bind)
       }

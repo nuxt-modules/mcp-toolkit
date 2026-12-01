@@ -37,6 +37,7 @@ try {
   assert(!runtimeOnly.packages['node_modules/nitro'], 'runtime-only installs must not pull Nitro')
   assert(!runtimeOnly.packages['node_modules/nitropack'], 'runtime-only installs must not pull Nitro 2')
   assert(!runtimeOnly.packages['node_modules/better-auth'], 'runtime-only installs must not pull Better Auth')
+  assert(!runtimeOnly.packages['node_modules/evlog'], 'runtime-only installs must not pull evlog')
   await writeFile(join(temporary, 'optional-peers.ts'), `
 import assert from 'node:assert/strict'
 import { createMcpHandler, defineMcpServer } from 'nitro-mcp-toolkit'

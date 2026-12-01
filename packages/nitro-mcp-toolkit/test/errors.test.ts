@@ -10,7 +10,7 @@ import {
   defineMcpResource,
   defineMcpTool,
 } from '../src/runtime/index.ts'
-import { mcpErrorCatalog } from '../src/runtime/errors.ts'
+import { mcpErrors } from '../src/runtime/errors.ts'
 import { h3McpEngine } from '../src/runtime/engines/h3-mcp.ts'
 import { sdkEngine } from '../src/runtime/engines/sdk.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
@@ -369,6 +369,6 @@ describe('error catalog', () => {
     )
     const headings = [...page.matchAll(/^## (\S+)$/gm)].map((match) => match[1])
 
-    expect(headings).toEqual(Object.keys(mcpErrorCatalog))
+    expect(headings).toEqual(mcpErrors._codes)
   })
 })

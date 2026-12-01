@@ -1,4 +1,4 @@
-import { catalogError } from './errors.ts'
+import { mcpErrors } from './errors.ts'
 import type { H3Event } from 'h3'
 import type { McpDefinition } from './definition.ts'
 import type { McpOAuthClaims } from './oauth.ts'
@@ -50,9 +50,10 @@ export function requireScopes(
   // asking for what the token already holds plus what this call needs.
   insufficientScope.set(event, [...new Set([...granted, ...scopes])])
 
-  throw catalogError(
-    'mcp.INSUFFICIENT_SCOPE',
-    `The ${kind} ${JSON.stringify(name)} requires ${missing.join(', ')}.`,
-    { requiredScopes: scopes, missingScopes: missing },
-  )
+  throw mcpErrors.INSUFFICIENT_SCOPE({
+    kind,
+    name,
+    missing,
+    data: { requiredScopes: scopes, missingScopes: missing },
+  })
 }
