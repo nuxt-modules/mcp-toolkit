@@ -26,6 +26,10 @@
       "types": "./dist/runtime/evlog.d.ts",
       "import": "./dist/runtime/evlog.js"
     },
+    "./feedback": {
+      "types": "./dist/runtime/feedback.d.ts",
+      "import": "./dist/runtime/feedback.js"
+    },
     "./otel": {
       "types": "./dist/runtime/otel.d.ts",
       "import": "./dist/runtime/otel.js"

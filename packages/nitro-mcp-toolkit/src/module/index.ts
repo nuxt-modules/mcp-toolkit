@@ -37,6 +37,8 @@ declare module 'nitro/types' {
     'mcp:operation:end': McpHooks['mcp:operation:end']
     /** An authentication, authorization or scope decision. Never carries the credential. */
     'mcp:auth': McpHooks['mcp:auth']
+    /** An agent sent feedback through the endpoint's feedback tool. */
+    'mcp:feedback': McpHooks['mcp:feedback']
   }
 }
 

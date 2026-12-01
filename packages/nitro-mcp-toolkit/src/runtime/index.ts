@@ -18,13 +18,13 @@ export { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 export { defineMcpResource } from './resource.ts'
 export { audioResult, imageResult, toolResult } from './results.ts'
 export { defineMcpTool } from './tool.ts'
-export { defineMcpFeedbackTool } from './feedback.ts'
-export type { McpFeedback, McpFeedbackToolDefinition } from './feedback.ts'
 export { defineMcpObserver } from './observe.ts'
 export { mcpHooksObserver } from './hooks.ts'
 export type { McpHooks } from './hooks.ts'
 export type {
   McpAuthDecision,
+  McpFeedback,
+  McpFeedbackReport,
   McpObserver,
   McpOperationEnd,
   McpOperationInfo,
@@ -47,6 +47,8 @@ export { mcpElicit, mcpElicitUrl } from 'h3-mcp'
 export type { McpEvent, McpLogLevel, McpNotifier, McpRequestContext } from './context.ts'
 export type {
   McpEra,
+  McpFeedbackFeature,
+  McpFeedbackServer,
   McpHandler,
   McpHandlerOptions,
   McpHandlerSetup,

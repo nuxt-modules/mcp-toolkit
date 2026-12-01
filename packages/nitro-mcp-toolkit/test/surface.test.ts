@@ -18,7 +18,6 @@ describe('public exports', () => {
         "createMcpOAuth",
         "defineMcpAuth",
         "defineMcpEngine",
-        "defineMcpFeedbackTool",
         "defineMcpObserver",
         "defineMcpPlugins",
         "defineMcpPrompt",
@@ -69,6 +68,10 @@ describe('public exports', () => {
 
   it('does not load nitro-mcp-toolkit/servers outside mcp()', async () => {
     await expect(import('../src/runtime/servers.ts')).rejects.toThrow(/provided by `mcp\(\)`/)
+  })
+
+  it('exposes the feedback feature on its own entry', async () => {
+    expect(Object.keys(await import('../src/runtime/feedback.ts')).sort()).toEqual(['feedback'])
   })
 
   it('exposes the SDK engine on its own entry', async () => {

@@ -119,16 +119,10 @@ Thrown application errors become `isError` results; numeric HTTP error status an
 
 Annotations describe behavior but never grant authorization. Use typed `group`, `tags`, and `scopes` properties; do not hand-build their generated `_meta` entries. For private catalog metadata, use independently authenticated endpoints.
 
-## Agent feedback tool
+## Agent feedback
 
-```ts [server/mcp/tools/send-feedback.ts]
-import { defineMcpFeedbackTool } from '@nuxtjs/mcp-toolkit/server'
-
-export default defineMcpFeedbackTool({
-  handler: async (feedback, event) => {
-    await createIssue({ title: feedback.summary, body: feedback.details })
-  },
-})
+```ts [nuxt.config.ts]
+mcp: { feedback: { github: { repo: 'acme/orders' } } }
 ```
 
-`defineMcpFeedbackTool` provides the description and input schema: required `kind` (`missing`, `broken`, `confusing`, `idea`, `praise`) and `summary`; optional `toolName`, `impact`, `details`, `suggestion` and `task`. The handler decides where each validated report goes. Returning nothing tells the agent the report was recorded and to continue its task. Client, session, user and trace come from `event`, not from the agent. It accepts `defineMcpTool` metadata except the schemas. Treat reports as untrusted input. See [agent feedback](https://mcp-toolkit.nuxt.dev/1.x/tools/feedback).
+`feedback: true` adds a `send-feedback` tool to every server, appends a hint pointing at it to other tools' unexpected errors, logs each report and calls the `mcp:feedback` Nitro hook with `(report, event)`. Destinations: `github` (issue per report, comment on a repeat fingerprint; token from `GITHUB_TOKEN`/`GH_TOKEN` or `{ env: 'NAME' }`) and `webhook` (JSON POST). Never put a literal token in config: credentials are `{ env }` in config, or a function in code. For one server or `createMcpHandler`, pass `feedback()` from `@nuxtjs/mcp-toolkit/feedback`, which also takes `send` functions. Agents fill `kind` and `summary` (required), `toolName`, `impact`, `details`, `suggestion`, `task`; the toolkit adds id, fingerprint, server, client, OAuth subject, session, trace ID and `tool.exists`. Free text is scrubbed and reports are rate-limited per user. See [agent feedback](https://mcp-toolkit.nuxt.dev/1.x/tools/feedback).

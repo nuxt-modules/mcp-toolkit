@@ -43,6 +43,10 @@
       "types": "./dist/runtime/install.d.mts",
       "import": "./dist/runtime/install.mjs"
     },
+    "./feedback": {
+      "types": "./dist/runtime/feedback.d.mts",
+      "import": "./dist/runtime/feedback.mjs"
+    },
     "./otel": {
       "types": "./dist/runtime/otel.d.mts",
       "import": "./dist/runtime/otel.mjs"

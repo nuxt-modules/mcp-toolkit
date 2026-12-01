@@ -24,10 +24,12 @@ import {
   notifyAuth,
   observeAdded,
   rejection,
+  safely,
   start,
   subjectOf,
 } from './observe.ts'
-import type { McpObserver, McpRequestEnd, McpRequestInfo } from './observe.ts'
+import { isInputRequired, thrownErrors } from './results.ts'
+import type { McpFeedbackReport, McpObserver, McpRequestEnd, McpRequestInfo } from './observe.ts'
 import type {
   McpCatalog,
   McpCatalogTool,
@@ -36,6 +38,28 @@ import type {
   McpResource,
   McpTool,
 } from './definition.ts'
+
+/**
+ * What `feedback()` from `nitro-mcp-toolkit/feedback` returns: the feedback
+ * tool, and the hint other tools' failures get. Build one with `feedback()`.
+ *
+ * @experimental
+ */
+export interface McpFeedbackFeature {
+  build: (server: McpFeedbackServer) => {
+    tool: McpTool
+    /** The sentence appended to another tool's error result, or nothing. `failure` is what the tool threw, if it threw. */
+    hint?: (failure: unknown) => string | undefined
+  }
+}
+
+/** What an endpoint gives its feedback feature. @experimental */
+export interface McpFeedbackServer {
+  name: string
+  hasTool: (name: string) => boolean
+  /** Hand a report to every observer's `feedback` hook. */
+  report: (report: McpFeedbackReport, event: H3Event) => Promise<void>
+}
 
 /** Which protocol eras an endpoint serves: `dual` answers both 2026-07-28 and the 2025 revisions. */
 export type McpEra = 'dual' | 'modern' | 'legacy'
@@ -154,6 +178,18 @@ export interface McpHandlerOptions {
    * ```
    */
   tracing?: false | McpTracingOptions
+  /**
+   * Serve a tool agents call to report a missing capability or a broken or
+   * confusing tool, and point other tools' errors at it.
+   *
+   * @example
+   * ```ts
+   * import { feedback } from 'nitro-mcp-toolkit/feedback'
+   *
+   * createMcpHandler({ tools, feedback: feedback({ github: { repo: 'acme/orders' } }) })
+   * ```
+   */
+  feedback?: McpFeedbackFeature
 }
 
 /**
@@ -333,6 +369,7 @@ export function serveWithEngine<Plugins>(
     authorize,
     observers: configuredObservers = [],
     tracing: tracingOptions,
+    feedback,
   } = options
   const configured = oauth?.auth ?? configuredAuth
   const tracing =
@@ -374,7 +411,25 @@ export function serveWithEngine<Plugins>(
         }
       : authentication
 
-  const registrations = resolveDefinitions([...tools, ...resources, ...prompts])
+  const catalog: McpCatalog = { tools: [], resources: [], resourceTemplates: [], prompts: [] }
+  const feedbackFeature = feedback?.build({
+    name,
+    hasTool: (toolName) => catalog.tools.some((tool) => tool.name === toolName),
+    async report(report, event) {
+      await Promise.allSettled(
+        observers.map(
+          (observer) =>
+            observer.feedback && safely(observer, () => observer.feedback!(report, event)),
+        ),
+      )
+    },
+  })
+  const registrations = resolveDefinitions([
+    ...tools,
+    ...(feedbackFeature ? [feedbackFeature.tool] : []),
+    ...resources,
+    ...prompts,
+  ])
   // Definitions capture the notifier before the engine that sends it exists.
   let served: McpEngineHandler | undefined
   const notify: McpNotifier = {
@@ -383,7 +438,6 @@ export function serveWithEngine<Plugins>(
     resourcesChanged: () => served?.notify.resourcesChanged(),
     resourceUpdated: (uri) => served?.notify.resourceUpdated(uri),
   }
-  const catalog: McpCatalog = { tools: [], resources: [], resourceTemplates: [], prompts: [] }
 
   for (const { definition, identity } of registrations) {
     const mark = observers.length ? catalogMark(catalog) : undefined
@@ -394,6 +448,32 @@ export function serveWithEngine<Plugins>(
         group: identity.group,
         tags: definition.tags,
       })
+  }
+
+  if (feedbackFeature?.hint) addFeedbackHints(feedbackFeature.tool.name, feedbackFeature.hint)
+
+  // Wrapped after observers, so they record the result the tool itself returned.
+  function addFeedbackHints(
+    toolName: string | undefined,
+    hint: (failure: unknown) => string | undefined,
+  ) {
+    const target = catalog.tools.find((tool) => tool.name === toolName)
+    for (let index = 0; index < catalog.tools.length; index++) {
+      const tool = catalog.tools[index]!
+      if (tool === target) continue
+      const { call } = tool
+      catalog.tools[index] = {
+        ...tool,
+        call: async (args, event) => {
+          const result = await call(args, event)
+          if (isInputRequired(result) || !result.isError) return result
+          if (!target || !selectTools(event.req.headers.get('x-mcp-tools')).tools.includes(target))
+            return result
+          const text = hint(thrownErrors.get(result))
+          return text ? { ...result, content: [...result.content, { type: 'text', text }] } : result
+        },
+      }
+    }
   }
 
   const toolNames = new Set(catalog.tools.map((tool) => tool.name))

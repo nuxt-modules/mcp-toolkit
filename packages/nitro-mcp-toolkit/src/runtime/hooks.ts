@@ -1,6 +1,8 @@
 import type { CallToolResult, InputRequiredResult } from 'h3-mcp'
+import type { H3Event } from 'h3'
 import type {
   McpAuthDecision,
+  McpFeedbackReport,
   McpObserver,
   McpOperationEnd,
   McpOperationInfo,
@@ -23,6 +25,7 @@ export interface McpHooks {
   }) => void | Promise<void>
   'mcp:auth': (decision: McpAuthDecision) => void | Promise<void>
   'mcp:tool:called': (call: McpToolCall) => void | Promise<void>
+  'mcp:feedback': (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
 }
 
 interface HookCaller {
@@ -67,5 +70,8 @@ export function mcpHooksObserver(hooks: HookCaller): McpObserver {
       }
     },
     auth: (decision) => void hooks.callHook('mcp:auth', decision),
+    feedback: async (report, event) => {
+      await hooks.callHook('mcp:feedback', report, event)
+    },
   }
 }

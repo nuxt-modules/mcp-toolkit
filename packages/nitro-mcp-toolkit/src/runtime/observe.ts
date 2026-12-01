@@ -88,6 +88,39 @@ export interface McpAuthDecision {
   name?: string
 }
 
+/** What an agent reports through the feedback tool. Only `kind` and `summary` are required. */
+export interface McpFeedback {
+  kind: 'missing' | 'broken' | 'confusing' | 'idea' | 'praise'
+  /** One self-contained sentence, suitable as an issue title or for grouping similar reports. */
+  summary: string
+  /** The existing tool the report is about. Absent for a missing capability. */
+  toolName?: string
+  impact?: 'blocked' | 'worked_around' | 'friction'
+  /** What the agent tried, with exact arguments and error text, and any workaround it used. */
+  details?: string
+  /** The concrete change that would have helped. */
+  suggestion?: string
+  /** An anonymised paraphrase of what the user asked for. */
+  task?: string
+}
+
+/** A feedback report as destinations receive it: the agent's fields, scrubbed, plus what the server knows. */
+export interface McpFeedbackReport extends McpFeedback {
+  id: string
+  /** Same for reports with the same kind, tool and summary, to group duplicates. */
+  fingerprint: string
+  receivedAt: string
+  server: { name: string }
+  client?: { name: string; version?: string }
+  /** The verified OAuth `sub` claim. */
+  subject?: string
+  sessionId?: string
+  /** From the `traceparent` the client sent in `_meta`. */
+  traceId?: string
+  /** Whether `toolName` names a tool this endpoint serves. */
+  tool?: { exists: boolean }
+}
+
 /** What a start hook may return: `end` runs once when the work finishes. */
 export interface McpScope<End> {
   end?: (end: End) => Awaitable<void>
@@ -107,6 +140,8 @@ export interface McpObserver {
   request?: (info: McpRequestInfo) => McpScope<McpRequestEnd> | void
   operation?: (info: McpOperationInfo) => McpScope<McpOperationEnd> | void
   auth?: (decision: McpAuthDecision) => void
+  /** An agent sent feedback, with `feedback` enabled on the endpoint. */
+  feedback?: (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
 }
 
 /**
