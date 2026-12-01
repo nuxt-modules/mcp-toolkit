@@ -1,4 +1,4 @@
-import { McpJsonRpcError } from 'h3-mcp'
+import { asProtocolError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
 import { defineMcpTool } from './tool.ts'
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from 'h3-mcp'
@@ -220,7 +220,8 @@ const CLIENT_ERRORS = new Set([-32700, -32600, -32601, -32602, -32002, -32003])
 
 /** Upstream 4xx responses and protocol client errors are the caller's to fix, not the server's. */
 function isServerFailure(failure: unknown): boolean {
-  if (McpJsonRpcError.isMcpJsonRpcError(failure)) return !CLIENT_ERRORS.has(failure.code)
+  const protocol = asProtocolError(failure)
+  if (protocol) return !CLIENT_ERRORS.has(protocol.code)
   if (typeof failure !== 'object' || failure === null) return true
   const fields: Fields = { ...failure }
   const response = fields.response
