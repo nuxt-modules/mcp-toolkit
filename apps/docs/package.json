@@ -30,7 +30,6 @@
     "minimark": "^1.0.0",
     "motion-v": "^2.9.0",
     "nuxt": "^4.7.0",
-    "nuxt-studio": "^1.8.0",
     "vgpu": "^0.3.0"
   },
   "devDependencies": {
