@@ -84,26 +84,6 @@ describe('feedback', () => {
       tool: { exists: true },
     })
     expect(report).not.toHaveProperty('suggestion')
-    expect(report!.fingerprint).toMatch(/^[\da-f]{8}$/)
-  })
-
-  it('gives the same fingerprint to the same problem and flags unknown tools', async () => {
-    vi.spyOn(console, 'info').mockImplementation(() => {})
-    const { reports, client: connecting } = serve()
-    await using client = await connecting
-    const send = (summary: string, toolName?: string) =>
-      client.callTool({
-        name: 'send-feedback',
-        arguments: { kind: 'missing', summary, ...(toolName ? { toolName } : {}) },
-      })
-
-    await send('No tool to cancel orders.')
-    await send('no tool to cancel ORDERS')
-    await send('No tool to cancel orders.', 'cancel-orders')
-
-    expect(reports[0]!.fingerprint).toBe(reports[1]!.fingerprint)
-    expect(reports[2]!.fingerprint).not.toBe(reports[0]!.fingerprint)
-    expect(reports[2]!.tool).toEqual({ exists: false })
   })
 
   it('calls the mcp:feedback hook', async () => {
@@ -161,8 +141,9 @@ describe('feedback', () => {
     expect(textOf(await offClient.callTool({ name: 'refund-order' }))).not.toMatch(/send-feedback/)
   })
 
-  it('acknowledges reports over the limit without delivering them', async () => {
+  it('drops reports past the loop guard for the rest of the window, whoever sends them', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { reports, client: connecting } = serve({ limit: { max: 2, windowMs: 60_000 } })
     await using client = await connecting
     for (let index = 0; index < 3; index++) {
@@ -173,6 +154,7 @@ describe('feedback', () => {
       expect(result.isError).toBeFalsy()
     }
     expect(reports.map((report) => report.summary)).toEqual(['Idea 0', 'Idea 1'])
+    expect(console.warn).toHaveBeenCalledTimes(1)
   })
 
   it('POSTs to a webhook with headers read from the environment', async () => {
@@ -193,58 +175,25 @@ describe('feedback', () => {
 
     const delivered = fetch.mock.calls.find(([url]) => url === 'https://hooks.example.com/feedback')
     expect(delivered?.[1]?.headers).toMatchObject({ 'x-secret': 's3cret' })
-    expect(JSON.parse(String(delivered?.[1]?.body))).toMatchObject({
+    const payload = JSON.parse(String(delivered?.[1]?.body))
+    expect(payload).toMatchObject({
       kind: 'praise',
       summary: 'ping is fast.',
+      server: { name: 'orders' },
     })
+    expect(payload).not.toHaveProperty('subject')
+    expect(payload).not.toHaveProperty('sessionId')
     vi.unstubAllEnvs()
   })
 
-  it('opens a GitHub issue, then comments on it for a repeat', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_test')
-    const calls: { url: string; method: string; body?: Record<string, unknown> }[] = []
-    let open: number | undefined
-    vi.stubGlobal(
-      'fetch',
-      vi.fn<typeof globalThis.fetch>(async (input, init) => {
-        const url = String(input)
-        const method = init?.method ?? 'GET'
-        calls.push({ url, method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) })
-        if (url.includes('/search/issues'))
-          return Response.json({ items: open ? [{ number: open }] : [] })
-        if (url.endsWith('/issues')) open = 7
-        return Response.json({})
-      }),
-    )
-    const { client: connecting } = serve({ github: { repo: 'acme/orders', labels: ['mcp'] } })
-    await using client = await connecting
-    const send = () =>
-      client.callTool({
-        name: 'send-feedback',
-        arguments: { kind: 'broken', summary: 'refund-order fails', toolName: 'refund-order' },
-      })
-    await send()
-    await send()
-
-    const writes = calls.filter((call) => call.method === 'POST')
-    expect(writes.map((call) => call.url)).toEqual([
-      'https://api.github.com/repos/acme/orders/issues',
-      'https://api.github.com/repos/acme/orders/issues/7/comments',
-    ])
-    expect(writes[0]!.body).toMatchObject({
-      title: 'refund-order fails',
-      labels: ['agent-feedback', 'broken', 'mcp'],
-    })
-    vi.unstubAllEnvs()
-  })
-
-  it('skips GitHub with a warning when no token is set', async () => {
-    vi.stubEnv('GITHUB_TOKEN', '')
-    vi.stubEnv('GH_TOKEN', '')
+  it('skips the webhook with a warning when its URL variable is not set', async () => {
+    vi.stubEnv('FEEDBACK_WEBHOOK_URL', '')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const fetch = vi.fn<typeof globalThis.fetch>()
     vi.stubGlobal('fetch', fetch)
-    const { reports, client: connecting } = serve({ github: { repo: 'acme/orders' } })
+    const { reports, client: connecting } = serve({
+      webhook: { url: { env: 'FEEDBACK_WEBHOOK_URL' } },
+    })
     await using client = await connecting
     const result = await client.callTool({
       name: 'send-feedback',
@@ -253,13 +202,13 @@ describe('feedback', () => {
     expect(result.isError).toBeFalsy()
     expect(reports).toHaveLength(1)
     expect(fetch).not.toHaveBeenCalled()
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/GITHUB_TOKEN or GH_TOKEN/))
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/FEEDBACK_WEBHOOK_URL/))
     vi.unstubAllEnvs()
   })
 
   it('refuses a literal credential from untyped config', () => {
     const options: McpFeedbackOptions = JSON.parse(
-      '{"github":{"repo":"acme/orders","token":"ghp_literal"}}',
+      '{"webhook":{"url":{"value":"https://hooks.example.com"}}}',
     )
     expect(() => feedback(options)).toThrow(/never written into the build/)
   })

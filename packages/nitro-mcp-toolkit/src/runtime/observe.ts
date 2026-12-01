@@ -107,12 +107,10 @@ export interface McpFeedback {
 /** A feedback report as destinations receive it: the agent's fields, scrubbed, plus what the server knows. */
 export interface McpFeedbackReport extends McpFeedback {
   id: string
-  /** Same for reports with the same kind, tool and summary, to group duplicates. */
-  fingerprint: string
   receivedAt: string
   server: { name: string }
   client?: { name: string; version?: string }
-  /** The verified OAuth `sub` claim. */
+  /** The verified OAuth `sub` claim. Never sent by the webhook destination. */
   subject?: string
   sessionId?: string
   /** From the `traceparent` the client sent in `_meta`. */

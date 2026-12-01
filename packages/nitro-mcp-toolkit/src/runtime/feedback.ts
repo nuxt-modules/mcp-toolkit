@@ -22,15 +22,6 @@ export type McpSecret =
 /** Receives every accepted report. A destination that throws is logged; the agent never sees it. */
 export type McpFeedbackDestination = (report: McpFeedbackReport, event: McpEvent) => Awaitable<void>
 
-export interface McpFeedbackGitHubOptions {
-  /** `owner/name`. */
-  repo: string
-  /** @default { env: ['GITHUB_TOKEN', 'GH_TOKEN'] } */
-  token?: McpSecret
-  /** Added to every issue, after `agent-feedback` and the report's kind. */
-  labels?: string[]
-}
-
 export interface McpFeedbackWebhookOptions {
   /** Where the report is POSTed as JSON. Use an `McpSecret` when the URL itself is a credential. */
   url: string | McpSecret
@@ -44,10 +35,14 @@ export interface McpFeedbackOptions {
   description?: string
   /** Point failed calls to other tools at the feedback tool. @default true */
   hints?: boolean
-  /** Reports accepted per user (or client) per window; the rest are acknowledged and dropped. `false` turns it off. @default { max: 10, windowMs: 3_600_000 } */
+  /**
+   * Guards against an agent stuck in a loop: reports accepted per server
+   * instance per window, whoever sends them. The rest are acknowledged and
+   * dropped. `false` turns it off.
+   *
+   * @default { max: 60, windowMs: 60_000 }
+   */
   limit?: false | { max: number; windowMs: number }
-  /** Open an issue per report; a repeat of an open report comments on its issue. */
-  github?: McpFeedbackGitHubOptions
   /** POST each report as JSON. */
   webhook?: McpFeedbackWebhookOptions
   /** Your own destinations. */
@@ -192,21 +187,6 @@ function scrub(value: string): string {
   return SCRUB.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), value)
 }
 
-// FNV-1a: stable across runtimes and synchronous, which is all grouping needs.
-function fingerprint(feedback: McpFeedback): string {
-  const key = [
-    feedback.kind,
-    feedback.toolName ?? '',
-    feedback.summary.toLowerCase().replace(/\W+/g, ' ').trim(),
-  ].join('|')
-  let hash = 0x811c9dc5
-  for (let index = 0; index < key.length; index++) {
-    hash ^= key.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0')
-}
-
 function traceId(traceparent: string | undefined): string | undefined {
   const match = traceparent && /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/.exec(traceparent)
   return match ? match[1] : undefined
@@ -253,87 +233,6 @@ function isServerFailure(failure: unknown): boolean {
   return !(typeof status === 'number' && status >= 400 && status < 500)
 }
 
-function issueBody(report: McpFeedbackReport): string {
-  const rows: [string, string | undefined][] = [
-    ['Kind', report.kind],
-    ['Impact', report.impact],
-    [
-      'Tool',
-      report.toolName &&
-        `\`${report.toolName}\`${report.tool?.exists === false ? ' (not a tool on this server)' : ''}`,
-    ],
-    ['Task', report.task],
-    ['Server', report.server.name],
-    [
-      'Client',
-      report.client && [report.client.name, report.client.version].filter(Boolean).join(' '),
-    ],
-    ['Trace', report.traceId && `\`${report.traceId}\``],
-    ['Fingerprint', `\`${report.fingerprint}\``],
-  ]
-  return [
-    report.details,
-    report.suggestion && `**Suggestion:** ${report.suggestion}`,
-    rows
-      .filter(([, value]) => value)
-      .map(([label, value]) => `- ${label}: ${value}`)
-      .join('\n'),
-    `<sub>Sent by an agent through the MCP feedback tool. Report ${report.id}.</sub>`,
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-}
-
-function github(options: McpFeedbackGitHubOptions): McpFeedbackDestination {
-  const defaults = ['GITHUB_TOKEN', 'GH_TOKEN']
-  const api = `https://api.github.com/repos/${options.repo}`
-  return async (report, event) => {
-    const token = await resolveSecret(options.token, defaults, event)
-    if (!token) {
-      console.warn(
-        `[nitro-mcp-toolkit] Feedback not sent to GitHub: ${describeSecret(options.token, defaults)} is not set.`,
-      )
-      return
-    }
-    const headers = {
-      authorization: `Bearer ${token}`,
-      accept: 'application/vnd.github+json',
-      'user-agent': 'nitro-mcp-toolkit',
-      'x-github-api-version': '2022-11-28',
-    }
-    const call = async (url: string, init?: { method: string; body: Fields }) => {
-      const response = await fetch(url, {
-        ...(init ? { method: init.method, body: JSON.stringify(init.body) } : {}),
-        headers,
-      })
-      if (!response.ok)
-        throw new Error(`GitHub answered ${response.status}: ${await response.text()}`)
-      return response.json() as Promise<Fields>
-    }
-
-    const query = encodeURIComponent(
-      `repo:${options.repo} is:issue is:open "${report.fingerprint}" in:body`,
-    )
-    const found = await call(`https://api.github.com/search/issues?q=${query}&per_page=1`)
-    const existing = Array.isArray(found.items) ? found.items[0] : undefined
-    if (typeof existing === 'object' && existing !== null && 'number' in existing) {
-      await call(`${api}/issues/${existing.number}/comments`, {
-        method: 'POST',
-        body: { body: issueBody(report) },
-      })
-      return
-    }
-    await call(`${api}/issues`, {
-      method: 'POST',
-      body: {
-        title: report.summary,
-        body: issueBody(report),
-        labels: ['agent-feedback', report.kind, ...(options.labels ?? [])],
-      },
-    })
-  }
-}
-
 function webhook(options: McpFeedbackWebhookOptions): McpFeedbackDestination {
   return async (report, event) => {
     const url =
@@ -349,7 +248,9 @@ function webhook(options: McpFeedbackWebhookOptions): McpFeedbackDestination {
       const resolved = typeof value === 'string' ? value : await resolveSecret(value, [], event)
       if (resolved) headers[name] = resolved
     }
-    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(report) })
+    // The user and session stay on the server; only in-process code receives them.
+    const { subject: _subject, sessionId: _sessionId, ...payload } = report
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload) })
     if (!response.ok) throw new Error(`The feedback webhook answered ${response.status}.`)
   }
 }
@@ -362,36 +263,32 @@ function webhook(options: McpFeedbackWebhookOptions): McpFeedbackDestination {
  *
  * @example
  * ```ts
- * createMcpHandler({ tools, feedback: feedback({ github: { repo: 'acme/orders' } }) })
+ * createMcpHandler({ tools, feedback: feedback({ webhook: { url: 'https://hooks.example.com/mcp' } }) })
  * ```
  */
 export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
-  assertSecret(options.github?.token, 'github.token')
   if (options.webhook && typeof options.webhook.url !== 'string')
     assertSecret(options.webhook.url, 'webhook.url')
 
   const name = options.name ?? 'send-feedback'
   const destinations = [
-    ...(options.github ? [github(options.github)] : []),
     ...(options.webhook ? [webhook(options.webhook)] : []),
     ...(options.send ? [options.send].flat() : []),
   ]
   const limit =
-    options.limit === false ? undefined : (options.limit ?? { max: 10, windowMs: 3_600_000 })
-  const recent = new Map<string, number[]>()
+    options.limit === false ? undefined : (options.limit ?? { max: 60, windowMs: 60_000 })
+  let window = { start: 0, count: 0 }
 
-  function allowed(key: string): boolean {
+  function allowed(): boolean {
     if (!limit) return true
     const now = Date.now()
-    for (const [entry, times] of recent) {
-      const kept = times.filter((time) => now - time < limit.windowMs)
-      if (kept.length) recent.set(entry, kept)
-      else recent.delete(entry)
-    }
-    const times = recent.get(key) ?? []
-    if (times.length >= limit.max) return false
-    recent.set(key, [...times, now])
-    return true
+    if (now - window.start >= limit.windowMs) window = { start: now, count: 0 }
+    window.count++
+    if (window.count === limit.max + 1)
+      console.warn(
+        `[nitro-mcp-toolkit] More than ${limit.max} feedback reports in ${limit.windowMs} ms; dropping the rest of this window.`,
+      )
+    return window.count <= limit.max
   }
 
   return {
@@ -400,7 +297,7 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
         const mcp = event.context.mcp
         const subject =
           typeof event.context.oauth?.sub === 'string' ? event.context.oauth.sub : undefined
-        if (!allowed(subject ?? mcp.clientInfo?.name ?? 'anonymous')) return
+        if (!allowed()) return
 
         const scrubbed: McpFeedback = { ...feedback }
         for (const key of ['summary', 'details', 'suggestion', 'task'] as const) {
@@ -411,7 +308,6 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
         const report: McpFeedbackReport = {
           ...scrubbed,
           id: crypto.randomUUID(),
-          fingerprint: fingerprint(scrubbed),
           receivedAt: new Date().toISOString(),
           server: { name: server.name },
           ...(mcp.clientInfo

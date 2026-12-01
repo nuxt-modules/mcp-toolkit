@@ -8,7 +8,6 @@ import { discoverPlugins, isPluginsFile } from '../src/module/discover.ts'
 import mcp from '../src/module/index.ts'
 import { renderHandler } from '../src/module/template.ts'
 import { resolveModuleOptions } from '../src/module/options.ts'
-import type { McpModuleOptions } from '../src/module/options.ts'
 import { defineMcpPlugins } from '../src/runtime/plugins.ts'
 
 async function appWith(files: Record<string, string>): Promise<string> {
@@ -94,22 +93,16 @@ describe('the generated handler', () => {
       {},
       {
         configPath: '/app/server/mcp/index.ts',
-        feedback: { github: { repo: 'acme/orders', token: { env: 'BOT_TOKEN' } } },
+        feedback: { webhook: { url: { env: 'FEEDBACK_WEBHOOK_URL' } } },
       },
     )
     expect(code).toContain(`import { feedback } from 'nitro-mcp-toolkit/feedback'`)
     expect(
-      code.indexOf(
-        'feedback: feedback({"github":{"repo":"acme/orders","token":{"env":"BOT_TOKEN"}}}),',
-      ),
+      code.indexOf('feedback: feedback({"webhook":{"url":{"env":"FEEDBACK_WEBHOOK_URL"}}}),'),
     ).toBeLessThan(code.indexOf('...server,'))
   })
 
-  it('refuses a literal feedback token in module options', () => {
-    const options: McpModuleOptions = JSON.parse(
-      '{"feedback":{"github":{"repo":"a/b","token":"ghp_x"}}}',
-    )
-    expect(() => resolveModuleOptions(options)).toThrow(/written into the build/)
+  it('resolves `feedback: true` to the default feature', () => {
     expect(resolveModuleOptions({ feedback: true }).feedback).toEqual({})
   })
 

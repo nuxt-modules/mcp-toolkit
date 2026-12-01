@@ -156,12 +156,12 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
   evlog?: boolean | McpModuleEvlogOptions
   /**
    * Serve a `send-feedback` tool agents call to report a missing capability or
-   * a broken or confusing tool, and send reports to GitHub or a webhook.
-   * Credentials are read from the environment when a report arrives.
+   * a broken or confusing tool. Reports are logged and passed to the
+   * `mcp:feedback` hook, and to a webhook when one is set.
    *
    * @example
    * ```ts
-   * mcp({ feedback: { github: { repo: 'acme/orders' } } })
+   * mcp({ feedback: { webhook: { url: { env: 'FEEDBACK_WEBHOOK_URL' } } } })
    * ```
    */
   feedback?: boolean | McpModuleFeedbackOptions
@@ -178,7 +178,6 @@ export interface McpModuleFeedbackOptions {
   description?: string
   hints?: boolean
   limit?: false | { max: number; windowMs: number }
-  github?: { repo: string; token?: McpModuleSecret; labels?: string[] }
   webhook?: { url: string | McpModuleSecret; headers?: Record<string, string | McpModuleSecret> }
 }
 
@@ -255,13 +254,6 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
 
   if (typeof auth === 'string' && auth.trim() === '') {
     throw new Error('[nitro-mcp-toolkit] `auth` must name an authentication module.')
-  }
-
-  const token: unknown = typeof feedback === 'object' ? feedback.github?.token : undefined
-  if (token !== undefined && (typeof token !== 'object' || token === null || !('env' in token))) {
-    throw new Error(
-      "[nitro-mcp-toolkit] `feedback.github.token` must be `{ env: 'VARIABLE' }`: a literal token would be written into the build.",
-    )
   }
 
   if (engine !== undefined && engine !== 'h3-mcp' && engine !== 'sdk') {
