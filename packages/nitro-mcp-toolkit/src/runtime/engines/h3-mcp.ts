@@ -1,11 +1,12 @@
 import { toResponse } from 'h3'
-import { defineMcpHandler, defineResourceTemplate } from 'h3-mcp'
+import { McpJsonRpcError, defineMcpHandler, defineResourceTemplate } from 'h3-mcp'
 import {
   batchedCancellationResponse,
   engineBodyLimit,
   exposesCancellation,
   findCancellation,
 } from '../cancellation.ts'
+import { asProtocolError, protocolData } from '../errors.ts'
 import type { H3Event } from 'h3'
 import type { HandlerOptions, PluginOptions, Subscription } from 'h3-mcp'
 import type { McpNotifier } from '../context.ts'
@@ -14,7 +15,26 @@ import type { McpCatalog, McpCatalogTool } from '../definition.ts'
 
 type EngineTool = NonNullable<HandlerOptions['tools']>[number]
 
-function toEngineTool({ call, inputSchema, ...tool }: McpCatalogTool): EngineTool {
+/** The one place a toolkit error becomes h3-mcp's, carrying its guidance in `data`. */
+function relay<A extends unknown[], R>(
+  run: (...args: A) => R | Promise<R>,
+): (...args: A) => Promise<R> {
+  return async (...args) => {
+    try {
+      return await run(...args)
+    } catch (error) {
+      const protocol = asProtocolError(error)
+      if (!protocol) throw error
+      throw new McpJsonRpcError(protocol.code, protocol.message, {
+        status: protocol.status,
+        data: protocolData(protocol),
+      })
+    }
+  }
+}
+
+function toEngineTool({ call: run, inputSchema, ...tool }: McpCatalogTool): EngineTool {
+  const call = relay(run)
   return inputSchema
     ? { ...tool, inputSchema, handler: (args: unknown, event: H3Event) => call(args, event) }
     : { ...tool, handler: (event: H3Event) => call(undefined, event) }
@@ -26,25 +46,33 @@ function toEngine(catalog: McpCatalog) {
     byEntry: new Map(catalog.tools.map((tool) => [tool, toEngineTool(tool)])),
     resources: catalog.resources.map(({ read, ...resource }) => ({
       ...resource,
-      handler: (uri: URL, event: H3Event) => read(uri, event),
+      handler: relay((uri: URL, event: H3Event) => read(uri, event)),
     })),
     // `defineResourceTemplate` is what puts RFC 6570 matching in the bundle.
-    resourceTemplates: catalog.resourceTemplates.map(({ read, ...template }) =>
+    resourceTemplates: catalog.resourceTemplates.map(({ read, list, complete, ...template }) =>
       defineResourceTemplate({
         ...template,
-        handler: (uri: URL, variables: Record<string, string>, event: H3Event) =>
+        ...(list ? { list: relay(list) } : {}),
+        ...(complete ? { complete: relay(complete) } : {}),
+        handler: relay((uri: URL, variables: Record<string, string>, event: H3Event) =>
           read(uri, variables, event),
+        ),
       }),
     ),
-    prompts: catalog.prompts.map(({ get, arguments: args, ...prompt }) =>
-      args
+    prompts: catalog.prompts.map(({ get: run, arguments: args, ...prompt }) => {
+      const get = relay(run)
+      return args
         ? {
             ...prompt,
-            arguments: args,
+            arguments: Array.isArray(args)
+              ? args.map(({ complete, ...argument }) =>
+                  complete ? { ...argument, complete: relay(complete) } : argument,
+                )
+              : args,
             handler: (input: unknown, event: H3Event) => get(input, event),
           }
-        : { ...prompt, handler: (event: H3Event) => get(undefined, event) },
-    ),
+        : { ...prompt, handler: (event: H3Event) => get(undefined, event) }
+    }),
   }
 }
 

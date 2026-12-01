@@ -5,7 +5,7 @@ const DEFINITION_HELPERS = [
   'defineMcpTool', 'defineMcpResource', 'defineMcpPrompt', 'defineMcpPlugins',
   'defineMcpServer', 'createMcpHandler', 'createMcpOAuth', 'defineMcpAuth', 'imageResult', 'audioResult', 'toolResult',
   'inputRequired', 'mcpElicit', 'mcpElicitUrl', 'getElicitedContent', 'getInputResponses',
-  'getMissingInputs', 'canRequestInput', 'getSupportedInputs', 'defineRequestState', 'McpJsonRpcError',
+  'getMissingInputs', 'canRequestInput', 'getSupportedInputs', 'defineRequestState',
 ] as const
 
 const DEFINITION_TYPES = ['McpEvent', 'McpTool', 'McpResource', 'McpPrompt', 'McpHandler', 'McpHandlerOptions', 'McpServerConfig'] as const

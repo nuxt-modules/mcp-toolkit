@@ -11,7 +11,6 @@ describe('public exports', () => {
     expect(Object.keys(runtime).sort()).toMatchInlineSnapshot(`
       [
         "MODERN_PROTOCOL_VERSION",
-        "McpJsonRpcError",
         "audioResult",
         "authorizationServerMetadataUrl",
         "canRequestInput",

@@ -1,4 +1,4 @@
-import { McpJsonRpcError } from 'h3-mcp'
+import { asProtocolError } from './errors.ts'
 import { isInputRequired, thrownErrors } from './results.ts'
 import { insufficientScope } from './scopes.ts'
 import type { H3Event } from 'h3'
@@ -199,12 +199,19 @@ function settledResult(method: McpOperationInfo['method'], result: unknown): Set
     : { outcome: 'tool_error', result }
 }
 
+function scopeList(value: unknown): string[] | undefined {
+  return Array.isArray(value)
+    ? value.filter((scope): scope is string => typeof scope === 'string')
+    : undefined
+}
+
 function settledError(error: unknown): Settled {
-  if (!McpJsonRpcError.isMcpJsonRpcError(error)) return { outcome: 'error', error }
+  const protocol = asProtocolError(error)
+  if (!protocol) return { outcome: 'error', error }
   return {
-    outcome: error.code === INSUFFICIENT_SCOPE ? 'refused' : 'error',
+    outcome: protocol.code === INSUFFICIENT_SCOPE ? 'refused' : 'error',
     error,
-    code: error.code,
+    code: protocol.code,
   }
 }
 
@@ -244,15 +251,15 @@ async function observe<R>(
     return result
   } catch (error) {
     settled = settledError(error)
-    if (settled.outcome === 'refused' && McpJsonRpcError.isMcpJsonRpcError(error)) {
-      const data = error.data as { requiredScopes?: string[]; missingScopes?: string[] }
+    if (settled.outcome === 'refused') {
+      const data = asProtocolError(error)?.data
       notifyAuth(observers, {
         stage: 'scope',
         outcome: 'denied',
         event,
         subject: subjectOf(event),
-        required: data?.requiredScopes,
-        missing: data?.missingScopes,
+        required: scopeList(data?.requiredScopes),
+        missing: scopeList(data?.missingScopes),
         kind: operation.kind,
         name: operation.name,
       })

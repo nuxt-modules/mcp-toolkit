@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { HTTPError } from 'h3'
@@ -9,6 +10,7 @@ import {
   defineMcpResource,
   defineMcpTool,
 } from '../src/runtime/index.ts'
+import { mcpErrorCatalog } from '../src/runtime/errors.ts'
 import { h3McpEngine } from '../src/runtime/engines/h3-mcp.ts'
 import { sdkEngine } from '../src/runtime/engines/sdk.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
@@ -74,6 +76,13 @@ const tools = [
 
 const resources = [
   defineMcpResource({
+    name: 'missing-document',
+    uri: 'file:///missing-document',
+    handler: () => {
+      throw new HTTPError({ status: 404, message: 'Document not found' })
+    },
+  }),
+  defineMcpResource({
     name: 'broken',
     uri: 'file:///broken',
     handler: () => {
@@ -83,6 +92,16 @@ const resources = [
 ]
 
 const prompts = [
+  defineMcpPrompt({
+    name: 'needs-plan',
+    handler: () => {
+      throw createError({
+        message: 'No plan selected',
+        status: 400,
+        fix: 'Pick a plan with list-plans first',
+      })
+    },
+  }),
   defineMcpPrompt({
     name: 'broken',
     handler: () => {
@@ -105,8 +124,10 @@ const cases: Record<string, (client: McpTestClient) => Promise<unknown>> = {
   'missing client capability': (client) =>
     client.callTool({ name: 'needs-sampling', arguments: {} }),
   'resource throws': (client) => client.readResource({ uri: 'file:///broken' }),
+  'resource throws a 404': (client) => client.readResource({ uri: 'file:///missing-document' }),
   'unknown resource': (client) => client.readResource({ uri: 'file:///missing' }),
   'prompt throws': (client) => client.getPrompt({ name: 'broken' }),
+  'prompt throws a 4xx evlog error': (client) => client.getPrompt({ name: 'needs-plan' }),
   'unknown prompt': (client) => client.getPrompt({ name: 'missing' }),
 }
 
@@ -238,15 +259,99 @@ describe.for(['modern', 'legacy'] as const)('errors on the %s revision', (era) =
 })
 
 describe('agent-facing guidance', () => {
-  it.fails("passes an evlog error's why, fix and link on to the agent", async () => {
+  it("passes an evlog error's status, why, fix and link on to the agent", async () => {
     const handler = createMcpHandler({ tools })
     await using client = await createMcpTestClient(handler)
 
     const result = await client.callTool({ name: 'throws-evlog', arguments: {} })
 
     expect(result.isError).toBe(true)
-    expect(textOf(result)).toContain('The card was declined')
-    expect(textOf(result)).toContain('Ask the user for another card')
-    expect(textOf(result)).toContain('https://example.com/errors/payment')
+    expect(textOf(result)).toBe(
+      [
+        '[402] Payment failed',
+        'Why: The card was declined',
+        'Fix: Ask the user for another card',
+        'More info: https://example.com/errors/payment',
+      ].join('\n'),
+    )
+  })
+
+  it.for(['modern', 'legacy'] as const)(
+    'answers a resource 404 with -32602 and its URI, as the spec requires (%s)',
+    async (era) => {
+      const handler = createMcpHandler({ resources })
+      await using client = await createMcpTestClient(handler, { era })
+
+      await expect(client.readResource({ uri: 'file:///missing-document' })).rejects.toMatchObject({
+        code: -32602,
+        message: expect.stringContaining('Document not found'),
+        data: { uri: 'file:///missing-document' },
+      })
+    },
+  )
+
+  it.for(['modern', 'legacy'] as const)(
+    "sends a prompt's 4xx evlog error as -32602 with its fix (%s)",
+    async (era) => {
+      const handler = createMcpHandler({ prompts })
+      await using client = await createMcpTestClient(handler, { era })
+
+      await expect(client.getPrompt({ name: 'needs-plan' })).rejects.toMatchObject({
+        code: -32602,
+        message: expect.stringContaining('No plan selected'),
+        data: { fix: 'Pick a plan with list-plans first' },
+      })
+    },
+  )
+
+  it('keeps a 5xx or plain error from a resource on the server', async () => {
+    const handler = createMcpHandler({ resources })
+    await using client = await createMcpTestClient(handler, { era: 'legacy' })
+
+    const error = await client.readResource({ uri: 'file:///broken' }).catch((error) => error)
+    expect(error).toMatchObject({ code: -32603 })
+    expect(String(error.message)).not.toContain('Cannot read')
+  })
+
+  it('refuses a missing scope with its catalog entry', async () => {
+    const handler = createMcpHandler({
+      tools,
+      auth: {
+        schemes: ['bearer'],
+        validate: (_credential, event) => {
+          event.context.oauth = { sub: 'user_1', scope: 'read' }
+          return true
+        },
+      },
+    })
+    // The modern revision answers HTTP 403, which the SDK client reports without the body.
+    await using client = await createMcpTestClient(handler, {
+      era: 'legacy',
+      headers: { authorization: 'Bearer token' },
+    })
+
+    await expect(client.callTool({ name: 'scoped', arguments: {} })).rejects.toMatchObject({
+      code: -32003,
+      data: {
+        id: 'MCP_INSUFFICIENT_SCOPE',
+        requiredScopes: ['admin'],
+        missingScopes: ['admin'],
+        why: expect.any(String),
+        fix: expect.any(String),
+        link: 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors#mcp_insufficient_scope',
+      },
+    })
+  })
+})
+
+describe('error catalog', () => {
+  it('documents every id under its own heading', async () => {
+    const page = await readFile(
+      new URL('../../../apps/docs/content/7.reference/4.errors.md', import.meta.url),
+      'utf8',
+    )
+    const headings = [...page.matchAll(/^## (\S+)$/gm)].map((match) => match[1])
+
+    expect(headings).toEqual(Object.keys(mcpErrorCatalog))
   })
 })

@@ -1,5 +1,6 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
+import { asRequestError } from './errors.ts'
 import { requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
@@ -125,7 +126,11 @@ export function defineMcpResource(
           uri: staticUri,
           read: async (url: URL, event: H3Event) => {
             requireScopes(event, scopes, 'resource', identity.name)
-            return toReadResult(url, await handler(url, attachNotify(event, notify)))
+            try {
+              return toReadResult(url, await handler(url, attachNotify(event, notify)))
+            } catch (error) {
+              throw asRequestError(error, { uri: url.href })
+            }
           },
         })
         return
@@ -149,7 +154,11 @@ export function defineMcpResource(
           }),
         read: async (url: URL, variables: Record<string, string>, event: H3Event) => {
           requireScopes(event, scopes, 'resource', identity.name)
-          return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
+          try {
+            return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
+          } catch (error) {
+            throw asRequestError(error, { uri: url.href })
+          }
         },
       })
     },

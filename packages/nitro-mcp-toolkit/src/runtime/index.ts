@@ -40,7 +40,7 @@ export {
   getSupportedInputs,
   inputRequired,
 } from './input.ts'
-export { mcpElicit, mcpElicitUrl, McpJsonRpcError } from 'h3-mcp'
+export { mcpElicit, mcpElicitUrl } from 'h3-mcp'
 
 export type { McpEvent, McpLogLevel, McpNotifier, McpRequestContext } from './context.ts'
 export type {

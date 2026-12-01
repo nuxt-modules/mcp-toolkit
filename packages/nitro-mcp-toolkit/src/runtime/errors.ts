@@ -1,0 +1,248 @@
+import { HTTPError } from 'h3'
+
+// Registry-shared brands, so a copy of the class inlined into another bundle still matches.
+const MCP_ERROR = Symbol.for('nitro-mcp-toolkit.McpError')
+const H3_MCP_ERROR = Symbol.for('h3-mcp.McpJsonRpcError')
+const EVLOG_ERROR = Symbol.for('evlog.error.brand')
+
+const INTERNAL_ERROR = -32603
+const INVALID_PARAMS = -32602
+
+/** Where every error the toolkit raises is documented, one heading per id. */
+export const MCP_ERRORS_URL = 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors'
+
+interface McpErrorOptions {
+  message: string
+  /** JSON-RPC error code. @default -32603 */
+  code?: number
+  /** HTTP status on the modern revision. @default 500 for -32603, 404 for -32601, 400 otherwise */
+  status?: number
+  id?: string
+  why?: string
+  fix?: string
+  link?: string
+  /** Details sent in `data`, with the guidance fields merged over them. */
+  data?: Record<string, unknown>
+}
+
+function defaultStatus(code: number): number {
+  if (code === INTERNAL_ERROR) return 500
+  if (code === -32601) return 404
+  return 400
+}
+
+/**
+ * A JSON-RPC error the toolkit sends, whichever engine serves the endpoint. Its
+ * guidance fields match evlog's `createError` and are merged into `data`.
+ *
+ * @internal Applications throw H3, Nitro, Nuxt or evlog errors instead.
+ */
+export class McpError extends Error {
+  readonly code: number
+  readonly status: number
+  readonly id?: string
+  readonly why?: string
+  readonly fix?: string
+  readonly link?: string
+  readonly data?: Record<string, unknown>
+
+  constructor(options: McpErrorOptions) {
+    super(options.message)
+    this.name = 'McpError'
+    this.code = options.code ?? INTERNAL_ERROR
+    this.status = options.status ?? defaultStatus(this.code)
+    if (options.id !== undefined) this.id = options.id
+    if (options.why !== undefined) this.why = options.why
+    if (options.fix !== undefined) this.fix = options.fix
+    if (options.link !== undefined) this.link = options.link
+    if (options.data !== undefined) this.data = options.data
+  }
+}
+
+Object.defineProperty(McpError.prototype, MCP_ERROR, { value: true })
+
+function isMcpError(value: unknown): value is McpError {
+  return typeof value === 'object' && value !== null && MCP_ERROR in value
+}
+
+/**
+ * The errors the toolkit itself raises. Each one is documented under its id at
+ * {@link MCP_ERRORS_URL}.
+ */
+export const mcpErrorCatalog = {
+  MCP_INSUFFICIENT_SCOPE: {
+    code: -32003,
+    status: 403,
+    why: 'The access token does not grant every scope this definition declares.',
+    fix: 'Sign in again and grant the missing scopes, or call a definition the token already covers.',
+  },
+} satisfies Record<string, { code: number; status: number; why: string; fix: string }>
+
+export type McpErrorId = keyof typeof mcpErrorCatalog
+
+/** @internal */
+export function catalogError(
+  id: McpErrorId,
+  message: string,
+  data?: Record<string, unknown>,
+): McpError {
+  return new McpError({
+    ...mcpErrorCatalog[id],
+    id,
+    message,
+    link: `${MCP_ERRORS_URL}#${id.toLowerCase()}`,
+    ...(data ? { data } : {}),
+  })
+}
+
+function isObject(value: unknown): value is Record<PropertyKey, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && !Array.isArray(value)
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+/**
+ * The JSON-RPC error a thrown value stands for, or `undefined` when it is an
+ * ordinary failure: one the toolkit raised, or one raised by the h3-mcp
+ * helpers it re-exports, such as a missing client capability.
+ *
+ * @internal
+ */
+export function asProtocolError(error: unknown): McpError | undefined {
+  if (isMcpError(error)) return error
+  if (
+    error instanceof Error &&
+    H3_MCP_ERROR in error &&
+    'code' in error &&
+    typeof error.code === 'number'
+  ) {
+    const data = 'data' in error ? error.data : undefined
+    return new McpError({
+      message: error.message,
+      code: error.code,
+      ...('status' in error && typeof error.status === 'number' ? { status: error.status } : {}),
+      ...(isRecord(data) ? { data } : {}),
+    })
+  }
+  return undefined
+}
+
+/**
+ * What a JSON-RPC error carries in `data`: the details, with `id`, `why`, `fix`
+ * and `link` merged over them, as evlog serializes its own errors.
+ *
+ * @internal
+ */
+export function protocolData(error: McpError): Record<string, unknown> | undefined {
+  const { id, why, fix, link } = error
+  const guidance = {
+    ...(id !== undefined ? { id } : {}),
+    ...(why !== undefined ? { why } : {}),
+    ...(fix !== undefined ? { fix } : {}),
+    ...(link !== undefined ? { link } : {}),
+  }
+  if (!error.data && Object.keys(guidance).length === 0) return undefined
+  return { ...error.data, ...guidance }
+}
+
+/** What an app meant the client to read from an error it threw. */
+export interface McpErrorGuidance {
+  status?: number
+  why?: string
+  fix?: string
+  link?: string
+  data?: unknown
+}
+
+/**
+ * The details of an error thrown through evlog or H3, both of which exist to
+ * send them to a client. Other errors carry nothing beyond their message: one
+ * with a status, such as a `$fetch` failure, holds an upstream response body.
+ *
+ * @internal
+ */
+export function errorGuidance(error: unknown): McpErrorGuidance | undefined {
+  if (!isObject(error)) return undefined
+
+  if (error[EVLOG_ERROR] === true) {
+    const { status, why, fix, link, data } = error
+    // evlog merges its guidance into `data`; keep only the payload under it.
+    const payload = isObject(data)
+      ? Object.fromEntries(
+          Object.entries(data).filter(([key]) => !['code', 'why', 'fix', 'link'].includes(key)),
+        )
+      : undefined
+    const whyText = text(why)
+    const fixText = text(fix)
+    const linkText = text(link)
+    return {
+      ...(typeof status === 'number' ? { status } : {}),
+      ...(whyText ? { why: whyText } : {}),
+      ...(fixText ? { fix: fixText } : {}),
+      ...(linkText ? { link: linkText } : {}),
+      ...(payload && Object.keys(payload).length > 0 ? { data: payload } : {}),
+    }
+  }
+
+  if (!(error instanceof Error)) return undefined
+  const status = h3Status(error)
+  if (status === undefined) return undefined
+  return { status, ...('data' in error && error.data != null ? { data: error.data } : {}) }
+}
+
+function h3Status(error: Error): number | undefined {
+  if (HTTPError.isError(error)) return error.status
+  // H3 v1 errors, including Nuxt's `createError`, mark their class instead.
+  if (
+    '__h3_error__' in error.constructor &&
+    error.constructor.__h3_error__ === true &&
+    'statusCode' in error &&
+    typeof error.statusCode === 'number'
+  ) {
+    return error.statusCode
+  }
+  return undefined
+}
+
+/**
+ * What a resource read or prompt failure becomes. Resources and prompts have no
+ * `isError` result, so the MCP specification asks for `-32602` when the request
+ * names something that is not there, and `-32603` for anything else. An app says
+ * which one it means the way it would in any Nitro route: a 4xx H3, Nitro, Nuxt
+ * or evlog error. Every other error stays an internal error, with its message
+ * kept on the server.
+ *
+ * @internal
+ */
+export function asRequestError(error: unknown, details?: Record<string, unknown>): unknown {
+  if (asProtocolError(error)) return error
+  const guidance = errorGuidance(error)
+  if (
+    !guidance?.status ||
+    guidance.status < 400 ||
+    guidance.status >= 500 ||
+    !(error instanceof Error)
+  ) {
+    return error
+  }
+
+  const { why, fix, link, data } = guidance
+  const payload = {
+    ...(data === undefined ? {} : isRecord(data) ? data : { details: data }),
+    ...details,
+  }
+  return new McpError({
+    code: INVALID_PARAMS,
+    message: error.message,
+    ...(why ? { why } : {}),
+    ...(fix ? { fix } : {}),
+    ...(link ? { link } : {}),
+    ...(Object.keys(payload).length > 0 ? { data: payload } : {}),
+  })
+}
