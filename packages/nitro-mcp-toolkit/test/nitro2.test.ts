@@ -95,6 +95,17 @@ import { defineEventHandler } from 'h3'
 import { mcp } from 'nitro-mcp-toolkit/servers'
 export default defineEventHandler(() => { mcp.notify.toolsChanged(); return 'notified' })
 `,
+      'hand.ts': `
+import { createMcpHandler, defineMcpTool } from ${JSON.stringify(toolkit)}
+export default createMcpHandler({
+  name: 'hand-written',
+  tools: [defineMcpTool({ name: 'who', handler: event => event.context.user })],
+})
+`,
+      'barrel.ts': `
+import { mcp } from 'nitro-mcp-toolkit/servers'
+export default mcp
+`,
       'calls.ts': `
 import { defineEventHandler } from 'h3'
 import { calls } from './server/state.ts'
@@ -149,7 +160,7 @@ export default defineNitroPlugin(app => {
       },
       handlers: [
         { handler: join(root, 'middleware.ts'), middleware: true },
-        ...['signals', 'catalog', 'notify', 'calls'].map((name) => ({
+        ...['signals', 'catalog', 'notify', 'calls', 'hand', 'barrel'].map((name) => ({
           route: `/${name}`,
           handler: join(root, `${name}.ts`),
         })),
@@ -191,6 +202,20 @@ export default defineNitroPlugin(app => {
     await nitro?.close()
     if (root) await rm(root, { recursive: true, force: true })
   })
+
+  it.for(['modern', 'legacy'] as const)(
+    'serves %s clients from a handler mounted as a hand-written route',
+    async (era) => {
+      for (const [route, server] of [
+        ['hand', 'hand-written'],
+        ['barrel', 'nitro-mcp-server'],
+      ]) {
+        await using client = await createMcpTestClient(handler, { era, url: `${origin}/${route}` })
+        expect(client.getServerVersion()?.name).toBe(server)
+        expect(textOf(await client.callTool({ name: 'who' }))).toBe('demo-user')
+      }
+    },
+  )
 
   it.for(['modern', 'legacy'] as const)(
     'serves tools, resources, and prompts to %s clients',

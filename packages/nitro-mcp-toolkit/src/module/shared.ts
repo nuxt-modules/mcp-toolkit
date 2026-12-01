@@ -8,7 +8,6 @@ import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
 import {
   renderAuthorizationServer,
   renderHandler,
-  renderNitro2Handler,
   renderOAuth,
   renderOAuthMetadata,
   renderRegistry,
@@ -33,7 +32,7 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
   return paths[0]
 }
 
-export function createModule(options: McpModuleOptions, nitro2?: { h3: string }) {
+export function createModule(options: McpModuleOptions, nitro2 = false) {
   const { route, dir, server, auth, oauth, include, engine, evlog } = resolveModuleOptions(options)
   const slug = slugify(route)
 
@@ -94,16 +93,9 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
       }
       registerServer(nitro, { route, slug, handlerId }, host.onTypes)
 
-      const mount = (id: string) => {
-        if (!nitro2) return id
-        const adapterId = `${id}/nitro2`
-        nitro.options.virtual[adapterId] = () => renderNitro2Handler(id, nitro2.h3)
-        return adapterId
-      }
-
       nitro.options.handlers.push({
         route,
-        handler: mount(handlerId),
+        handler: handlerId,
         // Matches Nitro's own file-based routes: the handler is only loaded
         // once a request actually asks for it.
         lazy: true,
@@ -117,7 +109,7 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
         nitro.options.virtual[metadataId] = () => renderOAuthMetadata(oauthId)
         nitro.options.handlers.push({
           route: metadataPath,
-          handler: mount(metadataId),
+          handler: metadataId,
           lazy: true,
           middleware: false,
         })
@@ -129,7 +121,7 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
           nitro.options.virtual[asId] = () => renderAuthorizationServer(oauthId)
           nitro.options.handlers.push({
             route: AS_METADATA,
-            handler: mount(asId),
+            handler: asId,
             lazy: true,
             middleware: false,
           })
@@ -141,7 +133,7 @@ export function createModule(options: McpModuleOptions, nitro2?: { h3: string })
         nitro.options.virtual[metadataId] = () => renderRuntimeOAuthMetadata(handlerId)
         nitro.options.handlers.push({
           route: metadataPath,
-          handler: mount(metadataId),
+          handler: metadataId,
           lazy: true,
           middleware: false,
         })

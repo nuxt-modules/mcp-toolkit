@@ -30,7 +30,7 @@ export default function mcp(options: McpModuleOptions = {}): NitroModule {
     dirname(normalize(require.resolve('jose'))),
     toolkit,
   ].map((dir) => `${dir}/`)
-  const module = createModule(options, { h3 })
+  const module = createModule(options, true)
 
   return {
     name: module.name,
