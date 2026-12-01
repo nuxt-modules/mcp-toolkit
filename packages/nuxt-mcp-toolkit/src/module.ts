@@ -28,7 +28,7 @@ export interface ModuleOptions extends McpModuleOptions {
 
 export default defineNuxtModule<ModuleOptions>({
   meta: { name, version, configKey: 'mcp', compatibility: { nuxt: '>=4.6.0' } },
-  defaults: { enabled: true, autoImports: true, name: 'nuxt-mcp-server', route: '/mcp', llms: true },
+  defaults: { enabled: true, autoImports: true, route: '/mcp', llms: true },
   setup(options, nuxt) {
     if (!options.enabled) return
     // `nuxt generate` sets this too. The Nitro module skips the endpoints and warns;
