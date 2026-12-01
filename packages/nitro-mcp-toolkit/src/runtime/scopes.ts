@@ -51,7 +51,7 @@ export function requireScopes(
   insufficientScope.set(event, [...new Set([...granted, ...scopes])])
 
   throw catalogError(
-    'MCP_INSUFFICIENT_SCOPE',
+    'mcp.INSUFFICIENT_SCOPE',
     `The ${kind} ${JSON.stringify(name)} requires ${missing.join(', ')}.`,
     { requiredScopes: scopes, missingScopes: missing },
   )

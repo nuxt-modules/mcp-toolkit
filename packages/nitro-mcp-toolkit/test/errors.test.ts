@@ -325,7 +325,7 @@ describe('agent-facing guidance', () => {
       await expect(client.callTool({ name: 'wrong-output', arguments: {} })).rejects.toMatchObject({
         code: -32603,
         message: expect.stringContaining('does not match its outputSchema: count:'),
-        data: { id: 'MCP_OUTPUT_SCHEMA_MISMATCH', fix: expect.any(String) },
+        data: { id: 'mcp.OUTPUT_SCHEMA_MISMATCH', fix: expect.any(String) },
       })
     },
   )
@@ -350,12 +350,12 @@ describe('agent-facing guidance', () => {
     await expect(client.callTool({ name: 'scoped', arguments: {} })).rejects.toMatchObject({
       code: -32003,
       data: {
-        id: 'MCP_INSUFFICIENT_SCOPE',
+        id: 'mcp.INSUFFICIENT_SCOPE',
         requiredScopes: ['admin'],
         missingScopes: ['admin'],
         why: expect.any(String),
         fix: expect.any(String),
-        link: 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors#mcp_insufficient_scope',
+        link: 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors#mcpinsufficient_scope',
       },
     })
   })

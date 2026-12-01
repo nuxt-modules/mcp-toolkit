@@ -114,14 +114,14 @@ async function checkOutput(
   if (isInputRequired(result) || result.isError) return
   if (result.structuredContent === undefined) {
     throw catalogError(
-      'MCP_OUTPUT_SCHEMA_MISMATCH',
+      'mcp.OUTPUT_SCHEMA_MISMATCH',
       `The tool ${JSON.stringify(name)} returned no structuredContent, but declares an outputSchema.`,
     )
   }
   const { issues } = await validate(schema, result.structuredContent)
   if (issues) {
     throw catalogError(
-      'MCP_OUTPUT_SCHEMA_MISMATCH',
+      'mcp.OUTPUT_SCHEMA_MISMATCH',
       `The tool ${JSON.stringify(name)} returned a result that does not match its outputSchema: ${describeIssues(issues)}.`,
     )
   }
