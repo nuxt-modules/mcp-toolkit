@@ -143,7 +143,7 @@ export const mcpConfigErrorCatalog = {
     'Call definitions through the handler `createMcpHandler` returns, or through `createMcpTestClient` in tests.',
   'mcp.INVALID_ENGINE': "Set `engine` to `'h3-mcp'` (the default) or `'sdk'`.",
   'mcp.UNSUPPORTED_BY_ENGINE':
-    "Use the default h3-mcp engine, or remove the option: the SDK engine serves no extension plugins, no legacy sessions, and not `era: 'legacy'` alone.",
+    'Remove the option, or serve the endpoint with an engine that supports it. The engines page lists what each engine supports.',
   'mcp.INVALID_SCHEMA':
     'Write schemas with a Standard JSON Schema library (Zod 4, ArkType, Valibot), and describe tool input as an object.',
   'mcp.INVALID_AUTH_MODULE':

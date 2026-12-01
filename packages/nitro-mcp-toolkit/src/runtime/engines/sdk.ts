@@ -9,6 +9,7 @@ import {
   createMcpHandler as createSdkHandler,
 } from '@modelcontextprotocol/server'
 import { engineBatchLimit, peekBody } from '../cancellation.ts'
+import { sdkSupport } from './sdk-support.ts'
 import { McpError, asProtocolError, configError, protocolData } from '../errors.ts'
 import { serveWithEngine } from '../handler.ts'
 import { describeIssues, validate } from '../schema.ts'
@@ -164,24 +165,9 @@ function requestContext(
  */
 export const sdkEngine: McpEngine<never> = {
   name: 'sdk',
-  create(spec, plugins) {
+  supports: sdkSupport,
+  create(spec) {
     const { server: info, era = 'dual', session, limits, catalog, selectTools } = spec
-    if (plugins !== undefined)
-      throw configError(
-        'mcp.UNSUPPORTED_BY_ENGINE',
-        'The SDK engine does not support extension plugins yet.',
-      )
-    if (session === true || (typeof session === 'object' && session.enabled !== false))
-      throw configError(
-        'mcp.UNSUPPORTED_BY_ENGINE',
-        'The SDK engine does not support legacy sessions.',
-      )
-    if (era === 'legacy')
-      throw configError(
-        'mcp.UNSUPPORTED_BY_ENGINE',
-        "The SDK engine cannot serve `era: 'legacy'` alone.",
-      )
-
     const gate = createGate(spec)
 
     const advertised = {
