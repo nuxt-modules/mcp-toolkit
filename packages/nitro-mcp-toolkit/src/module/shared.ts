@@ -12,7 +12,6 @@ import {
   renderOAuthMetadata,
   renderRegistry,
   renderRuntimeOAuthMetadata,
-  renderServerMetadata,
 } from './template.ts'
 import { watchDefinitions } from './watch.ts'
 import type { McpModuleOptions } from './options.ts'
@@ -36,11 +35,13 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
   const { route, dir, server, auth, oauth, include, engine, evlog } = resolveModuleOptions(options)
   const slug = slugify(route)
 
+  const handlerId = `#mcp/${slug}/handler`
+
   return {
     name: `mcp:${slug}`,
+    handlerId,
     setup(nitro: McpNitro, host: McpNitroHost) {
       const registryId = `#mcp/${slug}/registry`
-      const handlerId = `#mcp/${slug}/handler`
       const oauthId = `#mcp/${slug}/oauth`
       const metadataId = `#mcp/${slug}/oauth-metadata`
       const asId = `#mcp/${slug}/oauth-authorization-server`
@@ -63,11 +64,6 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
 
       nitro.options.virtual[registryId] = async () =>
         renderRegistry(await discoverDefinitions(definitionsDir, include))
-      nitro.options.virtual[`#mcp-config:${route}`] = async () =>
-        renderServerMetadata(
-          server,
-          oneRootFile(route, 'index', await discoverServerConfig(definitionsDir)),
-        )
       // Async like the registry: a plugins file written after setup is picked
       // up by the rebuild the watcher triggers, rather than needing a restart.
       nitro.options.virtual[handlerId] = async () => {

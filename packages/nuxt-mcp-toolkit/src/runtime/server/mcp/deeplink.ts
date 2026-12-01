@@ -1,5 +1,5 @@
 import { defineEventHandler, getQuery } from 'nuxt/server'
-import mcpConfig from '#nuxt-mcp-toolkit/config.mjs'
+import servers, { baseRoute } from '#nuxt-mcp-toolkit/config.mjs'
 
 export type SupportedIDE = 'cursor' | 'vscode'
 
@@ -46,7 +46,7 @@ function escapeJs(str: string): string {
     .replace(/>/g, '\\u003e')
 }
 
-export default defineEventHandler((event) => {
+export default defineEventHandler(async (event) => {
   const requestUrl = event.url
   const query = getQuery(event)
 
@@ -56,10 +56,11 @@ export default defineEventHandler((event) => {
   }
   const ideConfig = IDE_CONFIGS[ide]
 
-  const serverName = (typeof query.name === 'string' && query.name) || mcpConfig.name || 'mcp-server'
+  const mounted = servers.find(server => server.key === 'default')
+  const serverName = (typeof query.name === 'string' && query.name) || (await mounted?.load())?.name || 'mcp-server'
 
   // Build the MCP server URL (the /mcp endpoint)
-  const mcpUrl = `${requestUrl.origin}${mcpConfig.route || '/mcp'}`
+  const mcpUrl = `${requestUrl.origin}${mounted?.route ?? baseRoute}`
 
   // Generate the deeplink for the selected IDE
   const deeplink = ideConfig.generateDeeplink(serverName, mcpUrl)

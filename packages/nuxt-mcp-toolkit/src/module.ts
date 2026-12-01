@@ -42,14 +42,14 @@ export default defineNuxtModule<ModuleOptions>({
     const createModule = nitroVersion === 2 ? mcp : mcp3
     if (autoImports) setupAutoImports(resolver)
 
+    const mounted: { key: string, route: string, handlerId: string }[] = []
     addServerTemplate({
       filename: '#nuxt-mcp-toolkit/config.mjs',
       getContents: () => {
-        const server = configured.get('default')
-        if (!server) return `export default ${JSON.stringify({ route: baseRoute })}`
-        const trimmed = (server.route ?? baseRoute).trim().replace(/\/+$/, '')
-        const route = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
-        return `import metadata from ${JSON.stringify(`#mcp-config:${route}`)}\nexport default { ...metadata, route: ${JSON.stringify(route)} }`
+        // Lazy, so reading metadata never loads an endpoint before a request needs it.
+        const entries = mounted.map(({ key, route, handlerId }) =>
+          `  { key: ${JSON.stringify(key)}, route: ${JSON.stringify(route)}, load: () => import(${JSON.stringify(handlerId)}).then(m => m.default.server) },`)
+        return `export const baseRoute = ${JSON.stringify(baseRoute)}\nexport default [\n${entries.join('\n')}\n]\n`
       },
     })
 
@@ -59,13 +59,18 @@ export default defineNuxtModule<ModuleOptions>({
       for (const [key, server] of configured) {
         const { dir = key === 'default' ? 'mcp' : `mcp-${key}`, ...config } = { ...defaults, ...server }
         const dirs = typeof dir === 'string' ? [dir] : dir
-        instances.push(createModule({
+        // Nitro normalizes the same way, so links name the route it actually mounts.
+        const trimmed = (server.route ?? (key === 'default' ? baseRoute : `${baseRoute}/${key}`)).trim().replace(/\/+$/, '')
+        const route = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+        const instance = createModule({
           ...(evlog ? { evlog } : {}),
           ...config,
           ...(typeof config.auth === 'string' ? { auth: resolvePath(nuxt.options.rootDir, resolveAlias(config.auth, nuxt.options.alias)) } : {}),
-          route: server.route ?? (key === 'default' ? baseRoute : `${baseRoute}/${key}`),
+          route,
           dir: [...new Set(dirs.flatMap(root => layers.map(layer => resolvePath(layer.server, root))))],
-        }))
+        })
+        instances.push(instance)
+        mounted.push({ key, route, handlerId: instance.handlerId })
       }
     })
 

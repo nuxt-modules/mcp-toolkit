@@ -271,6 +271,28 @@ export interface McpHandler {
   definitions: readonly McpDefinitionSummary[]
   /** Push list-changed and resource-updated events to subscribed clients. */
   notify: McpNotifier
+  /**
+   * What this endpoint advertises to clients during initialization, after
+   * defaults and the server file are applied.
+   *
+   * @example
+   * ```ts
+   * import { mcp } from 'nitro-mcp-toolkit/servers'
+   *
+   * export default defineHandler(() => `${mcp.server.name}: ${mcp.server.description ?? ''}`)
+   * ```
+   */
+  server: McpServerInfo
+}
+
+/** The identity an endpoint advertises, as `McpHandler['server']`. */
+export interface McpServerInfo {
+  name: string
+  version: string
+  title?: string
+  description?: string
+  icons?: Icon[]
+  websiteUrl?: string
 }
 
 /**
@@ -496,5 +518,13 @@ export function serveWithEngine<Plugins>(
     fetch,
     definitions: Object.freeze(summarize(registrations)),
     notify,
+    server: Object.freeze<McpServerInfo>({
+      name,
+      version,
+      ...(title !== undefined ? { title } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(icons !== undefined ? { icons } : {}),
+      ...(websiteUrl !== undefined ? { websiteUrl } : {}),
+    }),
   })
 }
