@@ -82,6 +82,30 @@ export const mcpErrorCatalog = {
     why: 'The tool declares an outputSchema, and the MCP specification requires its structured results to conform to it.',
     fix: 'Return data that matches the outputSchema from the handler, or change the schema to describe what it returns.',
   },
+  'mcp.INPUT_UNAVAILABLE': {
+    code: -32603,
+    status: 500,
+    why: 'Only the 2026-07-28 protocol revision can ask the client for input mid-call; this request came from an older client.',
+    fix: 'Check canRequestInput(event, request) before inputRequired(), and fall back to tool arguments or an error result for older clients.',
+  },
+  'mcp.INVALID_INPUT_REQUEST': {
+    code: -32603,
+    status: 500,
+    why: 'The tool built an input request the protocol cannot send: no inputRequests or requestState, an unknown method or elicitation mode, an oversized requestState, or a request state sealed without what it needs.',
+    fix: 'Build requests with mcpElicit() or mcpElicitUrl(), keep requestState under 64 KiB, and pass the event when sealing a bound defineRequestState().',
+  },
+  'mcp.MISSING_CLIENT_CAPABILITY': {
+    code: -32021,
+    status: 400,
+    why: 'The tool asked for input the client did not declare it can provide, such as a URL elicitation from a client that only supports forms.',
+    fix: 'Use a client that declares the capabilities listed in data.requiredCapabilities, or have the tool check canRequestInput() first.',
+  },
+  'mcp.INVALID_REQUEST_STATE': {
+    code: -32602,
+    status: 400,
+    why: 'The requestState sent back was altered, has expired, or was sealed for another caller.',
+    fix: 'Call the tool again without requestState to start over.',
+  },
 } satisfies Record<string, { code: number; status: number; why: string; fix: string }>
 
 export type McpErrorId = keyof typeof mcpErrorCatalog
@@ -116,8 +140,8 @@ function text(value: unknown): string | undefined {
 
 /**
  * The JSON-RPC error a thrown value stands for, or `undefined` when it is an
- * ordinary failure: one the toolkit raised, or one raised by the h3-mcp
- * helpers it re-exports, such as a missing client capability.
+ * ordinary failure: one the toolkit raised, or one h3-mcp raised, such as a
+ * missing client capability from `requireClientCapability`.
  *
  * @internal
  */

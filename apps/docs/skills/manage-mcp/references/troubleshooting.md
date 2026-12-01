@@ -60,7 +60,7 @@ Use `session: true` for legacy engine sessions. Modern clients use request conte
 
 The default `era: 'dual'` supports modern and 2025 Streamable HTTP clients. Ordinary tools, resources, and prompts work in both modes. Input-required continuations require modern capabilities; expose ordinary arguments or instructions for older clients. Do not assume every client supports interactive requests.
 
-The toolkit delegates continuation helpers to h3-mcp. Use `defineRequestState` for signed state, validate resumed input, and reauthorize the operation. Signed state is visible to its holder and is not automatically single-use.
+The continuation helpers work on every engine. Use `defineRequestState` for signed state, validate resumed input, and reauthorize the operation. Signed state is visible to its holder and is not automatically single-use.
 
 ## Keep output schemas and move caching to services
 
