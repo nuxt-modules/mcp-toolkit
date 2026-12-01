@@ -12,12 +12,24 @@ import {
   renderOAuthMetadata,
   renderRegistry,
   renderRuntimeOAuthMetadata,
+  renderVercelTracing,
 } from './template.ts'
 import { watchDefinitions } from './watch.ts'
 import type { McpModuleOptions } from './options.ts'
 import type { McpNitro, McpNitroHost } from './nitro.ts'
 
 const AS_METADATA = '/.well-known/oauth-authorization-server'
+const VERCEL_TRACING = '#mcp/vercel-tracing'
+
+/** On Vercel, register `@vercel/otel` once for every endpoint that keeps its spans. */
+function traceOnVercel(nitro: McpNitro): void {
+  if (!nitro.options.preset.startsWith('vercel') || VERCEL_TRACING in nitro.options.virtual) return
+  nitro.options.virtual[VERCEL_TRACING] = renderVercelTracing
+  nitro.options.plugins.push(VERCEL_TRACING)
+  nitro.logger.info(
+    'MCP spans go to Vercel tracing. Add a sampling rule under Settings > Tracing to see them in MCP observability.',
+  )
+}
 
 /** Select a root module when the convention is unambiguous. */
 function oneRootFile(route: string, name: string, paths: string[]): string | undefined {
@@ -32,7 +44,13 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
 }
 
 export function createModule(options: McpModuleOptions, nitro2 = false) {
-  const { route, dir, server, auth, oauth, include, engine, evlog } = resolveModuleOptions(options)
+  const resolved = resolveModuleOptions(options)
+  const { route, dir, auth, oauth, include, engine, evlog } = resolved
+  // Each endpoint reports under its own route, such as `admin/mcp`.
+  const server =
+    resolved.server.tracing === false
+      ? resolved.server
+      : { ...resolved.server, tracing: { route: route.slice(1), ...resolved.server.tracing } }
   const slug = slugify(route)
 
   const handlerId = `#mcp/${slug}/handler`
@@ -135,6 +153,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         })
       }
 
+      if (server.tracing !== false) traceOnVercel(nitro)
       reportDefinitions(nitro, route, definitionsDir, include)
 
       if (nitro.options.dev) {

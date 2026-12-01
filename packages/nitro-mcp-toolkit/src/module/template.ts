@@ -133,6 +133,11 @@ export function renderHandler(
     .map(([key, value]) => line(key, value))
 
   if (configPath) options.push('  ...server,')
+  // The index file's tracing options refine the module's, keeping its route name.
+  if (configPath && server.tracing)
+    options.push(
+      `  tracing: server.tracing === false ? false : { ...${JSON.stringify(server.tracing)}, ...server.tracing },`,
+    )
   if (oauthId) options.push('  oauth,')
   if (authPath) options.push('  auth: defineMcpAuth(auth),')
   options.push(
@@ -190,6 +195,15 @@ ${imports.join('\n')}
 ${runtimeConfig}export default createMcpHandler({
 ${[...options, '  tools,', '  resources,', '  prompts,'].join('\n')}
 }${setup})
+`
+}
+
+/** Registers `@vercel/otel` at startup, unless the app registered a tracer provider. */
+export function renderVercelTracing(): string {
+  return `${BANNER}
+import { registerVercelOTel } from 'nitro-mcp-toolkit/vercel'
+
+export default () => registerVercelOTel()
 `
 }
 

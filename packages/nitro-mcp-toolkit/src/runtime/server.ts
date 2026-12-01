@@ -19,6 +19,7 @@ export type McpServerConfig = Pick<
   | 'auth'
   | 'authorize'
   | 'observers'
+  | 'tracing'
 > & { oauth?: McpOAuth }
 
 export function defineMcpServer(config: McpServerConfig): McpServerConfig {

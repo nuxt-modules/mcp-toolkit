@@ -181,6 +181,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'resources'
     | 'prompts'
     | 'observers'
+    | 'tracing'
   >()
 })
 

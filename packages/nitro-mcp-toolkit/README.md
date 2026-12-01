@@ -436,10 +436,13 @@ export default createMcpHandler({
 })
 ```
 
-Two observers ship as subpaths, each with an optional peer dependency:
+Every endpoint also writes one OpenTelemetry server span per MCP message, such as `tools/call get-user`, to the tracer provider the app registers. Without one, nothing is recorded. Spans join the request's trace, link the client's `traceparent` from `_meta`, parent the spans your handler creates, and carry the `vercel.rpc.*` attributes Vercel's MCP observability reads. On the `vercel` preset, `mcp()` registers `@vercel/otel` at startup unless the app registered a provider. Add a sampling rule under **Settings > Tracing** in the Vercel project to keep the traces. `tracing: { captureArguments, captureResult, route }` records more; `tracing: false` turns spans off.
+
+One observer ships as a subpath with an optional peer dependency:
 
 - `evlog()` from `nitro-mcp-toolkit/evlog` (evlog 2.38 or later) puts MCP fields on evlog's wide event, under OpenTelemetry MCP semantic-convention names. With evlog's Nitro module it joins the event that module writes, so `useLogger(event)` in a tool adds to the same event; `mcp({ evlog: true })` installs it. Elsewhere it creates and emits the request logger itself. Argument and result capture is opt-in and runs evlog's `redact` rules first.
-- `otel()` from `nitro-mcp-toolkit/otel` (`@opentelemetry/api`) records each call as a server span such as `tools/call get-user`, continues the client's `traceparent` from `_meta`, and parents the spans your handler creates.
+
+`otel()` from `nitro-mcp-toolkit/otel` types the `tracing` options against `@opentelemetry/api`, to pass your own tracer. `registerVercelOTel()` from `nitro-mcp-toolkit/vercel` registers `@vercel/otel` by hand.
 
 ## Resources
 

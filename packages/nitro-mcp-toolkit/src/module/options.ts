@@ -46,6 +46,17 @@ export interface McpServerOptions {
    */
   origin?: false | { allow?: string[]; allowMissing?: boolean }
   /**
+   * OpenTelemetry server spans, one per MCP message, written to the app's
+   * tracer provider. On the `vercel` preset the module registers
+   * `@vercel/otel` when the app has none. `false` turns spans off.
+   *
+   * @example
+   * ```ts
+   * mcp({ tracing: { captureArguments: true } })
+   * ```
+   */
+  tracing?: false | { route?: string; captureArguments?: boolean; captureResult?: boolean }
+  /**
    * Require a bearer token or API key on every request — the
    * JSON-serializable subset of `AuthOptions`: a static `tokens` list, no
    * `validate` callback. Use an auth module for dynamic verification.

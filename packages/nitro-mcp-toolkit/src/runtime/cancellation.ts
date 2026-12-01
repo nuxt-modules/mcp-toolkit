@@ -40,15 +40,24 @@ function isCancellation(message: unknown): boolean {
 }
 
 /**
- * Whether a POST body carries a cancellation notification, read within the
- * engine's own body limit. Bodies the engine would refuse are left to it.
+ * A POST body's JSON, read from a copy within the engine's own body limit.
+ * Bodies the engine would refuse are left to it.
  *
  * @internal
  */
-export async function findCancellation(
-  event: H3Event,
-  maxBodySize: number | undefined,
-): Promise<'single' | 'batch' | undefined> {
+export function peekBody(event: H3Event, maxBodySize: number | undefined): Promise<unknown> {
+  let body = peeked.get(event)
+  if (!body) {
+    body = readCopy(event, maxBodySize)
+    peeked.set(event, body)
+  }
+  return body
+}
+
+// Tracing and the cancellation guard both read the body; parse it once.
+const peeked = new WeakMap<H3Event, Promise<unknown>>()
+
+async function readCopy(event: H3Event, maxBodySize: number | undefined): Promise<unknown> {
   // Limit a copy: h3 wraps `req` in place, and the engine wrapping it again fails.
   const probe = { req: event.req.clone() }
   if (maxBodySize !== undefined) {
@@ -58,7 +67,19 @@ export async function findCancellation(
       return undefined
     }
   }
-  const body: unknown = await probe.req.json().catch(() => undefined)
+  return probe.req.json().catch(() => undefined)
+}
+
+/**
+ * Whether a POST body carries a cancellation notification.
+ *
+ * @internal
+ */
+export async function findCancellation(
+  event: H3Event,
+  maxBodySize: number | undefined,
+): Promise<'single' | 'batch' | undefined> {
+  const body = await peekBody(event, maxBodySize)
   if (Array.isArray(body)) return body.some(isCancellation) ? 'batch' : undefined
   return isCancellation(body) ? 'single' : undefined
 }

@@ -84,7 +84,7 @@ export default defineMcpServer({
 
 `createMcpHandler({ ..., observers: [metrics] })` takes the same array. `onToolCall` was replaced by `observers`.
 
-Built-in observers: `evlog()` from `@nuxtjs/mcp-toolkit/evlog` puts MCP fields on evlog's wide event. It is on by default when `evlog/nuxt` is installed; `mcp: { evlog: false }` turns it off. `otel()` from `@nuxtjs/mcp-toolkit/otel` records OpenTelemetry spans. Argument and result capture is opt-in for both. See [observability](https://mcp-toolkit.nuxt.dev/1.x/advanced/observability).
+Built-in observers: `evlog()` from `@nuxtjs/mcp-toolkit/evlog` puts MCP fields on evlog's wide event. It is on by default when `evlog/nuxt` is installed; `mcp: { evlog: false }` turns it off. OpenTelemetry spans are built in: one server span per MCP message, written to the app's tracer provider, with `@vercel/otel` registered on the `vercel` preset. Configure them with `mcp: { tracing: { captureArguments, captureResult, route } }`, or `tracing: false`; `otel()` from `@nuxtjs/mcp-toolkit/otel` types those options. Argument and result capture is opt-in for both. See [observability](https://mcp-toolkit.nuxt.dev/1.x/advanced/observability).
 
 ## Replace retired hooks
 
