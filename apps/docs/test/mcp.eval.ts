@@ -65,11 +65,11 @@ evalite('Documentation Tools - Get Page', {
     },
     {
       input: 'Read the tools documentation',
-      expected: [{ toolName: 'get-page', input: { path: '/tools/define-tools' } }],
+      expected: [{ toolName: 'get-page', input: { path: '/core/tools/define-tools' } }],
     },
     {
       input: 'Show me how to create resources',
-      expected: [{ toolName: 'get-page', input: { path: '/resources/define-resources' } }],
+      expected: [{ toolName: 'get-page', input: { path: '/core/resources/define-resources' } }],
     },
   ],
   task: async (input) => {

@@ -42,7 +42,7 @@ The contents URI is the requested address. Keep content MIME metadata accurate s
 
 A static handler receives `(uri, event)`. Read verified user or tenant identity from the current event, and apply it to every private data query. A shared definition must not capture a user's identity at initialization.
 
-See [templates](https://mcp-toolkit.nuxt.dev/1.x/resources/resource-templates) when the URI contains variables, or [metadata and errors](https://mcp-toolkit.nuxt.dev/1.x/resources/define-resources) for binary content and client cache hints.
+See [templates](https://mcp-toolkit.nuxt.dev/1.x/core/resources/resource-templates) when the URI contains variables, or [metadata and errors](https://mcp-toolkit.nuxt.dev/1.x/core/resources/define-resources) for binary content and client cache hints.
 
 ## Declare a URI template
 
