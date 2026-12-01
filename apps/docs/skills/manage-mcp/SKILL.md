@@ -86,7 +86,7 @@ Put endpoint extension plugins in `<dir>/plugins.ts` with `defineMcpPlugins([...
 
 ## Authorization and request context
 
-Use endpoint `oauth` for JWT access tokens and protected-resource metadata. Provider connectors under `nitro-mcp-toolkit/oauth/*` return the same options. Custom verifiers use `createMcpOAuth({ verify })`. The toolkit serves protected-resource metadata and validates access tokens; the provider owns login, client registration and token issuance. Test wrong audience/issuer, expiry, missing scopes and the real client login flow. See [OAuth setup](references/oauth.md).
+Use endpoint `oauth` for JWT access tokens and protected-resource metadata. Provider connectors under `@nuxtjs/mcp-toolkit/oauth/*` return the same options. Custom verifiers use `createMcpOAuth({ verify })`. The toolkit serves protected-resource metadata and validates access tokens; the provider owns login, client registration and token issuance. Test wrong audience/issuer, expiry, missing scopes and the real client login flow. See [OAuth setup](references/oauth.md).
 
 Definition `scopes` check verified `event.context.oauth` claims before invocation or application enumeration/completion. Static metadata remains listed. Sensitive catalogs belong behind their own endpoint authentication. Do not trust client role headers or argument user IDs as identity.
 
@@ -108,7 +108,7 @@ Built-in MCP Apps are deferred. Do not generate `defineMcpApp`, `useMcpApp`, `@n
 
 ## Verify
 
-Use the DevTools MCP Inspector launcher or `nitro-mcp-toolkit/testing`. Test both `era: 'modern'` and `era: 'legacy'`, auth rejection, request context, and server-specific discovery. Build a real Nuxt fixture for integration, layers, streaming, and disconnect checks. See [testing](references/testing.md) and [troubleshooting](references/troubleshooting.md).
+Use the DevTools MCP Inspector launcher or `@nuxtjs/mcp-toolkit/testing`. Test both `era: 'modern'` and `era: 'legacy'`, auth rejection, request context, and server-specific discovery. Build a real Nuxt fixture for integration, layers, streaming, and disconnect checks. See [testing](references/testing.md) and [troubleshooting](references/troubleshooting.md).
 
 ## Removed APIs
 

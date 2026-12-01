@@ -84,7 +84,7 @@ A route name does not grant authorization. Configure authentication independentl
 
 ## Keep installation links explicit
 
-With `mcp: { install: true }`, the module mounts `<route>/deeplink` and `<route>/badge.svg` for every server in `mcp.servers`. A manually composed route does not gain them; build links with `mcpInstallLink` and `mcpInstallBadge` from `nitro-mcp-toolkit/install`, or publish a client configuration for it.
+With `mcp: { install: true }`, the module mounts `<route>/deeplink` and `<route>/badge.svg` for every server in `mcp.servers`. A manually composed route does not gain them; build links with `mcpInstallLink` and `mcpInstallBadge` from `@nuxtjs/mcp-toolkit/install`, or publish a client configuration for it.
 
 See [sharing definitions](https://mcp-toolkit.nuxt.dev/1.x/servers/composition), [OAuth metadata](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth), and [connection options](https://mcp-toolkit.nuxt.dev/1.x/getting-started/connection).
 

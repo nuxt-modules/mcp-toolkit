@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { setup, $fetch } from '@nuxt/test-utils/e2e'
+import { MODERN_PROTOCOL_VERSION } from 'nitro-mcp-toolkit'
 import { createMcpClient } from './helpers/mcp-setup'
 
 describe('ssr', async () => {
@@ -29,6 +30,18 @@ describe('ssr', async () => {
       })
       expect(await client.getPrompt({ name: 'string_prompt' })).toMatchObject({
         messages: [{ role: 'user', content: { type: 'text', text: 'You are a helpful assistant that helps with code review.' } }],
+      })
+    }
+    finally {
+      await client.close()
+    }
+  })
+
+  it('auto-imports every core runtime export into server code', async () => {
+    const client = await createMcpClient()
+    try {
+      expect(await client.callTool({ name: 'protocol_version', arguments: {} })).toMatchObject({
+        content: [{ type: 'text', text: MODERN_PROTOCOL_VERSION }],
       })
     }
     finally {

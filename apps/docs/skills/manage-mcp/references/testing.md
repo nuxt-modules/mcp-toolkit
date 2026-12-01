@@ -8,7 +8,7 @@ The shared testing helper connects a real MCP client to a handler in memory. Use
 import { expect, it } from 'vitest'
 import { z } from 'zod'
 import { createMcpHandler, defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
-import { createMcpTestClient } from 'nitro-mcp-toolkit/testing'
+import { createMcpTestClient } from '@nuxtjs/mcp-toolkit/testing'
 
 const handler = createMcpHandler({
   tools: [defineMcpTool({
@@ -29,7 +29,7 @@ for (const era of eras) {
 }
 ```
 
-Install `vitest` and the testing helper's optional peer `@modelcontextprotocol/client@^2` as development dependencies. Ensure `nitro-mcp-toolkit/testing` is available to your application. A strict package manager may require `nitro-mcp-toolkit` as a direct development dependency, matching the beta used by the Nuxt module. Run the tests with `pnpm exec vitest run`.
+Install `vitest` and the testing helper's optional peer `@modelcontextprotocol/client@^2` as development dependencies. Run the tests with `pnpm exec vitest run`.
 
 The helper closes the connection with `await using`. Its options include `era`, `headers`, `url`, and client capabilities. Set `era: 'legacy'` as well as modern mode when compatibility matters; one negotiated version does not prove the other.
 
