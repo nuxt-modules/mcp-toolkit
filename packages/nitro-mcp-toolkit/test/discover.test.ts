@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, normalize } from 'pathe'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DEFINITION_DIRS, discoverDefinitions, discoverPlugins } from '../src/module/discover.ts'
-import { identityFromFilename } from '../src/module/naming.ts'
+import { identityFromFilename, serverNameFromPackage } from '../src/module/naming.ts'
 
 // Normalized, so the expectations below read the same on Windows as what the
 // module produces there: `/` throughout, drive letter and all.
@@ -18,6 +18,22 @@ describe('identityFromFilename', () => {
     ['greet.mts', 'greet', 'Greet'],
   ])('reads %s as %s', (filename, name, title) => {
     expect(identityFromFilename(filename)).toEqual({ name, title })
+  })
+})
+
+describe('serverNameFromPackage', () => {
+  it.each([
+    ['shop', '/mcp', ['/mcp'], 'shop'],
+    ['@acme/shop', '/api/mcp', ['/api/mcp'], 'shop'],
+    ['@acme/shop', '/mcp', ['/mcp', '/mcp/admin'], 'shop'],
+    ['@acme/shop', '/mcp/admin', ['/mcp', '/mcp/admin'], 'shop-admin'],
+    ['shop', '/admin/mcp', ['/mcp', '/admin/mcp'], 'shop-admin'],
+    ['shop', '/v2/Partners/mcp', ['/mcp', '/v2/Partners/mcp'], 'shop-v2-partners'],
+    ['nuxt-app', '/mcp', ['/mcp'], undefined],
+    ['nitro-app', '/mcp', ['/mcp'], undefined],
+    [undefined, '/mcp', ['/mcp'], undefined],
+  ] as const)('reads %s on %s as %s', (packageName, route, routes, expected) => {
+    expect(serverNameFromPackage(packageName, route, routes)).toBe(expected)
   })
 })
 

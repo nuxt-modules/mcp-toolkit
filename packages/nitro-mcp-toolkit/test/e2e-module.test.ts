@@ -123,6 +123,11 @@ describe('a built Nitro app using the module', () => {
         { fetch: (request) => Promise.resolve(server.fetch(request)) },
         { era, url: 'http://localhost/composed/mcp' },
       )
+      // Unnamed, beside other servers: the fixture's package name plus the route.
+      expect(composed.getServerVersion()).toMatchObject({
+        name: 'discovery-app-composed',
+        version: '2.3.4',
+      })
       const { tools } = await composed.listTools()
       expect(tools.map((tool) => tool.name)).toEqual(['inherited', 'message', 'generated'])
       expect(tools.find((tool) => tool.name === 'message')?._meta).toEqual({
@@ -252,7 +257,8 @@ describe('a built Nitro app using the module', () => {
       type: 'application/mcp-server-card+json',
       body: {
         name: 'com.example.mcp/indexed-mcp',
-        version: '0.0.0',
+        // The index names the endpoint but not its version, which the fixture's package.json supplies.
+        version: '2.3.4',
         description: 'indexed-server MCP server',
         remotes: [{ type: 'streamable-http', url: 'https://mcp.example.com/indexed/mcp' }],
       },

@@ -205,6 +205,8 @@ mcp({
 
 These cross into generated code, so they are data only. For runtime authentication, set `auth` to a file path as shown below.
 
+Without `name` or `version`, the module reads the app's `package.json` at build time: `@acme/shop` is advertised as `shop`, with that package's version. When the app serves more than one endpoint, the route without its `mcp` segments is appended, so `/admin/mcp` becomes `shop-admin`. A missing name or a starter's (`nuxt-app`, `nitro-app`) falls back to `nitro-mcp-server`, and a handler built with `createMcpHandler` always does. Set `name` when the package name should not reach clients.
+
 ### Browser clients
 
 MCP clients send no `Origin` header, so this decides one thing only: which **web pages** may drive your server. A page the app serves to itself over a loopback host is accepted, which is why a browser tool works in development with nothing to configure, and every other origin is refused — that is what stops a page on some other host from driving a server bound to localhost.

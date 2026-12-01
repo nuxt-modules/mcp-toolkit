@@ -23,6 +23,11 @@ export function discoverableRoutes(nitro: Nitro): string[] {
   return (instances.get(nitro) ?? []).filter((entry) => entry.discovery).map((entry) => entry.route)
 }
 
+/** Every route an `mcp()` instance has registered on this Nitro. */
+export function servedRoutes(nitro: Nitro): string[] {
+  return instances.get(nitro)?.map((instance) => instance.route) ?? []
+}
+
 /** `admin-mcp` becomes `adminMcp`, the name a route imports from `/servers`. */
 export function exportName(slug: string): string {
   const camel = slug.replace(/-([a-z0-9])/gi, (_, character: string) => character.toUpperCase())
