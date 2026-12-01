@@ -1,8 +1,8 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
-import { asProtocolError } from './errors.ts'
+import { asProtocolError, catalogError } from './errors.ts'
 import { isInputRequired, toCallToolResult, toErrorResult } from './results.ts'
-import { resolveSchema } from './schema.ts'
+import { describeIssues, resolveSchema, validate } from './schema.ts'
 import { requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
@@ -103,6 +103,31 @@ async function settle(
 }
 
 /**
+ * Checked here rather than left to the engine, so every engine refuses a
+ * non-conforming result with the same error and observers see it fail.
+ */
+async function checkOutput(
+  schema: Schema,
+  result: CallToolResult | InputRequiredResult,
+  name: string,
+): Promise<void> {
+  if (isInputRequired(result) || result.isError) return
+  if (result.structuredContent === undefined) {
+    throw catalogError(
+      'MCP_OUTPUT_SCHEMA_MISMATCH',
+      `The tool ${JSON.stringify(name)} returned no structuredContent, but declares an outputSchema.`,
+    )
+  }
+  const { issues } = await validate(schema, result.structuredContent)
+  if (issues) {
+    throw catalogError(
+      'MCP_OUTPUT_SCHEMA_MISMATCH',
+      `The tool ${JSON.stringify(name)} returned a result that does not match its outputSchema: ${describeIssues(issues)}.`,
+    )
+  }
+}
+
+/**
  * Define an MCP tool: a function an AI client can call.
  *
  * @example
@@ -170,11 +195,14 @@ export function defineMcpTool(
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
       }
 
-      const run = (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) =>
-        settle(() => {
+      const run = async (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) => {
+        const result = await settle(() => {
           requireScopes(event, scopes, 'tool', identity.name)
           return invoke(attachNotify(event, notify))
         }, hasOutputSchema)
+        if (outputSchema) await checkOutput(outputSchema, result, identity.name)
+        return result
+      }
 
       if (definition.inputSchema) {
         const { inputSchema, handler } = definition

@@ -30,3 +30,30 @@ export function resolveSchema(schema: StandardTypedV1 | undefined): StandardType
   }
   return converted
 }
+
+type StandardResult = {
+  value?: unknown
+  issues?: readonly { message: string; path?: readonly (PropertyKey | { key: PropertyKey })[] }[]
+}
+
+type Validating = StandardTypedV1 & {
+  '~standard': { validate?: (value: unknown) => Promise<StandardResult> | StandardResult }
+}
+
+/** @internal */
+export async function validate(schema: StandardTypedV1, value: unknown): Promise<StandardResult> {
+  const run = (schema as Validating)['~standard'].validate
+  return run ? await run(value) : { value }
+}
+
+/** @internal */
+export function describeIssues(issues: NonNullable<StandardResult['issues']>): string {
+  return issues
+    .map((issue) => {
+      const path = issue.path
+        ?.map((segment) => String(typeof segment === 'object' ? segment.key : segment))
+        .join('.')
+      return path ? `${path}: ${issue.message}` : issue.message
+    })
+    .join(', ')
+}

@@ -7,8 +7,9 @@ import {
   UriTemplate,
   createMcpHandler as createSdkHandler,
 } from '@modelcontextprotocol/server'
-import { asProtocolError, protocolData } from '../errors.ts'
+import { McpError, asProtocolError, protocolData } from '../errors.ts'
 import { serveWithEngine } from '../handler.ts'
+import { describeIssues, validate } from '../schema.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { ServerContext } from '@modelcontextprotocol/server'
@@ -21,42 +22,21 @@ import type { McpCatalogPrompt, McpCatalogResourceTemplate } from '../definition
 type JsonObject = Record<string, unknown>
 type Standard = StandardTypedV1 & {
   '~standard': {
-    validate?: (value: unknown) => Promise<StandardResult> | StandardResult
     jsonSchema?: {
       input: (options: { target: string }) => JsonObject
       output: (options: { target: string }) => JsonObject
     }
   }
 }
-type StandardResult = {
-  value?: unknown
-  issues?: readonly { message: string; path?: readonly (PropertyKey | { key: PropertyKey })[] }[]
-}
-
 const TARGET = 'draft-2020-12'
 const MODERN = '2026-07-28'
+const INVALID_PARAMS = -32602
 
 function jsonSchema(schema: StandardTypedV1, side: 'input' | 'output'): JsonObject {
   const converter = (schema as Standard)['~standard'].jsonSchema
   if (!converter)
     throw new TypeError('The SDK engine needs a Standard JSON Schema (Zod 4, ArkType, Valibot).')
   return converter[side]({ target: TARGET })
-}
-
-async function validate(schema: StandardTypedV1, value: unknown): Promise<StandardResult> {
-  const run = (schema as Standard)['~standard'].validate
-  return run ? await run(value) : { value }
-}
-
-function describeIssues(issues: NonNullable<StandardResult['issues']>): string {
-  return issues
-    .map((issue) => {
-      const path = issue.path
-        ?.map((segment) => String(typeof segment === 'object' ? segment.key : segment))
-        .join('.')
-      return path ? `${path}: ${issue.message}` : issue.message
-    })
-    .join(', ')
 }
 
 function promptArguments(args: McpCatalogPrompt['arguments']) {
@@ -75,6 +55,12 @@ function promptArguments(args: McpCatalogPrompt['arguments']) {
 /** The HTTP status a refused modern request should carry, such as `403` for a missing scope. */
 const refusals = new WeakMap<H3Event, number>()
 
+/** A toolkit error as the SDK relays it, with the status h3-mcp would answer on the modern revision. */
+function refuse(event: H3Event, era: 'modern' | 'legacy', error: McpError): ProtocolError {
+  if (era === 'modern') refusals.set(event, error.status)
+  return new ProtocolError(error.code, error.message, protocolData(error))
+}
+
 /**
  * Toolkit errors carry a JSON-RPC code and status; the SDK only relays its own
  * class. Anything else is a bug in application code, whose message stays on
@@ -89,12 +75,9 @@ async function guard<T>(
     return await run()
   } catch (error) {
     const protocol = asProtocolError(error)
-    if (protocol) {
-      if (era === 'modern') refusals.set(event, protocol.status)
-      throw new ProtocolError(protocol.code, protocol.message, protocolData(protocol))
-    }
+    if (protocol) throw refuse(event, era, protocol)
     if (error instanceof ProtocolError) throw error
-    throw new ProtocolError(ProtocolErrorCode.InternalError, 'Internal error')
+    throw refuse(event, era, new McpError({ message: 'Internal error' }))
   }
 }
 
@@ -247,7 +230,11 @@ export const sdkEngine: McpEngine<never> = {
           const { name, arguments: args = {} } = request.params
           const tool = selectTools(event).find((entry) => entry.name === name)
           if (!tool)
-            throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool not found: ${name}`)
+            throw refuse(
+              event,
+              era,
+              new McpError({ code: INVALID_PARAMS, message: 'Tool not found' }),
+            )
           let input: unknown = args
           if (tool.inputSchema) {
             const checked = await validate(tool.inputSchema, args)
@@ -268,18 +255,6 @@ export const sdkEngine: McpEngine<never> = {
               ProtocolErrorCode.InternalError,
               'Invalid input_required result',
             )
-          if (tool.outputSchema && !result.isError) {
-            if (result.structuredContent === undefined)
-              throw new ProtocolError(
-                ProtocolErrorCode.InternalError,
-                'Tool result is missing structuredContent',
-              )
-            if ((await validate(tool.outputSchema, result.structuredContent)).issues)
-              throw new ProtocolError(
-                ProtocolErrorCode.InternalError,
-                'Tool result does not match its outputSchema',
-              )
-          }
           return { ...result }
         })
       }
@@ -309,7 +284,12 @@ export const sdkEngine: McpEngine<never> = {
             )
             return { ...(await invoke(ctx, (event) => template.read(new URL(uri), flat, event))) }
           }
-          throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Resource not found: ${uri}`)
+          // The SDK sends -32602 on every revision; h3-mcp keeps -32002 for 2025-era clients.
+          throw refuse(
+            event,
+            era,
+            new McpError({ code: INVALID_PARAMS, message: 'Resource not found', data: { uri } }),
+          )
         })
       }
 
@@ -318,9 +298,10 @@ export const sdkEngine: McpEngine<never> = {
         server.setRequestHandler('prompts/get', async (request, ctx) => {
           const prompt = prompts.get(request.params.name)
           if (!prompt)
-            throw new ProtocolError(
-              ProtocolErrorCode.InvalidParams,
-              `Prompt not found: ${request.params.name}`,
+            throw refuse(
+              event,
+              era,
+              new McpError({ code: INVALID_PARAMS, message: 'Prompt not found' }),
             )
           let args: unknown = request.params.arguments ?? {}
           if (prompt.arguments && !Array.isArray(prompt.arguments)) {
