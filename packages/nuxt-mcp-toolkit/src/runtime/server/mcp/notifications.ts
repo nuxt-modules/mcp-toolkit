@@ -13,7 +13,9 @@ import type { McpRequestExtra } from './definitions/sdk-extra'
  */
 export type McpRequestNotifier = McpRequestExtra['sendNotification']
 
-const notifiers = new WeakMap<H3Event, McpRequestNotifier>()
+type RequestHandle = Pick<McpRequestExtra, 'sendNotification' | 'requestId'>
+
+const requests = new WeakMap<H3Event, RequestHandle>()
 const floors = new WeakMap<McpServer, LoggingLevel>()
 
 const SEVERITY = new Map(LoggingLevelSchema.options.map((level, index) => [level, index]))
@@ -32,34 +34,43 @@ function currentEvent(): H3Event | null {
 }
 
 /**
- * The SDK hands each definition handler a notifier bound to the request; it is
- * the only channel that reaches a client which has not opened the standalone
- * SSE stream. Duck-typed because `extra` arrives as the callback's last
- * argument, whose position depends on the shape the definition declared.
+ * The SDK hands each definition handler a notifier and the id of the request;
+ * the request's own stream is the only channel that reaches a client which has
+ * not opened the standalone SSE stream. Duck-typed because `extra` arrives as
+ * the callback's last argument, whose position depends on the shape the
+ * definition declared.
  */
-function notifierOf(value: unknown): McpRequestNotifier | undefined {
+function requestOf(value: unknown): RequestHandle | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const candidate = (value as { sendNotification?: unknown }).sendNotification
-  return typeof candidate === 'function' ? candidate as McpRequestNotifier : undefined
+  const { sendNotification, requestId } = value as { sendNotification?: unknown, requestId?: unknown }
+  if (typeof sendNotification !== 'function') return undefined
+  if (typeof requestId !== 'string' && typeof requestId !== 'number') return undefined
+  return { sendNotification: sendNotification as McpRequestNotifier, requestId }
 }
 
 /**
- * Remember the notifier for the request being handled, so `useMcpLogger` can
- * answer on its stream. Called with a definition callback's own arguments.
+ * Remember the request being handled, so `useMcpLogger` and
+ * `useMcpElicitation` can answer on its stream. Called with a definition
+ * callback's own arguments.
  *
  * @internal
  */
 export function rememberRequestNotifier(args: readonly unknown[]): void {
-  const notifier = notifierOf(args.at(-1))
+  const request = requestOf(args.at(-1))
   const event = currentEvent()
-  if (notifier && event) {
-    notifiers.set(event, notifier)
+  if (request && event) {
+    requests.set(event, request)
   }
 }
 
 /** @internal */
 export function getRequestNotifier(event: H3Event | null | undefined): McpRequestNotifier | undefined {
-  return event ? notifiers.get(event) : undefined
+  return event ? requests.get(event)?.sendNotification : undefined
+}
+
+/** @internal */
+export function getRequestId(event: H3Event | null | undefined): McpRequestExtra['requestId'] | undefined {
+  return event ? requests.get(event)?.requestId : undefined
 }
 
 /**
