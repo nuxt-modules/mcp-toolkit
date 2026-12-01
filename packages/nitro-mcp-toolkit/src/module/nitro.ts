@@ -13,6 +13,7 @@ export interface McpNitro {
       middleware?: boolean
     }[]
     typescript: object
+    static: boolean
     runtimeConfig: Record<string, unknown>
   }
   logger: {

@@ -112,6 +112,14 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       }
       registerServer(nitro, { route, slug, handlerId }, host.onTypes)
 
+      // Static presets and `nuxt generate` set this. The virtuals stay so imports still resolve.
+      if (nitro.options.static) {
+        nitro.logger.warn(
+          `[nitro-mcp-toolkit] ${route} is not served: a static build has no server. Use a server preset to serve MCP.`,
+        )
+        return
+      }
+
       nitro.options.handlers.push({
         route,
         handler: handlerId,

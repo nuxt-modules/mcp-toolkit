@@ -444,6 +444,42 @@ describe('the mcp() module', () => {
   })
 })
 
+describe('a static build', () => {
+  it('mounts no MCP or metadata routes, keeps the imports, and says so', async () => {
+    let warnings: () => string[] = () => []
+    const app = await createNitro({
+      rootDir: fixtureDir,
+      dev: false,
+      preset: 'static',
+      modules: [
+        { setup: (nitro: Nitro) => void (warnings = logs(nitro, 'warn')) },
+        mcp(),
+        mcp({
+          route: '/admin/mcp',
+          dir: 'server/mcp-admin',
+          oauth: clerk({
+            publishableKey: `pk_test_${Buffer.from('acme.clerk.accounts.dev$', 'utf8').toString('base64')}`,
+            resource: 'http://localhost:3030/admin/mcp',
+          }),
+        }),
+      ],
+    })
+
+    expect(app.options.static).toBe(true)
+    expect(app.options.handlers.filter((handler) => handler.handler.startsWith('#mcp/'))).toEqual(
+      [],
+    )
+    expect(app.options.virtual['#mcp/mcp/handler']).toBeDefined()
+    await expect(render(app, 'nitro-mcp-toolkit/servers')).resolves.toContain('as adminMcp')
+    expect(warnings()).toEqual([
+      '[nitro-mcp-toolkit] /mcp is not served: a static build has no server. Use a server preset to serve MCP.',
+      '[nitro-mcp-toolkit] /admin/mcp is not served: a static build has no server. Use a server preset to serve MCP.',
+    ])
+
+    await app.close()
+  })
+})
+
 describe('an empty definitions directory', () => {
   it('still generates the three arrays', async () => {
     const nitro = await createNitro({
