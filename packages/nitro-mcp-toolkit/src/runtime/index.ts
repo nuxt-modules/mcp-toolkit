@@ -41,8 +41,9 @@ export {
   getMissingInputs,
   getSupportedInputs,
   inputRequired,
+  mcpElicit,
+  mcpElicitUrl,
 } from './input.ts'
-export { mcpElicit, mcpElicitUrl } from 'h3-mcp'
 
 export type { McpEvent, McpLogLevel, McpNotifier, McpRequestContext } from './context.ts'
 export type {
