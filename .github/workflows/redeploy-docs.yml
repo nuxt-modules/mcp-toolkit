@@ -10,7 +10,6 @@ on:
     paths:
       - apps/docs/content/**
       - apps/docs/skills/**
-  workflow_dispatch:
 
 permissions: {}
 
