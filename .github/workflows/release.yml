@@ -26,30 +26,14 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      # @nuxtjs/mcp-toolkit and nitro-mcp-toolkit publish from two different
-      # npm accounts (the Nuxt org vs. a personal account owning the unscoped
-      # name), so one bearer token can't authenticate both. pnpm can select a
-      # different token per package scope on the same registry host: a
-      # scope-specific key for `@nuxtjs/*`, and the registry-wide key as the
-      # fallback every unscoped package — i.e. nitro-mcp-toolkit — resolves to.
-      # `changeset publish` then needs no per-package handling; it just shells
-      # out to `pnpm publish` for each package, which reads this file itself.
-      - name: Configure npm auth
-        run: |
-          {
-            echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN_ALPHA}"
-            echo "//registry.npmjs.org/:@nuxtjs:_authToken=${NPM_TOKEN}"
-          } >> "$HOME/.npmrc"
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN_ALPHA: ${{ secrets.NPM_TOKEN_ALPHA }}
-
       - name: Prepare
         run: pnpm dev:prepare
 
       - name: Build packages
         run: pnpm exec turbo run build --filter='./packages/*'
 
+      # Both packages publish through npm trusted publishing: `pnpm publish` trades this job's
+      # OIDC token (`id-token: write`) for a per-package token, so no npm secret is involved.
       - name: Create Release PR or Publish
         id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
