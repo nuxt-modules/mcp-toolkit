@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { HTTPError } from 'h3'
-import { createError } from 'evlog'
+import { createError, defineErrorCatalog } from 'evlog'
 import {
   createMcpHandler,
   defineMcpObserver,
@@ -16,6 +16,16 @@ import { sdkEngine } from '../src/runtime/engines/sdk.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { McpEngine, McpOperationEnd } from '../src/runtime/index.ts'
 import type { McpTestClient } from '../src/testing/index.ts'
+
+const billingErrors = defineErrorCatalog('billing', {
+  PAYMENT_DECLINED: {
+    message: 'Payment failed',
+    status: 402,
+    why: 'The card was declined',
+    fix: 'Ask the user for another card',
+    link: 'https://example.com/errors/payment',
+  },
+})
 
 // Every error a client or an agent can see, served by both engines. An endpoint
 // must answer the same way whichever engine serves it, so the default engine can
@@ -39,13 +49,7 @@ const tools = [
   defineMcpTool({
     name: 'throws-evlog',
     handler: () => {
-      throw createError({
-        message: 'Payment failed',
-        status: 402,
-        why: 'The card was declined',
-        fix: 'Ask the user for another card',
-        link: 'https://example.com/errors/payment',
-      })
+      throw billingErrors.PAYMENT_DECLINED()
     },
   }),
   defineMcpTool({
@@ -250,7 +254,7 @@ describe.for(['modern', 'legacy'] as const)('errors on the %s revision', (era) =
 })
 
 describe('agent-facing guidance', () => {
-  it("passes an evlog error's status, why, fix and link on to the agent", async () => {
+  it("passes an evlog error's status, code, why, fix and link on to the agent", async () => {
     const handler = createMcpHandler({ tools })
     await using client = await createMcpTestClient(handler)
 
@@ -259,7 +263,7 @@ describe('agent-facing guidance', () => {
     expect(result.isError).toBe(true)
     expect(textOf(result)).toBe(
       [
-        '[402] Payment failed',
+        '[402] billing.PAYMENT_DECLINED: Payment failed',
         'Why: The card was declined',
         'Fix: Ask the user for another card',
         'More info: https://example.com/errors/payment',
