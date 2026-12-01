@@ -48,4 +48,22 @@ describe('ssr', async () => {
       await client.close()
     }
   })
+
+  it('serves included modules by alias, relative path and virtual id', async () => {
+    const client = await createMcpClient()
+    try {
+      expect(await client.callTool({ name: 'aliased-tool', arguments: {} })).toMatchObject({
+        content: [{ type: 'text', text: 'from ~~/server/generated' }],
+      })
+      expect(await client.getPrompt({ name: 'relative-prompt' })).toMatchObject({
+        messages: [{ content: { text: 'from ./server/generated' } }],
+      })
+      expect(await client.readResource({ uri: 'generated://virtual' })).toMatchObject({
+        contents: [{ text: 'from a virtual module' }],
+      })
+    }
+    finally {
+      await client.close()
+    }
+  })
 })

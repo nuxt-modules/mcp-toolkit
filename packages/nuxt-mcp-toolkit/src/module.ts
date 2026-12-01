@@ -10,11 +10,11 @@ export const { resolve } = createResolver(import.meta.url)
 export type McpHeaderValue = string | string[] | null | undefined
 export interface McpInspectorConfig { headers?: Record<string, McpHeaderValue> }
 
-export interface ModuleOptions extends Omit<McpModuleOptions, 'include'> {
+export interface ModuleOptions extends McpModuleOptions {
   enabled?: boolean
   autoImports?: boolean
   /** Named endpoints. Directories are relative to each Nuxt layer's server directory. */
-  servers?: Record<string, Omit<McpModuleOptions, 'include'>>
+  servers?: Record<string, McpModuleOptions>
   inspector?: McpInspectorConfig
   llms?: boolean
   /**
