@@ -1,5 +1,5 @@
 import { errorGuidance } from './errors.ts'
-import type { CallToolResult, ContentBlock, InputRequiredResult } from 'h3-mcp'
+import type { CallToolResult, ContentBlock, InputRequiredResult } from './spec.ts'
 
 const TOOL_RESULT = Symbol.for('nitro-mcp-toolkit.toolResult')
 

@@ -115,4 +115,4 @@ export type {
   ResourceLink,
   StandardTypedV1,
   ToolAnnotations,
-} from 'h3-mcp'
+} from './spec.ts'

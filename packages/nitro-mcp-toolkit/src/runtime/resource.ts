@@ -11,7 +11,7 @@ import type {
   ReadResourceResult,
   ResourceDescriptor,
   ResourceTemplateListCallback,
-} from 'h3-mcp'
+} from './spec.ts'
 import type { McpEvent } from './context.ts'
 import type { McpResource } from './definition.ts'
 

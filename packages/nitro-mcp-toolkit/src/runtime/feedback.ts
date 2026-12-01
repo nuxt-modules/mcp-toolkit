@@ -1,7 +1,7 @@
 import { asProtocolError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
 import { defineMcpTool } from './tool.ts'
-import type { StandardJSONSchemaV1, StandardSchemaV1 } from 'h3-mcp'
+import type { StandardJSONSchemaV1, StandardSchemaV1 } from './spec.ts'
 import type { McpEvent } from './context.ts'
 import type { McpFeedbackFeature, McpFeedbackServer } from './handler.ts'
 import type { McpFeedback, McpFeedbackReport } from './observe.ts'

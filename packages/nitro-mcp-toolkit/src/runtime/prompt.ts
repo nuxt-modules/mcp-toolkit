@@ -5,7 +5,7 @@ import { resolveSchema } from './schema.ts'
 import { requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
-import type { GetPromptResult, Icon, PromptArgument, StandardTypedV1 } from 'h3-mcp'
+import type { GetPromptResult, Icon, PromptArgument, StandardTypedV1 } from './spec.ts'
 import type { McpEvent } from './context.ts'
 import type { McpPrompt } from './definition.ts'
 

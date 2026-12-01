@@ -1,5 +1,5 @@
 import { toStandardJsonSchema } from '@valibot/to-json-schema'
-import type { StandardJSONSchemaV1, StandardTypedV1 } from 'h3-mcp'
+import type { StandardJSONSchemaV1, StandardTypedV1 } from './spec.ts'
 import type { GenericSchema } from 'valibot'
 
 function isValibotSchema(schema: StandardTypedV1): schema is GenericSchema {

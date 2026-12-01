@@ -12,7 +12,7 @@ import type {
   InputRequiredResult,
   StandardTypedV1,
   ToolAnnotations,
-} from 'h3-mcp'
+} from './spec.ts'
 import type { McpEvent } from './context.ts'
 import type { McpTool } from './definition.ts'
 import type { McpToolResult, McpToolValue } from './results.ts'

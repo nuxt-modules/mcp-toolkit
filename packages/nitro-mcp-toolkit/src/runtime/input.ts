@@ -15,8 +15,7 @@ import type {
   InputRequiredResult,
   InputRequiredSpec,
   InputResponsesFor,
-  RequestStateOptions as EngineRequestStateOptions,
-} from 'h3-mcp'
+} from './spec.ts'
 
 /** The longest `requestState` a client is expected to echo back. */
 const MAX_REQUEST_STATE_LENGTH = 65_536
@@ -218,7 +217,11 @@ export function getElicitedContent(
   return acceptedContent(responses[name])
 }
 
-interface RequestStateOptions extends Omit<EngineRequestStateOptions, 'bind'> {
+interface RequestStateOptions {
+  /** HMAC key, at least 32 bytes. */
+  key: string | Uint8Array
+  /** How long sealed state stays valid. @default 600_000 */
+  ttlMs?: number
   /** Ties the state to the caller, such as a user id, so another caller cannot replay it. */
   bind?: (event: H3Event) => string
 }
