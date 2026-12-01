@@ -248,7 +248,7 @@ The benchmark implementation lives in `packages/nitro-mcp-toolkit/benchmarks/cat
 
 ### Shared definitions and Nuxt integration
 
-Both packages use the Nitro toolkit’s definitions and h3-mcp runtime. The Nuxt package re-exports the shared helpers from `@nuxtjs/mcp-toolkit/server` and adapts manually composed handlers through `nuxt/server`. It requires Nuxt 4.6 or later. Keep its Nuxt-ecosystem build and lint tooling.
+Both packages use the Nitro toolkit’s definitions and h3-mcp runtime. The Nuxt package re-exports the shared helpers from `@nuxtjs/mcp-toolkit/server` and adapts manually composed handlers through `nuxt/server`. It requires Nuxt 4.6 or later. Keep its Nuxt-ecosystem build and lint tooling. Every other Nitro runtime subpath has a one-line `export *` mirror under the same Nuxt name; `test/surface.test.ts` fails when the two drift, and the Nuxt package lists the optional peers those subpaths need. Server auto-imports are `Object.keys` of the core runtime plus every `Mcp*` type in its declarations (`coreTypeNames` in `src/setup/auto-imports.ts`, which follows the `export *` of a stubbed build); spec types stay explicit imports.
 
 ```ts
 import { z } from 'zod'

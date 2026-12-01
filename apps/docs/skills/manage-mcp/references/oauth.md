@@ -84,7 +84,7 @@ The admin resource has its own metadata path, `/.well-known/oauth-protected-reso
 Connectors return the same serializable OAuth configuration. Set the provider's configuration before Nuxt evaluates `nuxt.config.ts`.
 
 ```ts [nuxt.config.ts]
-import { clerk } from 'nitro-mcp-toolkit/oauth/clerk'
+import { clerk } from '@nuxtjs/mcp-toolkit/oauth/clerk'
 
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
@@ -95,7 +95,7 @@ export default defineNuxtConfig({
 Clerk reads `CLERK_PUBLISHABLE_KEY` or `NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Configure resource-bound access tokens with `aud` matching the MCP resource. A client `azp` allowlist does not replace that requirement.
 
 ```ts [nuxt.config.ts]
-import { okta } from 'nitro-mcp-toolkit/oauth/okta'
+import { okta } from '@nuxtjs/mcp-toolkit/oauth/okta'
 
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
@@ -108,7 +108,7 @@ export default defineNuxtConfig({
 Okta uses a custom authorization server. Pass `issuer` instead of `domain` for a full custom-server URL. Org-server opaque tokens require a custom resource verifier.
 
 ```ts [nuxt.config.ts]
-import { workos } from 'nitro-mcp-toolkit/oauth/workos'
+import { workos } from '@nuxtjs/mcp-toolkit/oauth/workos'
 
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],

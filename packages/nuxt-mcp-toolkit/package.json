@@ -22,6 +22,18 @@
       "types": "./dist/runtime/server/index.d.ts",
       "import": "./dist/runtime/server/index.js"
     },
+    "./engines/sdk": {
+      "types": "./dist/runtime/engines/sdk.d.ts",
+      "import": "./dist/runtime/engines/sdk.js"
+    },
+    "./install": {
+      "types": "./dist/runtime/install.d.ts",
+      "import": "./dist/runtime/install.js"
+    },
+    "./testing": {
+      "types": "./dist/runtime/testing.d.ts",
+      "import": "./dist/runtime/testing.js"
+    },
     "./evlog": {
       "types": "./dist/runtime/evlog.d.ts",
       "import": "./dist/runtime/evlog.js"
@@ -83,14 +95,26 @@
     "pathe": "^2.0.3"
   },
   "peerDependencies": {
-    "vue": "^3.5.41",
-    "evlog": ">=2.38.0"
+    "@modelcontextprotocol/client": "^2.0.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "better-auth": "^1.7.16",
+    "evlog": ">=2.38.0",
+    "vue": "^3.5.41"
   },
   "peerDependenciesMeta": {
-    "vue": {
+    "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "better-auth": {
       "optional": true
     },
     "evlog": {
+      "optional": true
+    },
+    "vue": {
       "optional": true
     }
   },
