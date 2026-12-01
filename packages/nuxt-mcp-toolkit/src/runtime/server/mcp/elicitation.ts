@@ -5,8 +5,10 @@ import type {
   ElicitRequestFormParams,
   ElicitRequestURLParams,
 } from '@modelcontextprotocol/sdk/types.js'
+import { useEvent } from 'nitropack/runtime'
 import { useMcpServer } from './server'
 import { getSdkServerFromHelper } from './internals'
+import { getRequestId } from './notifications'
 
 /**
  * Restricted JSON Schema property allowed by the MCP elicitation spec.
@@ -203,6 +205,9 @@ function clientSupports(capabilities: { elicitation?: Record<string, unknown> } 
 export function useMcpElicitation(): McpElicitation {
   const helper = useMcpServer()
   const sdkServer = getSdkServerFromHelper(helper)
+  // Without it the SDK sends on the standalone SSE stream, and drops the
+  // request when the client has not opened that stream (yet).
+  const requestOptions = { relatedRequestId: getRequestId(useEvent()) }
 
   function supports(mode: ElicitationMode = 'form'): boolean {
     return clientSupports(sdkServer.getClientCapabilities(), mode)
@@ -222,7 +227,7 @@ export function useMcpElicitation(): McpElicitation {
       mode: 'form',
       message: params.message,
       requestedSchema,
-    } as ElicitRequestFormParams)
+    } as ElicitRequestFormParams, requestOptions)
 
     if (result.action !== 'accept') {
       return { action: result.action }
@@ -253,7 +258,7 @@ export function useMcpElicitation(): McpElicitation {
       url: params.url,
       // The SDK populates `elicitationId` itself when the field is missing.
       elicitationId: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
-    } as ElicitRequestURLParams)
+    } as ElicitRequestURLParams, requestOptions)
 
     return { action: result.action }
   }
