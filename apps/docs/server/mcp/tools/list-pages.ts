@@ -26,7 +26,7 @@ OUTPUT: Returns a structured list with:
   cache: '1h',
   handler: async ({ version }) => {
     const event = useEvent()
-    const siteUrl = getRequestURL(event).origin
+    const siteUrl = useRuntimeConfig(event).llms.domain
 
     try {
       const pages = await queryCollection(event, DOCS_VERSIONS.find(v => v.slug === version)!.collection)

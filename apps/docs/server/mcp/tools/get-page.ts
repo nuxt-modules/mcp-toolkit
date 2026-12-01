@@ -19,7 +19,7 @@ WORKFLOW: This tool returns the complete page content including title, descripti
   cache: '1h',
   handler: async ({ path }) => {
     const event = useEvent()
-    const siteUrl = getRequestURL(event).origin
+    const siteUrl = useRuntimeConfig(event).llms.domain
 
     try {
       const version = getDocsVersion(path)
@@ -42,9 +42,8 @@ WORKFLOW: This tool returns the complete page content including title, descripti
         }
       }
 
-      const content = await $fetch<string>(`/raw${path}.md`, {
-        baseURL: siteUrl,
-      })
+      // A relative path stays in-process; an absolute URL built from the request would let its Host pick the server.
+      const content = await $fetch<string>(`/raw${page.path}.md`)
 
       const result = {
         title: page.title,
