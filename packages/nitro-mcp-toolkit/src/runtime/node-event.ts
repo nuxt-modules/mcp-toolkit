@@ -33,10 +33,28 @@ export function isNodeEvent(event: object): event is McpNodeEvent {
   return 'node' in event && typeof event.node === 'object' && event.node !== null
 }
 
-function bytesOf(value: Awaited<RawBody>): Uint8Array | undefined {
-  if (value === undefined) return undefined
-  if (value instanceof Uint8Array) return value
-  return new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value))
+const encoder = new TextEncoder()
+
+function bytesOf(chunk: Uint8Array | string): Uint8Array {
+  return typeof chunk === 'string' ? encoder.encode(chunk) : chunk
+}
+
+/** Every shape H3 v1's `readRawBody` accepts: bytes, a web stream, a Node stream, or a parsed value. */
+async function* chunksOf(read: RawBody): AsyncGenerator<Uint8Array> {
+  const value = await read
+  if (value === undefined) return
+  if (value instanceof Uint8Array || typeof value === 'string') {
+    yield bytesOf(value)
+  } else if (value instanceof ReadableStream) {
+    const reader = value.getReader()
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      yield bytesOf(next.value)
+    }
+  } else if (Symbol.asyncIterator in value) {
+    for await (const chunk of value as AsyncIterable<Uint8Array | string>) yield bytesOf(chunk)
+  } else {
+    yield encoder.encode(JSON.stringify(value))
+  }
 }
 
 function streamOf(source: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
@@ -58,14 +76,9 @@ function bodyOf(event: McpNodeEvent): ReadableStream<Uint8Array> | undefined {
   if (event._requestBody) return event._requestBody
   const { req } = event.node
   const read = req[RAW_BODY] ?? req.rawBody ?? req.body
-  if (read === undefined) return streamOf(req)
-  return new ReadableStream({
-    async start(controller) {
-      const bytes = bytesOf(await read)
-      if (bytes) controller.enqueue(bytes)
-      controller.close()
-    },
-  })
+  if (read !== undefined) return streamOf(chunksOf(read))
+  // unenv's request (Nitro 2 `localFetch`) has no socket to read: no attached body means none.
+  return '__unenv__' in req ? undefined : streamOf(req)
 }
 
 function requestOf(event: McpNodeEvent, signal: AbortSignal): Request {
