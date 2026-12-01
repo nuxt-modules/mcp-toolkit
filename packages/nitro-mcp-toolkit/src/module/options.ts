@@ -144,9 +144,9 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
    */
   engine?: 'h3-mcp' | 'sdk'
   /**
-   * Put MCP fields on evlog's wide event for each request. Needs `evlog`
-   * installed; with evlog's Nitro module the fields join the event it already
-   * writes. Argument and result capture is opt-in.
+   * Put MCP fields on evlog's wide event for each request. On by default when
+   * evlog's Nitro or Nuxt module is installed, whose event the fields join;
+   * `false` turns it off. Argument and result capture is opt-in.
    *
    * @example
    * ```ts
@@ -166,7 +166,8 @@ export interface McpModuleEvlogOptions {
 
 export interface ResolvedMcpModuleOptions {
   engine?: 'sdk'
-  evlog?: McpModuleEvlogOptions
+  /** `false` turns evlog off; left unset, the module follows evlog's own module. */
+  evlog?: McpModuleEvlogOptions | false
   route: string
   dir: string | readonly string[]
   server: McpServerOptions
@@ -234,7 +235,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
 
   return {
     ...(engine === 'sdk' ? { engine } : {}),
-    ...(evlog ? { evlog: evlog === true ? {} : evlog } : {}),
+    ...(evlog === undefined ? {} : { evlog: evlog === true ? {} : evlog }),
     route: normalizeRoute(route),
     dir,
     server: { ...server, ...(auth && typeof auth !== 'string' ? { auth } : {}) },

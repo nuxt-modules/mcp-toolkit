@@ -61,8 +61,6 @@ export default defineNuxtModule<ModuleOptions>({
     })
 
     nuxt.hook('modules:done', () => {
-      // evlog's own module writes the wide event; MCP fields join it unless `evlog: false`.
-      const evlog = hasNuxtModule('evlog') ? true : undefined
       for (const [key, server] of configured) {
         const { dir = key === 'default' ? 'mcp' : `mcp-${key}`, ...config } = { ...defaults, ...server }
         const dirs = typeof dir === 'string' ? [dir] : dir
@@ -70,7 +68,6 @@ export default defineNuxtModule<ModuleOptions>({
         const trimmed = (server.route ?? (key === 'default' ? baseRoute : `${baseRoute}/${key}`)).trim().replace(/\/+$/, '')
         const route = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
         const instance = createModule({
-          ...(evlog ? { evlog } : {}),
           ...config,
           ...(typeof config.auth === 'string' ? { auth: resolvePath(nuxt.options.rootDir, resolveAlias(config.auth, nuxt.options.alias)) } : {}),
           route,

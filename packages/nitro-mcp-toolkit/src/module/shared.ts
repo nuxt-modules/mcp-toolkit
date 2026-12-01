@@ -87,6 +87,11 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       nitro.options.virtual[handlerId] = async () => {
         const pluginsPath = oneRootFile(route, 'plugins', await discoverPlugins(definitionsDir))
         const configPath = oneRootFile(route, 'index', await discoverServerConfig(definitionsDir))
+        // Read at render time, after every module has run: evlog's sets `runtimeConfig.evlog`.
+        const observeEvlog =
+          evlog === false
+            ? undefined
+            : (evlog ?? (nitro.options.runtimeConfig.evlog ? {} : undefined))
 
         return renderHandler(registryId, server, {
           ...(authPath ? { authPath } : {}),
@@ -102,7 +107,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
           ...(oauth ? { oauthId } : {}),
           ...(pluginsPath ? { pluginsPath } : {}),
           ...(engine ? { engine } : {}),
-          ...(evlog ? { evlog } : {}),
+          ...(observeEvlog ? { evlog: observeEvlog } : {}),
         })
       }
       registerServer(nitro, { route, slug, handlerId }, host.onTypes)
