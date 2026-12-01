@@ -156,7 +156,7 @@ to: /1.x/advanced/observability
 Know what every agent did, and why it failed
 
 #description
-Each request, auth decision, and tool call is reported with its outcome and duration. Log each request as one evlog wide event, or trace it with OpenTelemetry in Sentry, Datadog, or any OTLP backend.
+Each request, auth decision, and tool call is reported with its outcome and duration. Deploy to Vercel, and calls show up in its MCP observability with no setup. Elsewhere, trace them with OpenTelemetry in Sentry, Datadog, or any OTLP backend, or log each request as one evlog wide event.
 
 #event
 ```json
