@@ -206,8 +206,7 @@ export default defineNuxtConfig({
     },
     externals: {
       // Vercel serverless bundles externalize unhead but fail to trace dist/server.mjs.
-      // Docus needs `ai` v7 and nuxt-studio needs v6; only one can be hoisted as an external, so bundle each.
-      inline: ['minimark', 'unhead', '@unhead/vue', '@unhead/dom', '@unhead/schema', 'ai/', '@ai-sdk/'],
+      inline: ['minimark', 'unhead', '@unhead/vue', '@unhead/dom', '@unhead/schema'],
     },
   },
 
