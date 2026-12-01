@@ -7,7 +7,7 @@ import {
   UriTemplate,
   createMcpHandler as createSdkHandler,
 } from '@modelcontextprotocol/server'
-import { McpJsonRpcError } from 'h3-mcp'
+import { asProtocolError, protocolData } from '../errors.ts'
 import { serveWithEngine } from '../handler.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
@@ -88,9 +88,10 @@ async function guard<T>(
   try {
     return await run()
   } catch (error) {
-    if (McpJsonRpcError.isMcpJsonRpcError(error)) {
-      if (era === 'modern') refusals.set(event, error.status)
-      throw new ProtocolError(error.code, error.message, error.data)
+    const protocol = asProtocolError(error)
+    if (protocol) {
+      if (era === 'modern') refusals.set(event, protocol.status)
+      throw new ProtocolError(protocol.code, protocol.message, protocolData(protocol))
     }
     if (error instanceof ProtocolError) throw error
     throw new ProtocolError(ProtocolErrorCode.InternalError, 'Internal error')

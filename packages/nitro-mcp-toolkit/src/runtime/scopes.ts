@@ -1,13 +1,7 @@
-import { McpJsonRpcError } from 'h3-mcp'
+import { catalogError } from './errors.ts'
 import type { H3Event } from 'h3'
 import type { McpDefinition } from './definition.ts'
 import type { McpOAuthClaims } from './oauth.ts'
-
-/**
- * Implementation-defined server error, from JSON-RPC 2.0's `-32000`…`-32099`
- * range. The `403` rides along as `status`, which is what RFC 6750 calls for.
- */
-const INSUFFICIENT_SCOPE = -32003
 
 /** Scopes a refused call needs, per request, for the `403` `WWW-Authenticate` challenge. */
 export const insufficientScope = new WeakMap<object, string[]>()
@@ -56,9 +50,9 @@ export function requireScopes(
   // asking for what the token already holds plus what this call needs.
   insufficientScope.set(event, [...new Set([...granted, ...scopes])])
 
-  throw new McpJsonRpcError(
-    INSUFFICIENT_SCOPE,
+  throw catalogError(
+    'MCP_INSUFFICIENT_SCOPE',
     `The ${kind} ${JSON.stringify(name)} requires ${missing.join(', ')}.`,
-    { status: 403, data: { requiredScopes: scopes, missingScopes: missing } },
+    { requiredScopes: scopes, missingScopes: missing },
   )
 }

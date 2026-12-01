@@ -1,6 +1,6 @@
-import { McpJsonRpcError } from 'h3-mcp'
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
+import { asProtocolError } from './errors.ts'
 import { isInputRequired, toCallToolResult, toErrorResult } from './results.ts'
 import { resolveSchema } from './schema.ts'
 import { requireScopes } from './scopes.ts'
@@ -97,7 +97,7 @@ async function settle(
     const result = await run()
     return isInputRequired(result) ? result : toCallToolResult(result, hasOutputSchema)
   } catch (error) {
-    if (McpJsonRpcError.isMcpJsonRpcError(error)) throw error
+    if (asProtocolError(error)) throw error
     return toErrorResult(error)
   }
 }

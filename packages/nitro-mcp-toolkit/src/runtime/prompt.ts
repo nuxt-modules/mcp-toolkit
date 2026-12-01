@@ -1,5 +1,6 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
+import { asRequestError } from './errors.ts'
 import { resolveSchema } from './schema.ts'
 import { requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
@@ -113,7 +114,11 @@ export function defineMcpPrompt(
           // The engine has validated `args` against the schema.
           get: async (args: StandardTypedV1.InferOutput<Schema>, event: H3Event) => {
             requireScopes(event, scopes, 'prompt', identity.name)
-            return toPromptResult(await handler(args, attachNotify(event, notify)))
+            try {
+              return toPromptResult(await handler(args, attachNotify(event, notify)))
+            } catch (error) {
+              throw asRequestError(error)
+            }
           },
         })
         return
@@ -134,7 +139,11 @@ export function defineMcpPrompt(
           })),
           get: async (parsed: Record<string, string>, event: H3Event) => {
             requireScopes(event, scopes, 'prompt', identity.name)
-            return toPromptResult(await handler(parsed, attachNotify(event, notify)))
+            try {
+              return toPromptResult(await handler(parsed, attachNotify(event, notify)))
+            } catch (error) {
+              throw asRequestError(error)
+            }
           },
         })
         return
@@ -145,7 +154,11 @@ export function defineMcpPrompt(
         ...advertised,
         get: async (_args: unknown, event: H3Event) => {
           requireScopes(event, scopes, 'prompt', identity.name)
-          return toPromptResult(await handler(attachNotify(event, notify)))
+          try {
+            return toPromptResult(await handler(attachNotify(event, notify)))
+          } catch (error) {
+            throw asRequestError(error)
+          }
         },
       })
     },

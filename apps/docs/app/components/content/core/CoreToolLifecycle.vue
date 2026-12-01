@@ -79,10 +79,10 @@ const cases: LifecycleCase[] = [
     id: 'protocol',
     label: 'Protocol error',
     handlerLines: [
-      { code: 'throw new McpJsonRpcError(' },
-      { code: '  -32003,' },
-      { code: '  \'Missing scope\'' },
-      { code: ')' },
+      { code: 'defineMcpTool({' },
+      { code: '  scopes: [\'admin\'],' },
+      { code: '  handler: () => \'ok\',' },
+      { code: '})' },
     ],
     stageLabel: 'Pass through',
     wireStatus: 'JSON-RPC error',
@@ -91,11 +91,11 @@ const cases: LifecycleCase[] = [
       { text: '{', accent: 'muted' },
       { text: '  "error": {', accent: 'red' },
       { text: '    "code": -32003,' },
-      { text: '    "message": "Missing scope"' },
+      { text: '    "message": "The tool requires admin."' },
       { text: '  }', accent: 'red' },
       { text: '}', accent: 'muted' },
     ],
-    note: 'McpJsonRpcError, missing scopes, unknown tools, and invalid outputSchema results surface as JSON-RPC errors.',
+    note: 'Missing scopes, unknown tools, and invalid outputSchema results surface as JSON-RPC errors.',
   },
 ]
 
