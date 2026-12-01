@@ -3,6 +3,8 @@ import type { Icon } from '../runtime/spec.ts'
 import type { DefinitionDir } from './discover.ts'
 import type { McpEra, McpLimitsOptions } from '../runtime/handler.ts'
 import type { McpOAuthSetup } from '../runtime/oauth.ts'
+import type { McpEventsOptions } from '../runtime/events.ts'
+import type { McpWebhookOptions } from '../runtime/webhook.ts'
 
 /**
  * What the server advertises and how it answers — everything a definition file
@@ -96,6 +98,29 @@ export interface McpServerOptions {
     tokens: string[]
     resourceMetadataUrl?: string
   }
+  /**
+   * How the event types under `events/` are served.
+   *
+   * Storage, the principal and the sender are runtime values: set them in the
+   * definitions directory index with `defineMcpServer({ eventsOptions })`.
+   *
+   * @experimental MCP Events is a Beta extension.
+   */
+  eventsOptions?: McpModuleEventsOptions
+}
+
+/** The JSON-serializable subset of `eventsOptions`. @experimental */
+export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'> {
+  webhook?:
+    | boolean
+    | (Pick<McpWebhookOptions, 'ttlMs' | 'maxTtlMs'> & {
+        /**
+         * When the Nitro scheduled task retrying failed deliveries runs, or
+         * `false` to call `handler.retryEvents()` yourself.
+         * @default '* * * * *'
+         */
+        retryCron?: string | false
+      })
 }
 
 /**

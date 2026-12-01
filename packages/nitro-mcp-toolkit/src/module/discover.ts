@@ -5,8 +5,8 @@ import { basename, dirname, join, relative } from 'pathe'
 import { glob } from 'tinyglobby'
 import { identityFromFilename } from './naming.ts'
 
-/** The three directories the convention reserves, in listing order. */
-export const DEFINITION_DIRS = ['tools', 'resources', 'prompts'] as const
+/** The directories the convention reserves, in listing order. */
+export const DEFINITION_DIRS = ['tools', 'resources', 'prompts', 'events'] as const
 
 export type DefinitionDir = (typeof DEFINITION_DIRS)[number]
 export type DefinitionFiles = Partial<Record<DefinitionDir, readonly string[]>>

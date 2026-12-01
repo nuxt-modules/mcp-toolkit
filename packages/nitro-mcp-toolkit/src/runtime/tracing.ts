@@ -105,6 +105,7 @@ const MCP_METHODS = new Set([
   'tasks/cancel',
   'subscriptions/listen',
   'events/list',
+  'events/poll',
   'events/subscribe',
   'events/unsubscribe',
 ])
@@ -123,6 +124,9 @@ const REQUEST_ERRORS = new Map([
   [-32003, 'forbidden'],
   [-32004, 'not_found'],
   [-32021, 'invalid_request'],
+  // MCP Events (SEP-3415): NotFound and Forbidden.
+  [-32023, 'not_found'],
+  [-32024, 'forbidden'],
   [-32022, 'invalid_request'],
   [-32011, 'not_found'],
   [-32012, 'forbidden'],

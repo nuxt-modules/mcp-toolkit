@@ -15,7 +15,7 @@ import { isExtensionResult } from '../extension.ts'
 import { createSdkSessions } from './sdk-sessions.ts'
 import { McpError, asProtocolError, configError, protocolData } from '../errors.ts'
 import { serveWithEngine } from '../handler.ts'
-import { describeIssues, validate } from '../schema.ts'
+import { describeIssues, jsonSchema, validate } from '../schema.ts'
 import { onClose } from '../stream.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
@@ -45,14 +45,6 @@ function tooManyCalls(): Response {
     headers: { 'content-type': 'application/json' },
   })
 }
-type Standard = StandardTypedV1 & {
-  '~standard': {
-    jsonSchema?: {
-      input: (options: { target: string }) => JsonObject
-      output: (options: { target: string }) => JsonObject
-    }
-  }
-}
 /** Extension methods validate their own params. */
 const anyParams: StandardSchemaV1<Record<string, unknown> | undefined> = {
   '~standard': {
@@ -64,19 +56,8 @@ const anyParams: StandardSchemaV1<Record<string, unknown> | undefined> = {
         : { value: undefined },
   },
 }
-const TARGET = 'draft-2020-12'
 const MODERN = '2026-07-28'
 const INVALID_PARAMS = -32602
-
-function jsonSchema(schema: StandardTypedV1, side: 'input' | 'output'): JsonObject {
-  const converter = (schema as Standard)['~standard'].jsonSchema
-  if (!converter)
-    throw configError(
-      'mcp.INVALID_SCHEMA',
-      'The SDK engine needs a Standard JSON Schema (Zod 4, ArkType, Valibot).',
-    )
-  return converter[side]({ target: TARGET })
-}
 
 function promptArguments(args: McpCatalogPrompt['arguments']) {
   if (!args) return undefined

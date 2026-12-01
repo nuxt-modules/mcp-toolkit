@@ -5,7 +5,7 @@ import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import { fixtureDir, modules } from './helpers/discovery-fixture.ts'
 import { composedOptions, composedVirtual } from './helpers/composed-server.ts'
 import mcp from '../src/module/index.ts'
-import { MODERN_PROTOCOL_VERSION } from '../src/runtime/index.ts'
+import { EVENTS_EXTENSION, MODERN_PROTOCOL_VERSION } from '../src/runtime/index.ts'
 import type { Nitro } from 'nitro/types'
 import type { Client } from '@modelcontextprotocol/client'
 
@@ -96,6 +96,50 @@ describe('a built Nitro app using the module', () => {
       { name: 'explicitly-named', title: 'Explicitly Named' },
       { name: 'deep', title: 'Deep' },
     ])
+  })
+
+  it('serves a discovered event type under the name it declares', async () => {
+    const rpc = async (method: string, params: Record<string, unknown> = {}) => {
+      const response = await server.fetch(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+            'mcp-method': method,
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params: {
+              ...params,
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
+                'io.modelcontextprotocol/clientCapabilities': {},
+              },
+            },
+          }),
+        }),
+      )
+      return ((await response.json()) as { result: Record<string, unknown> }).result
+    }
+
+    const { events } = await rpc('events/list')
+    // Event types are never named after their file.
+    expect(events).toEqual([
+      expect.objectContaining({ name: 'deploy.finished', delivery: ['poll'] }),
+    ])
+    expect(events).not.toEqual([expect.objectContaining({ title: 'Deploy Finished' })])
+    await expect(
+      rpc('events/poll', { name: 'deploy.finished', arguments: { project: 'web' }, cursor: '0' }),
+    ).resolves.toMatchObject({
+      events: [
+        { eventId: 'd1', name: 'deploy.finished', data: { project: 'web', status: 'ready' } },
+      ],
+      cursor: '1',
+    })
   })
 
   it.each(['modern', 'legacy'] as const)(
@@ -231,8 +275,8 @@ describe('a built Nitro app using the module', () => {
     ])
   })
 
-  it('leaves a server without an extensions file advertising no extension', () => {
-    expect(client.getServerCapabilities()?.extensions).toBeUndefined()
+  it('leaves a server without an extensions file advertising only what it serves itself', () => {
+    expect(client.getServerCapabilities()?.extensions).toEqual({ [EVENTS_EXTENSION]: {} })
   })
 
   it('publishes a Server Card and catalog entry only for endpoints that opted in', async () => {

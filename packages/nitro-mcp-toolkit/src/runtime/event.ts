@@ -1,0 +1,171 @@
+import { attachNotify } from './context.ts'
+import { buildDefinition } from './definition.ts'
+import { McpError } from './errors.ts'
+import { describeIssues, resolveSchema, validate } from './schema.ts'
+import { requireScopes } from './scopes.ts'
+import { resolveMeta } from './validate.ts'
+import type { StandardTypedV1 } from './spec.ts'
+import type { H3Event } from 'h3'
+import type { McpEvent } from './context.ts'
+import type {
+  McpEventCheckResult,
+  McpEventOccurrence,
+  McpEventPosition,
+  McpEventRevocation,
+  McpEventType,
+} from './definition.ts'
+
+type Schema = StandardTypedV1
+type Awaitable<T> = T | Promise<T>
+
+/** JSON-RPC code SEP-3415 assigns to `Forbidden`. */
+export const EVENTS_FORBIDDEN = -32024
+
+const DEFAULT_POLL_INTERVAL_MS = 30_000
+
+/** @experimental MCP Events (SEP-3415) is a Beta extension. */
+export interface McpEventDefinition<Input extends Schema | undefined, Payload extends Schema> {
+  /** Event type name, such as `ticket.updated`. Always explicit. */
+  name: string
+  title?: string
+  description?: string
+  group?: string
+  tags?: string[]
+  /** OAuth scopes the access token must all carry to subscribe. */
+  scopes?: string[]
+  _meta?: Record<string, unknown>
+  /** Subscription arguments, validated before `authorize` and `check`. */
+  inputSchema?: Input
+  /** What each occurrence's `data` looks like. Every occurrence is checked against it. */
+  payloadSchema: Payload
+  /** Refuse a subscription with `Forbidden`, for example when the caller cannot see the queue. */
+  authorize?: (
+    args: Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined,
+    event: McpEvent,
+  ) => Awaitable<boolean>
+  /**
+   * Read what happened since `position.cursor`, which serves `events/poll`.
+   * With a `null` cursor, return the position to start from; any events
+   * returned are dropped. Leave it out for an event type the application only
+   * `emit`s, which is then delivered by webhook alone.
+   */
+  check?: (
+    args: Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined,
+    position: McpEventPosition,
+    event: McpEvent,
+  ) => Awaitable<McpEventCheckResult<StandardTypedV1.InferInput<Payload>>>
+  /**
+   * Whether a webhook subscription with these arguments receives an emitted
+   * occurrence. Without it, every subscription to the event type does.
+   */
+  match?: (
+    args: Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined,
+    occurrence: McpEventOccurrence<StandardTypedV1.InferInput<Payload>>,
+  ) => Awaitable<boolean>
+  /** Recommended delay before a client polls again. @default 30000 */
+  pollIntervalMs?: number
+}
+
+/**
+ * Define an MCP event type (SEP-3415): something clients subscribe to and
+ * receive when it happens. Call `emit` when it happens in the application, and
+ * webhook subscribers whose arguments `match` receive it. Give it a `check`
+ * as well to serve `events/poll` from a log the application can read back.
+ *
+ * @experimental MCP Events is a Beta extension; this API may change in any release.
+ *
+ * @example
+ * ```ts
+ * export default defineMcpEvent({
+ *   name: 'deploy.finished',
+ *   inputSchema: z.object({ project: z.string() }),
+ *   payloadSchema: z.object({ project: z.string(), status: z.string() }),
+ *   match: ({ project }, occurrence) => occurrence.data.project === project,
+ * })
+ *
+ * // Where the application learns of it:
+ * await deployFinished.emit({ eventId: deploy.id, data: { project, status: 'ready' } })
+ * ```
+ */
+export function defineMcpEvent<
+  Payload extends Schema,
+  Input extends Schema | undefined = undefined,
+>(
+  definition: McpEventDefinition<Input, Payload>,
+): McpEventType<
+  StandardTypedV1.InferInput<Payload>,
+  Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
+> {
+  const { name, title, description, group, tags, scopes, _meta, authorize, check, match } =
+    definition
+  const pollIntervalMs = definition.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
+  const payloadSchema = resolveSchema(definition.payloadSchema)!
+  type Args = Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
+  // One per endpoint serving this event type with webhook delivery.
+  const listeners = new Set<(occurrences: McpEventOccurrence[]) => Promise<void>>()
+  const revokers = new Set<(revoked: McpEventRevocation) => Promise<void>>()
+
+  return {
+    kind: 'event',
+    name,
+    title,
+    description,
+    group,
+    tags,
+    scopes,
+    _meta,
+    async emit(occurrences) {
+      const list = Array.isArray(occurrences) ? occurrences : [occurrences]
+      for (const occurrence of list) {
+        if (typeof occurrence.eventId !== 'string' || occurrence.eventId === '')
+          throw new TypeError(`Every occurrence of ${JSON.stringify(name)} needs an eventId.`)
+        const { issues } = await validate(payloadSchema, occurrence.data)
+        if (issues)
+          throw new TypeError(
+            `An occurrence of ${JSON.stringify(name)} does not match its payloadSchema: ${describeIssues(issues)}.`,
+          )
+      }
+      await Promise.all([...listeners].map((listener) => listener(list)))
+    },
+    async terminate(revoked) {
+      await Promise.all([...revokers].map((revoker) => revoker(revoked)))
+    },
+    [buildDefinition](identity, into, notify) {
+      // The events core has validated `args` against `inputSchema`.
+      async function allow(args: Args, event: H3Event) {
+        requireScopes(event, scopes, 'event', identity.name)
+        const mcpEvent = attachNotify(event, notify)
+        if (authorize && !(await authorize(args, mcpEvent)))
+          throw new McpError({
+            code: EVENTS_FORBIDDEN,
+            status: 403,
+            message: `Not permitted to subscribe to ${JSON.stringify(identity.name)} with these arguments.`,
+          })
+        return mcpEvent
+      }
+
+      into.events.push({
+        name: identity.name,
+        title: identity.title,
+        description,
+        inputSchema: resolveSchema(definition.inputSchema),
+        payloadSchema,
+        pollIntervalMs,
+        _meta: resolveMeta(identity.group, tags, scopes, _meta),
+        async authorize(args: Args, event) {
+          await allow(args, event)
+        },
+        ...(check
+          ? {
+              async poll(args: Args, position: McpEventPosition, event: H3Event) {
+                return check(args, position, await allow(args, event))
+              },
+            }
+          : {}),
+        ...(match ? { match } : {}),
+        onEmit: (listener) => void listeners.add(listener),
+        onTerminate: (revoker) => void revokers.add(revoker),
+      })
+    },
+  }
+}

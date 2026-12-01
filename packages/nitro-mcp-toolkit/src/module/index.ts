@@ -39,6 +39,8 @@ declare module 'nitro/types' {
     'mcp:auth': McpHooks['mcp:auth']
     /** An agent sent feedback through the endpoint's feedback tool. */
     'mcp:feedback': McpHooks['mcp:feedback']
+    /** A webhook delivery of an emitted MCP event succeeded or exhausted its retries. */
+    'mcp:event:delivery': McpHooks['mcp:event:delivery']
   }
 }
 

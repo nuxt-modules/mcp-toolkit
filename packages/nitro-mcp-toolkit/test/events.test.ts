@@ -1,0 +1,909 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createHmac, randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import {
+  EVENTS_EXTENSION,
+  MODERN_PROTOCOL_VERSION,
+  createMcpHandler,
+  defineMcpEvent,
+  defineMcpObserver,
+} from '../src/runtime/index.ts'
+import type { McpEventsStorage, McpHandler, McpHandlerOptions } from '../src/runtime/index.ts'
+
+// An upstream change log, where a cursor is a position in it.
+const changes = [
+  { id: 'c1', at: '2026-12-01T10:00:00.000Z', queue: 'web', ticketId: 'T-1', status: 'open' },
+  { id: 'c2', at: '2026-12-01T10:01:00.000Z', queue: 'api', ticketId: 'T-2', status: 'open' },
+  { id: 'c3', at: '2026-12-01T10:02:00.000Z', queue: 'web', ticketId: 'T-1', status: 'closed' },
+]
+let head = 0
+
+const ticketUpdated = defineMcpEvent({
+  name: 'ticket.updated',
+  description: 'A ticket in a queue changed status',
+  inputSchema: z.object({ queue: z.string() }),
+  payloadSchema: z.object({ ticketId: z.string(), status: z.string() }),
+  pollIntervalMs: 5000,
+  authorize: ({ queue }) => queue !== 'secret',
+  check({ queue }, { cursor, maxEvents }) {
+    if (cursor === null) return { events: [], cursor: String(head) }
+    const from = Number(cursor)
+    const to = Math.min(head, from + maxEvents)
+    return {
+      events: changes
+        .slice(from, to)
+        .filter((change) => change.queue === queue)
+        .map(({ id, at, ticketId, status }) => ({
+          eventId: id,
+          timestamp: at,
+          data: { ticketId, status },
+        })),
+      cursor: String(to),
+      hasMore: to < head,
+    }
+  },
+})
+
+const broken = defineMcpEvent({
+  name: 'broken',
+  payloadSchema: z.object({ count: z.number().int() }),
+  check: () => ({ events: [{ eventId: 'b1', data: { count: 1.5 } }], cursor: '1' }),
+})
+
+const scoped = defineMcpEvent({
+  name: 'billing.paid',
+  scopes: ['billing:read'],
+  payloadSchema: z.object({ invoiceId: z.string() }),
+  check: () => ({ events: [], cursor: null }),
+})
+
+function serve(options: McpHandlerOptions = {}) {
+  return createMcpHandler({ events: [ticketUpdated, broken, scoped], ...options })
+}
+
+let nextId = 1
+async function rpc(
+  handler: McpHandler,
+  method: string,
+  params: Record<string, unknown> = {},
+  modern = true,
+) {
+  const response = await handler.fetch(
+    new Request('http://localhost/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...(modern ? { 'mcp-protocol-version': MODERN_PROTOCOL_VERSION } : {}),
+        'mcp-method': method,
+        ...(typeof params.name === 'string' ? { 'mcp-name': params.name } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: nextId++,
+        method,
+        params: modern
+          ? {
+              ...params,
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
+                'io.modelcontextprotocol/clientCapabilities': {
+                  extensions: { [EVENTS_EXTENSION]: {} },
+                },
+              },
+            }
+          : params,
+      }),
+    }),
+  )
+  return (await response.json()) as {
+    result?: Record<string, unknown>
+    error?: { code: number; message: string; data?: Record<string, unknown> }
+  }
+}
+
+describe('MCP Events', () => {
+  it('advertises the extension, and the top-level capability ChatGPT reads', async () => {
+    const { result } = await rpc(serve(), 'server/discover')
+    expect(result?.capabilities).toMatchObject({
+      extensions: { [EVENTS_EXTENSION]: {} },
+      events: {},
+    })
+  })
+
+  it('leaves the top-level capability out when told to', async () => {
+    const { result } = await rpc(serve({ eventsOptions: { chatgpt: false } }), 'server/discover')
+    expect(result?.capabilities).toMatchObject({ extensions: { [EVENTS_EXTENSION]: {} } })
+    expect(result?.capabilities).not.toHaveProperty('events')
+  })
+
+  it('lists event types with their schemas and delivery modes', async () => {
+    const { result } = await rpc(serve(), 'events/list')
+    expect(result?.resultType).toBe('complete')
+    expect(result?.events).toEqual([
+      expect.objectContaining({
+        name: 'ticket.updated',
+        description: 'A ticket in a queue changed status',
+        delivery: ['poll'],
+        inputSchema: expect.objectContaining({
+          type: 'object',
+          properties: { queue: { type: 'string' } },
+        }),
+        payloadSchema: expect.objectContaining({
+          properties: { ticketId: { type: 'string' }, status: { type: 'string' } },
+        }),
+      }),
+      expect.objectContaining({ name: 'broken', inputSchema: { type: 'object' } }),
+      expect.objectContaining({ name: 'billing.paid', _meta: { scopes: ['billing:read'] } }),
+    ])
+  })
+
+  it('starts from now, then delivers what matches the arguments, a page at a time', async () => {
+    const handler = serve()
+    head = 1
+    const start = await rpc(handler, 'events/poll', {
+      name: 'ticket.updated',
+      arguments: { queue: 'web' },
+      cursor: null,
+    })
+    // c1 happened before the subscription, so it is not replayed.
+    expect(start.result).toMatchObject({
+      resultType: 'complete',
+      events: [],
+      cursor: '1',
+      truncated: false,
+      hasMore: false,
+      nextPollMs: 5000,
+    })
+
+    head = 3
+    const page = await rpc(handler, 'events/poll', {
+      name: 'ticket.updated',
+      arguments: { queue: 'web' },
+      cursor: '1',
+      maxEvents: 1,
+    })
+    // c2 is for another queue: the cursor moves past it with nothing delivered.
+    expect(page.result).toMatchObject({ events: [], cursor: '2', hasMore: true })
+
+    const next = await rpc(handler, 'events/poll', {
+      name: 'ticket.updated',
+      arguments: { queue: 'web' },
+      cursor: '2',
+    })
+    expect(next.result).toMatchObject({
+      events: [
+        {
+          eventId: 'c3',
+          name: 'ticket.updated',
+          timestamp: '2026-12-01T10:02:00.000Z',
+          data: { ticketId: 'T-1', status: 'closed' },
+        },
+      ],
+      cursor: '3',
+      hasMore: false,
+    })
+  })
+
+  it('refuses unknown events, invalid arguments and callers authorize turns away', async () => {
+    const handler = serve()
+    expect((await rpc(handler, 'events/poll', { name: 'nope', cursor: null })).error).toMatchObject(
+      { code: -32011, data: { kind: 'event' } },
+    )
+    expect(
+      (await rpc(handler, 'events/poll', { name: 'ticket.updated', arguments: {}, cursor: null }))
+        .error,
+    ).toMatchObject({ code: -32602 })
+    expect(
+      (
+        await rpc(handler, 'events/poll', {
+          name: 'ticket.updated',
+          arguments: { queue: 'secret' },
+          cursor: null,
+        })
+      ).error,
+    ).toMatchObject({ code: -32012 })
+  })
+
+  it('requires the scopes an event type declares', async () => {
+    const { error } = await rpc(serve(), 'events/poll', { name: 'billing.paid', cursor: null })
+    expect(error).toMatchObject({ code: -32003 })
+  })
+
+  it('fails a poll whose data does not match the payload schema', async () => {
+    const { error } = await rpc(serve(), 'events/poll', { name: 'broken', cursor: '0' })
+    expect(error?.code).toBe(-32603)
+  })
+
+  it('reports each poll to observers, as it does a tool call', async () => {
+    const seen: {
+      kind: string
+      method: string
+      name: string
+      arguments: unknown
+      outcome: string
+      code?: number
+    }[] = []
+    const scopeDenials: { kind?: string; name?: string; missing?: string[] }[] = []
+    const handler = serve({
+      observers: [
+        defineMcpObserver({
+          name: 'recorder',
+          operation: (info) => ({
+            end: ({ outcome, code }) => {
+              seen.push({
+                kind: info.kind,
+                method: info.method,
+                name: info.name,
+                arguments: info.arguments,
+                outcome,
+                ...(code !== undefined ? { code } : {}),
+              })
+            },
+          }),
+          auth: ({ stage, kind, name, missing }) => {
+            if (stage === 'scope') scopeDenials.push({ kind, name, missing })
+          },
+        }),
+      ],
+    })
+
+    await rpc(handler, 'events/poll', {
+      name: 'ticket.updated',
+      arguments: { queue: 'web' },
+      cursor: null,
+    })
+    await rpc(handler, 'events/poll', {
+      name: 'ticket.updated',
+      arguments: { queue: 'secret' },
+      cursor: null,
+    })
+    await rpc(handler, 'events/poll', { name: 'billing.paid', cursor: null })
+
+    expect(seen).toEqual([
+      {
+        kind: 'event',
+        method: 'events/poll',
+        name: 'ticket.updated',
+        arguments: { queue: 'web' },
+        outcome: 'success',
+      },
+      {
+        kind: 'event',
+        method: 'events/poll',
+        name: 'ticket.updated',
+        arguments: { queue: 'secret' },
+        outcome: 'error',
+        code: -32024,
+      },
+      {
+        kind: 'event',
+        method: 'events/poll',
+        name: 'billing.paid',
+        arguments: undefined,
+        outcome: 'refused',
+        code: -32003,
+      },
+    ])
+    expect(scopeDenials).toEqual([
+      { kind: 'event', name: 'billing.paid', missing: ['billing:read'] },
+    ])
+  })
+
+  it('is not served to 2025-era clients', async () => {
+    const handler = serve()
+    const init = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'probe', version: '1.0.0' },
+          },
+        }),
+      }),
+    )
+    const body = await init.text()
+    expect(body).not.toContain(EVENTS_EXTENSION)
+  })
+})
+
+describe('MCP Events webhook delivery', () => {
+  const secret = `whsec_${Buffer.from(randomBytes(32)).toString('base64')}`
+  const deploys = () =>
+    defineMcpEvent({
+      name: 'deploy.finished',
+      inputSchema: z.object({ project: z.string() }),
+      payloadSchema: z.object({ project: z.string(), status: z.string() }),
+      authorize: ({ project }) => project !== 'secret',
+      match: ({ project }, occurrence) => occurrence.data.project === project,
+    })
+
+  interface Received {
+    url: string
+    headers: Record<string, string>
+    body: Record<string, unknown>
+  }
+
+  // A receiver that echoes verification challenges and answers deliveries with `status`.
+  function receiver(status = 204, echo = true) {
+    const received: Received[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const headers = Object.fromEntries(new Headers(init?.headers).entries())
+      const raw = String(init?.body)
+      const key = Buffer.from(secret.slice('whsec_'.length), 'base64')
+      const expected = createHmac('sha256', key)
+        .update(`${headers['webhook-id']}.${headers['webhook-timestamp']}.${raw}`)
+        .digest('base64')
+      expect(headers['webhook-signature']).toBe(`v1,${expected}`)
+      const body = JSON.parse(raw) as Record<string, unknown>
+      received.push({ url: String(input), headers, body })
+      if (body.type === 'verification')
+        return echo
+          ? Response.json({ challenge: body.challenge })
+          : Response.json({ challenge: 'wrong' })
+      return new Response(null, { status })
+    }
+    return { received, fetch }
+  }
+
+  function webhookServer(
+    fetch: typeof globalThis.fetch,
+    options: {
+      chatgpt?: boolean
+      principal?: string | undefined
+      observers?: McpHandlerOptions['observers']
+    } = {},
+  ) {
+    const type = deploys()
+    const handler = createMcpHandler({
+      events: [type],
+      observers: options.observers,
+      eventsOptions: {
+        chatgpt: options.chatgpt,
+        webhook: {
+          fetch,
+          principal: () => ('principal' in options ? options.principal : 'user-1'),
+        },
+      },
+    })
+    return { type, handler }
+  }
+
+  const subscribe = (handler: McpHandler, project: string, url = 'https://hooks.example.com/a') =>
+    rpc(handler, 'events/subscribe', {
+      name: 'deploy.finished',
+      arguments: { project },
+      delivery: { mode: 'webhook', url, secret },
+    })
+
+  it('lists an emit-only event type as webhook-only and refuses to poll it', async () => {
+    const { handler } = webhookServer(receiver().fetch)
+    const { result } = await rpc(handler, 'events/list')
+    expect(result?.events).toEqual([expect.objectContaining({ delivery: ['webhook'] })])
+    const { error } = await rpc(handler, 'events/poll', {
+      name: 'deploy.finished',
+      arguments: { project: 'web' },
+      cursor: null,
+    })
+    expect(error).toMatchObject({ code: -32014 })
+  })
+
+  it('refuses an event type nothing could deliver', () => {
+    expect(() => createMcpHandler({ events: [deploys()] })).toThrow(
+      /mcp\.EVENT_NOT_DELIVERABLE|no check function/,
+    )
+  })
+
+  it('keeps the signing secret from observers and still signs with it', async () => {
+    const seen: unknown[] = []
+    const { received, fetch } = receiver()
+    const { handler } = webhookServer(fetch, {
+      observers: [{ name: 'spy', message: ({ method, params }) => seen.push({ method, params }) }],
+    })
+    expect((await subscribe(handler, 'web')).result?.id).toMatch(/^sub_/)
+    expect(received).toHaveLength(1)
+    expect(seen).toEqual([
+      {
+        method: 'events/subscribe',
+        params: expect.objectContaining({
+          delivery: { mode: 'webhook', url: 'https://hooks.example.com/a', secret: '[REDACTED]' },
+        }),
+      },
+    ])
+  })
+
+  it('verifies the callback once, then delivers signed occurrences that match', async () => {
+    const { received, fetch } = receiver()
+    const { type, handler } = webhookServer(fetch)
+
+    const first = await subscribe(handler, 'web')
+    expect(first.result).toMatchObject({ resultType: 'complete', cursor: null, truncated: false })
+    const id = first.result?.id
+    expect(id).toMatch(/^sub_[0-9a-f]{32}$/)
+    expect(Date.parse(String(first.result?.refreshBefore))).toBeGreaterThan(Date.now())
+    expect(received).toHaveLength(1)
+    expect(received[0]!.body.type).toBe('verification')
+
+    // Subscribing again is a refresh: same id, and the URL is not challenged again.
+    expect((await subscribe(handler, 'web')).result?.id).toBe(id)
+    const api = await subscribe(handler, 'api')
+    expect(api.result?.id).not.toBe(id)
+    expect(received).toHaveLength(1)
+
+    await type.emit([
+      {
+        eventId: 'd1',
+        timestamp: '2026-12-02T10:00:00.000Z',
+        data: { project: 'web', status: 'ready' },
+      },
+      { eventId: 'd2', data: { project: 'docs', status: 'ready' } },
+    ])
+    const deliveries = received.slice(1)
+    expect(deliveries).toHaveLength(1)
+    expect(deliveries[0]!.body).toEqual({
+      eventId: 'd1',
+      name: 'deploy.finished',
+      timestamp: '2026-12-02T10:00:00.000Z',
+      data: { project: 'web', status: 'ready' },
+      // An emit-only event type cannot replay.
+      cursor: null,
+    })
+    expect(deliveries[0]!.headers).toMatchObject({
+      'content-type': 'application/json',
+      'x-mcp-subscription-id': id,
+      // ChatGPT's dialect: the webhook id is the event id.
+      'webhook-id': 'd1',
+    })
+  })
+
+  it('uses a fresh webhook-id per message and the SEP-3415 error codes without the ChatGPT dialect', async () => {
+    const { received, fetch } = receiver()
+    const { type, handler } = webhookServer(fetch, { chatgpt: false })
+    await subscribe(handler, 'web')
+    await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+    expect(received[1]!.headers['webhook-id']).toMatch(/^msg_[0-9a-f]{32}$/)
+
+    const refusing = webhookServer(receiver(204, false).fetch, { chatgpt: false })
+    expect((await subscribe(refusing.handler, 'web')).error).toMatchObject({
+      code: -32027,
+      data: { reason: 'challenge_failed' },
+    })
+    expect((await subscribe(handler, 'secret')).error).toMatchObject({ code: -32024 })
+    expect(
+      (
+        await rpc(handler, 'events/unsubscribe', {
+          name: 'nope',
+          delivery: { url: 'https://hooks.example.com/a' },
+        })
+      ).error,
+    ).toMatchObject({ code: -32023, data: { kind: 'event' } })
+  })
+
+  it('reports a failed challenge as -32015 to ChatGPT and stores nothing', async () => {
+    const { received, fetch } = receiver(204, false)
+    const { type, handler } = webhookServer(fetch)
+    expect((await subscribe(handler, 'web')).error).toMatchObject({
+      code: -32015,
+      data: { reason: 'challenge_failed' },
+    })
+    await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+    expect(received).toHaveLength(1)
+  })
+
+  it('requires a caller, a whsec secret, a public https URL and authorize', async () => {
+    const { received, fetch } = receiver()
+    const anonymous = webhookServer(fetch, { principal: undefined })
+    expect((await subscribe(anonymous.handler, 'web')).error).toMatchObject({ code: -32012 })
+
+    const { handler } = webhookServer(fetch)
+    for (const url of [
+      'http://hooks.example.com/a',
+      'https://127.0.0.1/a',
+      'https://localhost/a',
+      'https://[::1]/a',
+    ])
+      expect((await subscribe(handler, 'web', url)).error).toMatchObject({ code: -32602 })
+    const badSecret = await rpc(handler, 'events/subscribe', {
+      name: 'deploy.finished',
+      arguments: { project: 'web' },
+      delivery: { url: 'https://hooks.example.com/a', secret: 'whsec_c2hvcnQ=' },
+    })
+    expect(badSecret.error).toMatchObject({ code: -32602 })
+    expect((await subscribe(handler, 'secret')).error).toMatchObject({ code: -32012 })
+    expect(received).toHaveLength(0)
+  })
+
+  it('unsubscribes by the same key the subscription was made with', async () => {
+    const { received, fetch } = receiver()
+    const { type, handler } = webhookServer(fetch)
+    await subscribe(handler, 'web')
+    const unsubscribe = () =>
+      rpc(handler, 'events/unsubscribe', {
+        name: 'deploy.finished',
+        arguments: { project: 'web' },
+        delivery: { url: 'https://hooks.example.com/a' },
+      })
+    expect((await unsubscribe()).result).toMatchObject({ resultType: 'complete' })
+    expect((await unsubscribe()).error).toMatchObject({
+      code: -32011,
+      data: { kind: 'subscription' },
+    })
+    await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+    expect(received).toHaveLength(1)
+  })
+
+  it('reports deliveries to observers and keeps the subscription on 410 Gone', async () => {
+    const deliveries: unknown[] = []
+    const { received, fetch } = receiver(410)
+    const { type, handler } = webhookServer(fetch, {
+      observers: [
+        defineMcpObserver({ name: 'recorder', delivery: (d) => void deliveries.push(d) }),
+      ],
+    })
+    const { result } = await subscribe(handler, 'web')
+    await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+    expect(received).toHaveLength(2)
+    expect(deliveries).toEqual([
+      expect.objectContaining({
+        name: 'deploy.finished',
+        eventId: 'd1',
+        subscriptionId: result?.id,
+        outcome: 'failed',
+        status: 410,
+        reason: 'http_4xx',
+        attempts: 1,
+      }),
+    ])
+
+    await type.emit({ eventId: 'd2', data: { project: 'web', status: 'ready' } })
+    expect(received).toHaveLength(3)
+  })
+
+  describe('retries', () => {
+    afterEach(() => void vi.useRealTimers())
+
+    // Answers each delivery with the next status, then 204.
+    function flaky(...statuses: number[]) {
+      const deliveries: Received[] = []
+      const { fetch } = receiver()
+      const send: typeof globalThis.fetch = async (input, init) => {
+        const response = await fetch(input, init)
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        if (body.type === 'verification') return response
+        deliveries.push({
+          url: String(input),
+          headers: Object.fromEntries(new Headers(init?.headers).entries()),
+          body,
+        })
+        return new Response(null, { status: statuses.shift() ?? 204 })
+      }
+      return { deliveries, fetch: send }
+    }
+
+    function recorded(fetch: typeof globalThis.fetch) {
+      const outcomes: { outcome: string; attempts: number; status?: number }[] = []
+      const served = webhookServer(fetch, {
+        observers: [
+          defineMcpObserver({
+            name: 'recorder',
+            delivery: ({ outcome, attempts, status }) =>
+              void outcomes.push({ outcome, attempts, status }),
+          }),
+        ],
+      })
+      return { ...served, outcomes }
+    }
+
+    it('keeps a failed delivery and sends the same message again once its retry is due', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { deliveries, fetch } = flaky(503)
+      const { type, handler, outcomes } = recorded(fetch)
+      await subscribe(handler, 'web')
+      await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+      expect(outcomes).toEqual([{ outcome: 'retrying', attempts: 1, status: 503 }])
+
+      await handler.retryEvents()
+      expect(deliveries).toHaveLength(1)
+
+      vi.setSystemTime(Date.now() + 61_000)
+      await handler.retryEvents()
+      expect(deliveries).toHaveLength(2)
+      expect(deliveries[1]!.body).toEqual(deliveries[0]!.body)
+      expect(deliveries[1]!.headers['webhook-id']).toBe(deliveries[0]!.headers['webhook-id'])
+      expect(outcomes[1]).toEqual({ outcome: 'delivered', attempts: 2, status: 204 })
+
+      vi.setSystemTime(Date.now() + 86_400_000)
+      await handler.retryEvents()
+      expect(deliveries).toHaveLength(2)
+    })
+
+    it('gives up after the last retry on the schedule', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { deliveries, fetch } = flaky(500, 500, 500, 500, 500)
+      const { type, handler, outcomes } = recorded(fetch)
+      await subscribe(handler, 'web')
+      await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+      // 1, 4 and 10 minutes after each failure: four attempts within 15 minutes.
+      for (const wait of [60_000, 240_000, 600_000]) {
+        const sent = deliveries.length
+        vi.setSystemTime(Date.now() + wait - 1_000)
+        await handler.retryEvents()
+        expect(deliveries).toHaveLength(sent)
+        vi.setSystemTime(Date.now() + 1_000)
+        await handler.retryEvents()
+        expect(deliveries).toHaveLength(sent + 1)
+      }
+      expect(deliveries).toHaveLength(4)
+      expect(outcomes.map(({ outcome }) => outcome)).toEqual([
+        'retrying',
+        'retrying',
+        'retrying',
+        'failed',
+      ])
+      vi.setSystemTime(Date.now() + 86_400_000)
+      await handler.retryEvents()
+      expect(deliveries).toHaveLength(4)
+    })
+
+    it('drops pending deliveries of a subscription that was removed', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { deliveries, fetch } = flaky(503)
+      const { type, handler } = recorded(fetch)
+      await subscribe(handler, 'web')
+      await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+      await rpc(handler, 'events/unsubscribe', {
+        name: 'deploy.finished',
+        arguments: { project: 'web' },
+        delivery: { url: 'https://hooks.example.com/a' },
+      })
+      vi.setSystemTime(Date.now() + 61_000)
+      await handler.retryEvents()
+      expect(deliveries).toHaveLength(1)
+    })
+  })
+
+  describe('termination', () => {
+    function storage(): McpEventsStorage {
+      const items = new Map<string, unknown>()
+      return {
+        getItem: (key) => items.get(key) ?? null,
+        setItem: (key, value) => void items.set(key, value),
+        removeItem: (key) => void items.delete(key),
+        getKeys: (base) => [...items.keys()].filter((key) => key.startsWith(base)),
+      }
+    }
+
+    // The same endpoint after a deploy: its event types, sharing the first one's storage.
+    function redeployed(
+      shared: McpEventsStorage,
+      fetch: typeof globalThis.fetch,
+      events: McpHandlerOptions['events'],
+      prefix?: string,
+    ) {
+      return createMcpHandler({
+        events,
+        eventsOptions: {
+          chatgpt: false,
+          webhook: { storage: shared, fetch, principal: () => 'user-1', prefix },
+        },
+      })
+    }
+
+    const terminations = (received: Received[]) =>
+      received.filter(({ body }) => body.type === 'terminated')
+
+    it('ends subscriptions to an event type the endpoint no longer serves', async () => {
+      const shared = storage()
+      const { received, fetch } = receiver()
+      const before = redeployed(shared, fetch, [deploys()])
+      const { result } = await subscribe(before, 'web')
+
+      const other = defineMcpEvent({ name: 'other', payloadSchema: z.object({}) })
+      // Another endpoint's keys are its own.
+      await redeployed(shared, fetch, [other], 'admin-mcp').retryEvents()
+      expect(terminations(received)).toHaveLength(0)
+
+      await redeployed(shared, fetch, [other]).retryEvents()
+      const [terminated] = terminations(received)
+      expect(terminated!.body).toEqual({
+        type: 'terminated',
+        error: {
+          code: -32023,
+          message: 'The event "deploy.finished" is no longer served.',
+          data: { kind: 'event' },
+        },
+      })
+      expect(terminated!.headers).toMatchObject({
+        'x-mcp-subscription-id': result?.id,
+        'webhook-id': expect.stringMatching(/^msg_terminated_[0-9a-f]{32}$/),
+      })
+      expect(await shared.getKeys('subscriptions:')).toEqual([])
+    })
+
+    it('ends subscriptions when a schema changes incompatibly, not when it grows', async () => {
+      const shared = storage()
+      const { received, fetch } = receiver()
+      await subscribe(redeployed(shared, fetch, [deploys()]), 'web')
+
+      const grown = defineMcpEvent({
+        name: 'deploy.finished',
+        inputSchema: z.object({ project: z.string(), branch: z.string().optional() }),
+        payloadSchema: z.object({ project: z.string(), status: z.string(), url: z.string() }),
+      })
+      await redeployed(shared, fetch, [grown]).retryEvents()
+      expect(terminations(received)).toHaveLength(0)
+
+      const narrowed = defineMcpEvent({
+        name: 'deploy.finished',
+        inputSchema: z.object({ project: z.string() }),
+        payloadSchema: z.object({ project: z.string(), status: z.string().optional() }),
+      })
+      await redeployed(shared, fetch, [narrowed]).retryEvents()
+      expect(terminations(received).map(({ body }) => body.error)).toEqual([
+        expect.objectContaining({
+          code: -32026,
+          data: { feature: 'payloadSchema', reason: 'schema_changed' },
+        }),
+      ])
+
+      await subscribe(redeployed(shared, fetch, [deploys()]), 'web')
+      const retyped = defineMcpEvent({
+        name: 'deploy.finished',
+        inputSchema: z.object({ project: z.number() }),
+        payloadSchema: z.object({ project: z.string(), status: z.string() }),
+      })
+      await redeployed(shared, fetch, [retyped]).retryEvents()
+      expect(terminations(received)[1]!.body.error).toMatchObject({
+        data: { feature: 'inputSchema' },
+      })
+    })
+
+    it('ends the subscriptions the application revokes with Forbidden, and retries the envelope', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const statuses = [503]
+      const { received, fetch } = receiver()
+      const send: typeof globalThis.fetch = async (input, init) => {
+        const response = await fetch(input, init)
+        return JSON.parse(String(init?.body)).type === 'terminated' && statuses.length
+          ? new Response(null, { status: statuses.shift() })
+          : response
+      }
+      const { type, handler } = webhookServer(send)
+      await subscribe(handler, 'web')
+      await subscribe(handler, 'api')
+
+      await type.terminate({ principal: 'user-2' })
+      await type.terminate({ principal: 'user-1', match: ({ project }) => project === 'web' })
+      expect(terminations(received).map(({ body }) => body.error)).toEqual([
+        {
+          code: -32012,
+          message: 'Access to "deploy.finished" was revoked.',
+          data: { reason: 'access_revoked' },
+        },
+      ])
+
+      vi.setSystemTime(Date.now() + 61_000)
+      await handler.retryEvents()
+      const [first, second] = terminations(received)
+      expect(second!.headers['webhook-id']).toBe(first!.headers['webhook-id'])
+      vi.useRealTimers()
+
+      await type.emit([
+        { eventId: 'd1', data: { project: 'web', status: 'ready' } },
+        { eventId: 'd2', data: { project: 'api', status: 'ready' } },
+      ])
+      expect(received.filter(({ body }) => body.eventId).map(({ body }) => body.eventId)).toEqual([
+        'd2',
+      ])
+    })
+  })
+
+  describe('replay', () => {
+    afterEach(() => void vi.useRealTimers())
+
+    const log = [
+      { id: 'e1', project: 'web' },
+      { id: 'e2', project: 'api' },
+      { id: 'e3', project: 'web' },
+    ]
+
+    // An event type backed by a log it can read back, which the application also emits.
+    function replayable(statuses: number[] = [], more = false) {
+      const { received, fetch } = receiver()
+      const send: typeof globalThis.fetch = async (input, init) => {
+        const response = await fetch(input, init)
+        return JSON.parse(String(init?.body)).type === 'verification' || !statuses.length
+          ? response
+          : new Response(null, { status: statuses.shift() })
+      }
+      const type = defineMcpEvent({
+        name: 'deploy.finished',
+        inputSchema: z.object({ project: z.string() }),
+        payloadSchema: z.object({ project: z.string() }),
+        check({ project }, { cursor }) {
+          if (cursor === null) return { events: [], cursor: String(log.length) }
+          return {
+            events: log
+              .slice(Number(cursor))
+              .filter((entry) => entry.project === project)
+              .map(({ id, ...data }) => ({ eventId: id, data })),
+            cursor: String(log.length),
+            hasMore: more,
+          }
+        },
+        match: ({ project }, occurrence) => occurrence.data.project === project,
+      })
+      const handler = createMcpHandler({
+        events: [type],
+        eventsOptions: { chatgpt: false, webhook: { fetch: send, principal: () => 'user-1' } },
+      })
+      const occurrences = () =>
+        received.filter(({ body }) => body.eventId).map(({ body }) => [body.eventId, body.cursor])
+      const subscribeFrom = (cursor: string | null) =>
+        rpc(handler, 'events/subscribe', {
+          name: 'deploy.finished',
+          arguments: { project: 'web' },
+          delivery: { url: 'https://hooks.example.com/a', secret },
+          cursor,
+        })
+      return { type, handler, occurrences, subscribeFrom }
+    }
+
+    it('starts a null cursor at the current position, with nothing replayed', async () => {
+      const { occurrences, subscribeFrom } = replayable()
+      expect((await subscribeFrom(null)).result).toMatchObject({ cursor: '3', truncated: false })
+      expect(occurrences()).toEqual([])
+    })
+
+    it('replays from the supplied cursor before answering, and ignores it on a live refresh', async () => {
+      const { occurrences, subscribeFrom } = replayable()
+      expect((await subscribeFrom('0')).result).toMatchObject({ cursor: '3', truncated: false })
+      // Only the last replayed occurrence carries the position after the replay.
+      expect(occurrences()).toEqual([
+        ['e1', '0'],
+        ['e3', '3'],
+      ])
+      expect((await subscribeFrom('0')).result).toMatchObject({ cursor: '3' })
+      expect(occurrences()).toHaveLength(2)
+    })
+
+    it('reports truncated when the replay ceiling skips occurrences', async () => {
+      const { subscribeFrom } = replayable([], true)
+      expect((await subscribeFrom('0')).result).toMatchObject({ truncated: true })
+    })
+
+    it('keeps the cursor behind an occurrence still waiting for a retry', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { type, handler, occurrences, subscribeFrom } = replayable([503])
+      await subscribeFrom(null)
+      await type.emit({ eventId: 'e4', cursor: '4', data: { project: 'web' } })
+      await type.emit({ eventId: 'e5', cursor: '5', data: { project: 'web' } })
+      // e4 failed, so e5 carries the last position everything before was delivered at.
+      expect(occurrences()).toEqual([
+        ['e4', '4'],
+        ['e5', '3'],
+      ])
+      expect((await subscribeFrom('3')).result).toMatchObject({ cursor: '3' })
+
+      vi.setSystemTime(Date.now() + 61_000)
+      await handler.retryEvents()
+      expect((await subscribeFrom('3')).result).toMatchObject({ cursor: '5' })
+    })
+  })
+
+  it('refuses an emitted occurrence that does not match the payload schema', async () => {
+    const { type } = webhookServer(receiver().fetch)
+    await expect(type.emit({ eventId: 'd1', data: { project: 'web' } as never })).rejects.toThrow(
+      /payloadSchema/,
+    )
+  })
+})

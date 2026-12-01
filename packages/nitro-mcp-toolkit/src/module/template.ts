@@ -23,8 +23,13 @@ const FROM_FILE = `const fromFile = (definition, { name, title, ...source }) => 
 })`
 
 function entry(definition: DiscoveredDefinition, index: number): string {
-  const { name, title, file, group } = definition
-  const source = { name, title, file, ...(group ? { group } : {}) }
+  const { dir, name, title, file, group } = definition
+  // Event types name themselves: `ticket.updated` is not something a filename says.
+  const source = {
+    ...(dir === 'events' ? {} : { name, title }),
+    file,
+    ...(group ? { group } : {}),
+  }
 
   return `  fromFile(_${index}, ${JSON.stringify(source)}),`
 }
@@ -90,6 +95,8 @@ export interface HandlerWiring {
   configPath?: string
   /** The endpoint route, which an index file's OAuth `resource` defaults to. */
   route?: string
+  /** The endpoint slug, which prefixes an index file's webhook storage keys. */
+  slug?: string
   oauthMetadataPath?: string
   extraPlugins?: readonly string[]
   nitro2?: boolean
@@ -123,6 +130,7 @@ export function renderHandler(
     authPath,
     configPath,
     route,
+    slug,
     oauthMetadataPath,
     nitro2,
     extraPlugins = [],
@@ -141,6 +149,10 @@ export function renderHandler(
   if (configPath && server.tracing)
     options.push(
       `  tracing: server.tracing === false ? false : { ...${JSON.stringify(server.tracing)}, ...server.tracing },`,
+    )
+  if (configPath && slug)
+    options.push(
+      `  ...(server.eventsOptions?.webhook ? { eventsOptions: { ...server.eventsOptions, webhook: { prefix: ${JSON.stringify(slug)}, ...(server.eventsOptions.webhook === true ? {} : server.eventsOptions.webhook) } } } : {}),`,
     )
   // Plain index options default `resource` to the route; a prepared server already has one.
   if (configPath && route && !oauth)
@@ -173,7 +185,7 @@ export function renderHandler(
     ...(engine ? [`import { createMcpHandler } from 'nitro-mcp-toolkit/engines/sdk'`] : []),
     ...(evlog ? [`import { evlog } from 'nitro-mcp-toolkit/evlog'`] : []),
     ...(feedback ? [`import { feedback } from 'nitro-mcp-toolkit/feedback'`] : []),
-    `import { prompts, resources, tools } from ${JSON.stringify(registryId)}`,
+    `import { events, prompts, resources, tools } from ${JSON.stringify(registryId)}`,
   ]
 
   const selectedPlugins = [
@@ -205,10 +217,26 @@ export function renderHandler(
 ${imports.join('\n')}
 
 ${runtimeConfig}const handler = createMcpHandler({
-${[...options, ...extensions, '  tools,', '  resources,', '  prompts,'].join('\n')}
+${[...options, ...extensions, '  tools,', '  resources,', '  prompts,', '  events,'].join('\n')}
 }${setup})
 ${resourceCheck}
 export default handler
+`
+}
+
+/** The scheduled task that retries an endpoint's failed webhook deliveries. */
+export function renderEventsRetryTask(handlerId: string, name: string, nitro2: boolean): string {
+  return `${BANNER}
+import { defineTask } from ${nitro2 ? "'nitropack/runtime'" : "'nitro/task'"}
+import handler from ${JSON.stringify(handlerId)}
+
+export default defineTask({
+  meta: { name: ${JSON.stringify(name)} },
+  async run() {
+    await handler.retryEvents()
+    return { result: 'ok' }
+  },
+})
 `
 }
 

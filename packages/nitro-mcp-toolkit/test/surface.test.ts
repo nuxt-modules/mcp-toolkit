@@ -10,6 +10,7 @@ describe('public exports', () => {
   it('exposes the runtime entry', () => {
     expect(Object.keys(runtime).sort()).toMatchInlineSnapshot(`
       [
+        "EVENTS_EXTENSION",
         "MODERN_PROTOCOL_VERSION",
         "TASKS_EXTENSION",
         "audioResult",
@@ -20,6 +21,7 @@ describe('public exports', () => {
         "createMcpOAuth",
         "defineMcpAuth",
         "defineMcpEngine",
+        "defineMcpEvent",
         "defineMcpExtension",
         "defineMcpExtensions",
         "defineMcpObserver",

@@ -10,6 +10,7 @@ import type {
   McpRequestInfo,
 } from './observe.ts'
 import type { McpToolCall } from './tool.ts'
+import type { McpEventDelivery } from './webhook.ts'
 
 /** The flat hooks `mcpHooksObserver` calls, as Nitro declares them. */
 export interface McpHooks {
@@ -26,6 +27,7 @@ export interface McpHooks {
   'mcp:auth': (decision: McpAuthDecision) => void | Promise<void>
   'mcp:tool:called': (call: McpToolCall) => void | Promise<void>
   'mcp:feedback': (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
+  'mcp:event:delivery': (delivery: McpEventDelivery) => void | Promise<void>
 }
 
 interface HookCaller {
@@ -73,5 +75,6 @@ export function mcpHooksObserver(hooks: HookCaller): McpObserver {
     feedback: async (report, event) => {
       await hooks.callHook('mcp:feedback', report, event)
     },
+    delivery: (delivery) => void hooks.callHook('mcp:event:delivery', delivery),
   }
 }

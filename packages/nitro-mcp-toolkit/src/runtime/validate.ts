@@ -1,7 +1,7 @@
 import { configError } from './errors.ts'
 import type { McpDefinition, McpDefinitionSummary, McpIdentity, McpResource } from './definition.ts'
 
-const KINDS = { tool: 'Tools', resource: 'Resources', prompt: 'Prompts' } as const
+const KINDS = { tool: 'Tools', resource: 'Resources', prompt: 'Prompts', event: 'Events' } as const
 
 /** A definition paired with the name and title it will be registered under. */
 export interface McpRegistration {
