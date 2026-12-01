@@ -72,6 +72,6 @@ See [elicitation](https://mcp-toolkit.nuxt.dev/1.x/core/tools/elicitation) for a
 
 ## Enable legacy protocol sessions when needed
 
-`mcp.session: true` enables the shared engine's legacy session handling. `session: { maxSessions: 1000 }` bounds its session count. It does not create a durable user store or change modern requests into session-based requests. Without sessions, legacy `notifications/cancelled` messages are acknowledged and ignored, and a batch containing one is refused with HTTP 400; requests still cancel when their response stream closes.
+`mcp.session: true` enables the shared engine's legacy session handling. `session: { maxSessions: 1000 }` bounds its session count; `session: true` applies that same limit of 1000. Sessions never expire: an abandoned session holds its slot until the client sends `DELETE` or the server restarts, so enable them only behind authentication. It does not create a durable user store or change modern requests into session-based requests. Without sessions, legacy `notifications/cancelled` messages are acknowledged and ignored, and a batch containing one is refused with HTTP 400; requests still cancel when their response stream closes.
 
 Test the intended legacy client and deployment topology. Keep application state independent of whether a transport session is present.

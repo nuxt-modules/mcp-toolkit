@@ -134,6 +134,52 @@ describe('request cancellation', () => {
     expect(response.status).toBe(401)
   })
 
+  it('refuses an unauthenticated caller before reading its body, with limits off', async () => {
+    const { handler } = slowEndpoint({ limits: false })
+    // A body that never ends: reading it before authentication would hang.
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('[{"jsonrpc":"2.0",'))
+      },
+    })
+    const response = handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body,
+        duplex: 'half',
+      }),
+    )
+    const settled = await Promise.race([
+      response.then((answer) => answer.status),
+      new Promise((resolve) => setTimeout(resolve, 1000, 'still reading')),
+    ])
+    expect(settled).toBe(401)
+  })
+
+  it.skipIf(onSdk)('caps the legacy sessions that session: true keeps', async () => {
+    const { handler } = slowEndpoint({ session: true })
+    const initialize = async (id: number) => {
+      const response = await post(handler, 'alice', {
+        jsonrpc: '2.0',
+        id,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'alice', version: '1.0.0' },
+        },
+      })
+      return { session: response.headers.get('mcp-session-id'), text: await response.text() }
+    }
+    const opened = await Promise.all(Array.from({ length: 1000 }, (_, id) => initialize(id)))
+    expect(opened.every(({ session }) => session)).toBe(true)
+
+    const refused = await initialize(1000)
+    expect(refused.session).toBeNull()
+    expect(refused.text).toContain('Too many active sessions')
+  })
+
   it.skipIf(onSdk)('lets a legacy client cancel its own request within its session', async () => {
     const { handler, running, finish } = slowEndpoint({ session: true })
     const initialized = await post(handler, 'alice', {

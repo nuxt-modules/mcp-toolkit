@@ -2,8 +2,8 @@ import { assertBodySize } from 'h3'
 import type { H3Event } from 'h3'
 
 const CANCELLATION_METHODS = new Set(['notifications/cancelled', 'notifications/canceled'])
-// h3-mcp 0.2.0's default request body limit.
-const ENGINE_MAX_BODY_SIZE = 4 * 1024 * 1024
+/** h3-mcp 0.2.0's default request body limit. @internal */
+export const ENGINE_MAX_BODY_SIZE = 4 * 1024 * 1024
 
 /**
  * h3-mcp 0.2.0 keys in-flight requests by legacy session and JSON-RPC id only.
@@ -29,6 +29,14 @@ export function engineBodyLimit(
   return limits?.maxBodySize ?? ENGINE_MAX_BODY_SIZE
 }
 
+/** h3-mcp 0.2.0's default legacy batch limit, which both engines apply. @internal */
+export function engineBatchLimit(
+  limits: false | { maxBatchSize?: number | false } | undefined,
+): number | undefined {
+  if (limits === false || limits?.maxBatchSize === false) return undefined
+  return limits?.maxBatchSize ?? 50
+}
+
 function isCancellation(message: unknown): boolean {
   return (
     typeof message === 'object' &&
@@ -46,16 +54,16 @@ function isCancellation(message: unknown): boolean {
  * @internal
  */
 export function peekBody(event: H3Event, maxBodySize: number | undefined): Promise<unknown> {
-  let body = peeked.get(event)
-  if (!body) {
-    body = readCopy(event, maxBodySize)
-    peeked.set(event, body)
-  }
+  const cached = peeked.get(event)
+  if (cached && cached.maxBodySize === maxBodySize) return cached.body
+  const body = readCopy(event, maxBodySize)
+  peeked.set(event, { maxBodySize, body })
   return body
 }
 
-// Tracing and the cancellation guard both read the body; parse it once.
-const peeked = new WeakMap<H3Event, Promise<unknown>>()
+// Tracing and the cancellation guard both read the body; parse it once when
+// they read it under the same limit.
+const peeked = new WeakMap<H3Event, { maxBodySize: number | undefined; body: Promise<unknown> }>()
 
 async function readCopy(event: H3Event, maxBodySize: number | undefined): Promise<unknown> {
   // Limit a copy: h3 wraps `req` in place, and the engine wrapping it again fails.

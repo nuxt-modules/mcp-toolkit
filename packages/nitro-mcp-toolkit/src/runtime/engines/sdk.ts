@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MAX_REQUEST_BODY_SIZE,
   InMemoryServerEventBus,
   ProtocolError,
   ProtocolErrorCode,
@@ -7,9 +8,11 @@ import {
   UriTemplate,
   createMcpHandler as createSdkHandler,
 } from '@modelcontextprotocol/server'
+import { engineBatchLimit, peekBody } from '../cancellation.ts'
 import { McpError, asProtocolError, protocolData } from '../errors.ts'
 import { serveWithEngine } from '../handler.ts'
 import { describeIssues, validate } from '../schema.ts'
+import { onClose } from '../stream.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { ServerContext } from '@modelcontextprotocol/server'
@@ -20,6 +23,16 @@ import type { McpHandler, McpHandlerOptions } from '../handler.ts'
 import type { McpCatalogPrompt, McpCatalogResourceTemplate } from '../definition.ts'
 
 type JsonObject = Record<string, unknown>
+
+// The SDK's own per-handler default.
+const MAX_SUBSCRIPTIONS = 1024
+
+function tooManyCalls(): Response {
+  return new Response(JSON.stringify({ error: 'Too many calls in batch' }), {
+    status: 413,
+    headers: { 'content-type': 'application/json' },
+  })
+}
 type Standard = StandardTypedV1 & {
   '~standard': {
     jsonSchema?: {
@@ -345,13 +358,18 @@ export const sdkEngine: McpEngine<never> = {
     // One bus for every request, so `subscriptions/listen` streams opened by
     // one request receive what any other publishes.
     const bus = new InMemoryServerEventBus()
+    const bodyLimit =
+      limits && typeof limits.maxBodySize === 'number' ? limits.maxBodySize : undefined
     const options = {
       legacy: era === 'modern' ? ('reject' as const) : ('stateless' as const),
       bus,
-      ...(limits && typeof limits.maxBodySize === 'number'
-        ? { maxRequestBodySize: limits.maxBodySize }
-        : {}),
+      ...(bodyLimit !== undefined ? { maxRequestBodySize: bodyLimit } : {}),
     }
+    // The SDK takes no batch limit, so the toolkit applies h3-mcp's.
+    const batchLimit = engineBatchLimit(limits)
+    // The SDK counts subscriptions per handler, and each request gets its own;
+    // this counts them for the endpoint and tells the SDK to refuse when full.
+    let listening = 0
 
     return {
       notify: {
@@ -366,16 +384,41 @@ export const sdkEngine: McpEngine<never> = {
       async handle(event) {
         const refused = await gate(event)
         if (refused) return refused
+        if (batchLimit !== undefined && event.req.method === 'POST') {
+          const body = await peekBody(event, bodyLimit ?? DEFAULT_MAX_REQUEST_BODY_SIZE)
+          if (Array.isArray(body) && body.length > batchLimit) return tooManyCalls()
+        }
+        // The SDK rejects a modern request whose `Mcp-Method` header disagrees with its body.
+        const listen = event.req.headers.get('mcp-method') === 'subscriptions/listen'
+        const admitted = listen && listening < MAX_SUBSCRIPTIONS
+        if (admitted) listening++
+        const release = () => {
+          if (admitted) listening--
+        }
         // Created per request so the factory reaches this event: the legacy
         // leg hands the factory a rebuilt `Request`, not the one passed in.
-        const response = await createSdkHandler(({ era }) => build(event, era), options).fetch(
-          event.req,
-        )
+        let response: Response
+        try {
+          response = await createSdkHandler(
+            ({ era }) => build(event, era),
+            listen && !admitted ? { ...options, maxSubscriptions: 0 } : options,
+          ).fetch(event.req)
+        } catch (error) {
+          release()
+          throw error
+        }
         // h3-mcp answers a modern JSON error with the status it carries; the
         // SDK answers every JSON-RPC error with 200. Streams keep theirs.
+        if (response.body && response.headers.get('content-type')?.startsWith('text/event-stream'))
+          return admitted
+            ? new Response(onClose(response.body, release), {
+                status: response.status,
+                headers: response.headers,
+              })
+            : response
+        release()
         const status = refusals.get(event)
-        if (!status || response.headers.get('content-type')?.startsWith('text/event-stream'))
-          return response
+        if (!status) return response
         return new Response(response.body, { status, headers: response.headers })
       },
     }

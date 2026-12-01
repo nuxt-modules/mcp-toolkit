@@ -7,10 +7,11 @@ import {
   findCancellation,
 } from '../cancellation.ts'
 import { asProtocolError, protocolData } from '../errors.ts'
+import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { HandlerOptions, PluginOptions, Subscription } from 'h3-mcp'
 import type { McpNotifier } from '../context.ts'
-import type { McpEngine } from '../engine.ts'
+import type { McpEngine, McpEngineSpec } from '../engine.ts'
 import type { McpCatalog, McpCatalogTool } from '../definition.ts'
 
 type EngineTool = NonNullable<HandlerOptions['tools']>[number]
@@ -76,6 +77,15 @@ function toEngine(catalog: McpCatalog) {
   }
 }
 
+const DEFAULT_MAX_SESSIONS = 1000
+
+/** h3-mcp 0.2.0 never expires a session and caps them only when told to. */
+function withSessionLimit(session: McpEngineSpec['session']): McpEngineSpec['session'] {
+  if (session === true) return { maxSessions: DEFAULT_MAX_SESSIONS }
+  if (!session || session.enabled === false || session.maxSessions !== undefined) return session
+  return { ...session, maxSessions: DEFAULT_MAX_SESSIONS }
+}
+
 function createNotifier() {
   const listeners = new Set<Subscription>()
   const each = (send: (subscription: Subscription) => Promise<void>) => () => {
@@ -130,11 +140,21 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
       return lastTools
     }
 
+    const guardCancellation = exposesCancellation(era, session)
+    const bodyLimit = engineBodyLimit(limits)
+    // The guard reads the body, so origin and auth must refuse a caller first,
+    // and only once: h3-mcp then serves the admitted request without them.
+    const admitted = { ...server, origin: false as const }
+    const guard = guardCancellation
+      ? { admit: createGate({ origin, auth }), acknowledge: defineMcpHandler(admitted) }
+      : undefined
+    const sessions = withSessionLimit(session)
+
     const handler = defineMcpHandler(
       (event) => ({
-        ...shared,
+        ...(guard ? admitted : shared),
         era,
-        session,
+        session: sessions,
         limits,
         tools: tools(event),
         resources: engine.resources,
@@ -145,19 +165,19 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
       plugins,
     )
 
-    const guardCancellation = exposesCancellation(era, session)
-    const bodyLimit = engineBodyLimit(limits)
-
     return {
       notify,
       gate: async (event) => toResponse(await gate(event), event),
       async handle(event) {
-        if (guardCancellation && event.req.method === 'POST') {
-          // The gate authenticates the caller and acknowledges the notification
-          // without holding anyone's in-flight request.
-          const cancellation = await findCancellation(event, bodyLimit)
-          if (cancellation === 'batch') return batchedCancellationResponse()
-          if (cancellation) return toResponse(await gate(event), event)
+        if (guard) {
+          const refused = await guard.admit(event)
+          if (refused) return refused
+          if (event.req.method === 'POST') {
+            const cancellation = await findCancellation(event, bodyLimit)
+            if (cancellation === 'batch') return batchedCancellationResponse()
+            // Acknowledged without reaching anyone's in-flight request.
+            if (cancellation) return toResponse(await guard.acknowledge(event), event)
+          }
         }
         return toResponse(await handler(event), event)
       },

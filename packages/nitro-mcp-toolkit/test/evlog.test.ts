@@ -143,6 +143,34 @@ describe('evlog()', () => {
     expect(JSON.stringify(event)).not.toContain('hunter2')
   })
 
+  it.for([
+    ['a plain object', {}],
+    [
+      'an outputSchema object',
+      { outputSchema: z.object({ user: z.string(), password: z.string() }) },
+    ],
+  ] as const)('redacts fields of %s inside the result text it captures', async ([, schema]) => {
+    const account = defineMcpTool({
+      name: 'account',
+      ...schema,
+      handler: () => ({ user: 'ada', password: 'leak-marker-7f3' }),
+    })
+    const { client, operationEvent } = await standalone(
+      { tools: [account] },
+      { redact: { paths: ['**.password'], builtins: false }, result: true },
+    )
+    await using _client = client
+
+    const result = await client.callTool({ name: 'account' })
+
+    // The client still receives the value; only the captured copy is redacted.
+    expect(JSON.stringify(result)).toContain('leak-marker-7f3')
+    await expect.poll(operationEvent).toBeDefined()
+    const captured = operationEvent()!.gen_ai as { tool: { call: { result: string } } }
+    expect(captured.tool.call.result).toContain('ada')
+    expect(JSON.stringify(operationEvent())).not.toContain('leak-marker-7f3')
+  })
+
   it('reports a missing scope as a warning with the scopes involved', async () => {
     const { client, operationEvent } = await standalone(
       {

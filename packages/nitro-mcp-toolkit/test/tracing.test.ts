@@ -262,6 +262,56 @@ describe('built-in tracing', () => {
     expect(read.attributes['mcp.resource.uri']).toBe('docs://pages/intro')
   })
 
+  describe('legacy batches', () => {
+    const cancel = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }
+    const ping = { jsonrpc: '2.0', method: 'notifications/initialized' }
+
+    function postBatch(options: McpHandlerOptions, batch: unknown[], token?: string) {
+      const handler = createMcpHandler({
+        name: 'traced',
+        auth: { schemes: ['bearer'], tokens: ['valid-token'] },
+        tools: [add],
+        ...options,
+      })
+      return handler.fetch(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(batch),
+        }),
+      )
+    }
+
+    it('records nothing for a batch from a caller that fails authentication', async () => {
+      const response = await postBatch({}, [cancel, ...Array.from({ length: 40 }, () => ping)])
+      expect(response.status).toBe(401)
+      expect(await spans()).toEqual([])
+    })
+
+    it('records nothing for a batch over the engine batch limit', async () => {
+      const response = await postBatch(
+        { limits: { maxBatchSize: 2 } },
+        Array.from({ length: 5 }, () => ping),
+        'valid-token',
+      )
+      expect(response.status).toBe(413)
+      expect(await spans()).toEqual([])
+    })
+
+    it.skipIf(onSdk)('marks notifications in a refused batch as failed', async () => {
+      const response = await postBatch({}, [cancel, ping], 'valid-token')
+      expect(response.status).toBe(400)
+      const recorded = await spans()
+      expect(recorded).toHaveLength(2)
+      for (const span of recorded)
+        expect(span.attributes['vercel.rpc.outcome']).toBe('request_error')
+    })
+  })
+
   it('records nothing when turned off', async () => {
     await using client = await serve({ tools: [add], tracing: false })
     await client.callTool({ name: 'add', arguments: { a: 1, b: 1 } })
