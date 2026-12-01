@@ -30,7 +30,6 @@
     "minimark": "^1.0.0",
     "motion-v": "^2.9.0",
     "nuxt": "^4.6.4",
-    "nuxt-studio": "^1.8.0",
     "shaders": "^4.0.6"
   },
   "devDependencies": {
