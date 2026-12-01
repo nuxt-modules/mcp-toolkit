@@ -1,4 +1,5 @@
 import type { McpShaderHandle, McpShaderOptions } from './mcp-shader'
+import { heroCanvasSize, runHeroLoop } from './mcp-shader'
 
 const STATIC_TIME = 4.6
 
@@ -103,57 +104,67 @@ vec2 mcpLocal(vec2 s, float aspect) {
   return (s - center) / scale + vec2(12.0, 12.0);
 }
 
+const vec2 PTS[56] = vec2[56](
+  vec2(1.85, 11.19), vec2(11.48, 1.75), vec2(12.00, 1.33),
+  vec2(12.59, 1.03), vec2(13.23, 0.84), vec2(13.90, 0.78),
+  vec2(14.56, 0.85), vec2(15.19, 1.04), vec2(15.78, 1.35),
+  vec2(16.30, 1.77), vec2(16.73, 2.28), vec2(17.05, 2.86),
+  vec2(17.25, 3.49), vec2(17.33, 4.15), vec2(17.28, 4.82),
+  vec2(17.10, 5.46), vec2(16.81, 6.06), vec2(16.40, 6.58),
+  vec2(9.02, 13.60),
+  vec2(16.44, 1.92), vec2(17.45, 3.04), vec2(18.55, 4.15),
+  vec2(19.75, 5.25), vec2(21.10, 6.47), vec2(21.46, 6.87),
+  vec2(21.75, 7.32), vec2(21.97, 7.80), vec2(22.10, 8.32),
+  vec2(22.15, 8.85), vec2(22.11, 9.38), vec2(21.99, 9.90),
+  vec2(21.78, 10.39), vec2(21.50, 10.85), vec2(21.15, 11.25),
+  vec2(12.45, 19.78), vec2(12.55, 20.90), vec2(14.23, 23.11),
+  vec2(13.88, 4.11), vec2(6.77, 11.09), vec2(6.35, 11.59),
+  vec2(6.03, 12.16), vec2(5.84, 12.79), vec2(5.77, 13.44),
+  vec2(5.83, 14.09), vec2(6.02, 14.72), vec2(6.33, 15.30),
+  vec2(6.75, 15.80), vec2(7.27, 16.21), vec2(7.85, 16.51),
+  vec2(8.48, 16.69), vec2(9.13, 16.74), vec2(9.78, 16.66),
+  vec2(10.40, 16.46), vec2(10.97, 16.13), vec2(11.47, 15.70),
+  vec2(18.70, 8.84)
+);
+
 vec2 mcpField(vec2 s, float aspect) {
   vec2 g = mcpLocal(s, aspect);
-  vec2 pts[56];
-  pts[0] = vec2(1.85, 11.19); pts[1] = vec2(11.48, 1.75); pts[2] = vec2(12.00, 1.33);
-  pts[3] = vec2(12.59, 1.03); pts[4] = vec2(13.23, 0.84); pts[5] = vec2(13.90, 0.78);
-  pts[6] = vec2(14.56, 0.85); pts[7] = vec2(15.19, 1.04); pts[8] = vec2(15.78, 1.35);
-  pts[9] = vec2(16.30, 1.77); pts[10] = vec2(16.73, 2.28); pts[11] = vec2(17.05, 2.86);
-  pts[12] = vec2(17.25, 3.49); pts[13] = vec2(17.33, 4.15); pts[14] = vec2(17.28, 4.82);
-  pts[15] = vec2(17.10, 5.46); pts[16] = vec2(16.81, 6.06); pts[17] = vec2(16.40, 6.58);
-  pts[18] = vec2(9.02, 13.60);
-  pts[19] = vec2(16.44, 1.92); pts[20] = vec2(17.45, 3.04); pts[21] = vec2(18.55, 4.15);
-  pts[22] = vec2(19.75, 5.25); pts[23] = vec2(21.10, 6.47); pts[24] = vec2(21.46, 6.87);
-  pts[25] = vec2(21.75, 7.32); pts[26] = vec2(21.97, 7.80); pts[27] = vec2(22.10, 8.32);
-  pts[28] = vec2(22.15, 8.85); pts[29] = vec2(22.11, 9.38); pts[30] = vec2(21.99, 9.90);
-  pts[31] = vec2(21.78, 10.39); pts[32] = vec2(21.50, 10.85); pts[33] = vec2(21.15, 11.25);
-  pts[34] = vec2(12.45, 19.78); pts[35] = vec2(12.55, 20.90); pts[36] = vec2(14.23, 23.11);
-  pts[37] = vec2(13.88, 4.11); pts[38] = vec2(6.77, 11.09); pts[39] = vec2(6.35, 11.59);
-  pts[40] = vec2(6.03, 12.16); pts[41] = vec2(5.84, 12.79); pts[42] = vec2(5.77, 13.44);
-  pts[43] = vec2(5.83, 14.09); pts[44] = vec2(6.02, 14.72); pts[45] = vec2(6.33, 15.30);
-  pts[46] = vec2(6.75, 15.80); pts[47] = vec2(7.27, 16.21); pts[48] = vec2(7.85, 16.51);
-  pts[49] = vec2(8.48, 16.69); pts[50] = vec2(9.13, 16.74); pts[51] = vec2(9.78, 16.66);
-  pts[52] = vec2(10.40, 16.46); pts[53] = vec2(10.97, 16.13); pts[54] = vec2(11.47, 15.70);
-  pts[55] = vec2(18.70, 8.84);
 
   float best = 1e9;
-  float sNum = 0.0;
-  float sDen = 0.0;
-  float cum = 0.0;
   for (int i = 0; i < 55; i++) {
-    if (i == 18) {
-      cum = 19.017;
-      continue;
-    }
-    if (i == 36) continue;
-    vec2 a = pts[i];
-    vec2 b = pts[i + 1];
-    vec2 ab = b - a;
-    float len = length(ab);
+    if (i == 18 || i == 36) continue;
+    vec2 a = PTS[i];
+    vec2 ab = PTS[i + 1] - a;
     float h = clamp(dot(g - a, ab) / dot(ab, ab), 0.0, 1.0);
-    float segD = length(g - a - ab * h);
-    float segS = (cum + h * len) / 77.374;
-    if (segD < best) {
-      best = segD;
-    }
-    float w = exp(-segD * segD * 14.0);
-    sNum += w * segS;
-    sDen += w;
-    cum += len;
+    vec2 v = g - a - ab * h;
+    best = min(best, dot(v, v));
   }
-  float bestS = sNum / max(sDen, 1e-6);
-  return vec2((best - 0.85) * (0.46 / 24.0), bestS);
+  float dist = sqrt(best);
+
+  float bestS = 0.0;
+  if (dist < 1.2) {
+    float sNum = 0.0;
+    float sDen = 0.0;
+    float cum = 0.0;
+    for (int i = 0; i < 55; i++) {
+      if (i == 18) {
+        cum = 19.017;
+        continue;
+      }
+      if (i == 36) continue;
+      vec2 a = PTS[i];
+      vec2 ab = PTS[i + 1] - a;
+      float len = length(ab);
+      float h = clamp(dot(g - a, ab) / dot(ab, ab), 0.0, 1.0);
+      vec2 v = g - a - ab * h;
+      float w = exp(-dot(v, v) * 14.0);
+      sNum += w * (cum + h * len) / 77.374;
+      sDen += w;
+      cum += len;
+    }
+    bestS = sNum / max(sDen, 1e-6);
+  }
+  return vec2((dist - 0.85) * (0.46 / 24.0), bestS);
 }
 
 float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
@@ -164,8 +175,13 @@ float hashNoise(vec2 p) {
 }
 
 void main() {
-  float t = u_time * 0.65;
   vec2 uv = vUv;
+  if (uv.x <= 0.24) {
+    fragColor = vec4(0.0);
+    return;
+  }
+
+  float t = u_time * 0.65;
   vec2 screen = vec2((uv.x - 0.5) * u_aspect, uv.y - 0.5);
 
   vec2 mcp = mcpField(screen, u_aspect);
@@ -185,45 +201,50 @@ void main() {
   vec2 m = rot * vec2((u_mouse.x - 0.5) * u_aspect, u_mouse.y - 0.5);
   vec2 d = base - m;
   float heat = u_mouseStrength * exp(-(d.x * d.x * 2.0 + d.y * d.y * 6.0));
-  p.y += heat * 0.012 * fbmSimplex3d(vec3(base.x * 6.0, base.y * 8.0, t * 2.5));
-
-  float e = 0.0;
-  e += 1.00 * streamLayer(p, t, 3.0, 1.0, 11.0, 160.0);
-  e += 0.65 * streamLayer(p, t, 5.2, 1.7, 29.0, 260.0);
-  e += 0.45 * streamLayer(p, t, 8.5, 2.7, 47.0, 420.0);
-  e *= 1.0 + 1.5 * heat;
+  if (heat > 0.001) {
+    p.y += heat * 0.012 * fbmSimplex3d(vec3(base.x * 6.0, base.y * 8.0, t * 2.5));
+  }
 
   float leading = smoothstep(0.08, -0.05, q.x);
-  float throb = 0.7 + 0.6 * fbmSimplex3d(vec3(-t * 1.7, screen.y * 3.0, 5.0));
-  float impact = leading * exp(-max(od, 0.0) * 18.0) * throb;
+  float near = leading * exp(-max(od, 0.0) * 18.0);
+  float throb = 1.0;
+  if (near > 0.0005 || od < 0.004) {
+    throb = 0.7 + 0.6 * fbmSimplex3d(vec3(-t * 1.7, screen.y * 3.0, 5.0));
+  }
+  float impact = near * throb;
   float pileUp = leading * exp(-max(od, 0.0) * 6.5);
   float shadow = 0.55 * smoothstep(-0.04, 0.10, q.x) * exp(-max(q.x, 0.0) * 2.2)
     * exp(-(q.y * q.y) / 0.017);
 
   float carve = smoothstep(-0.002, 0.004, od);
+  float e = 0.0;
+  if (carve > 0.0) {
+    e += 1.00 * streamLayer(p, t, 3.0, 1.0, 11.0, 160.0);
+    e += 0.65 * streamLayer(p, t, 5.2, 1.7, 29.0, 260.0);
+    e += 0.45 * streamLayer(p, t, 8.5, 2.7, 47.0, 420.0);
+  }
+  e *= 1.0 + 1.5 * heat;
   e *= carve;
   e *= 1.0 + 2.2 * impact + 0.6 * pileUp;
   e *= 1.0 - shadow;
 
-  float env = exp(-pow(base.y - bc.y, 2.0) * 9.0);
+  float dy = base.y - bc.y;
+  float env = exp(-dy * dy * 9.0);
   float glow = e * env;
 
   float ambient = 0.5 + 0.5 * fbmSimplex3d(vec3(p.x * 0.5, p.y * 1.2, t * 0.05 + 3.0));
   glow += (0.03 + 0.06 * ambient) * env * mix(0.45, 1.0, u_theme) * carve;
   glow += (0.5 * impact + 0.1 * pileUp) * carve;
 
-  float rampT = clamp((uv.x - 0.24) * 1.4 + heat * 0.3, 0.0, 1.0);
-  vec3 col = ramp(rampT, u_theme);
-  col = mix(col, vec3(1.0), (smoothstep(1.1, 2.1, e) * 0.55 + impact * 0.3) * u_theme);
-
   float edge = smoothstep(0.24, 0.54, uv.x) * smoothstep(1.0, 0.88, uv.x)
     * smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.78, uv.y);
 
+  float pk = (mcp.y - fract(t * 0.25)) * 7.0;
+  float packet = exp(-pk * pk);
+
   if (u_theme < 0.5) {
-    float cellPx = max(2.0, floor(u_res.y / 260.0 + 0.5));
-    vec2 cellId = floor(floor(uv * u_res) / cellPx);
+    vec2 cellId = floor(uv * u_res);
     float stream = smoothstep(0.06, 1.0, clamp(glow, 0.0, 1.0) * edge * u_fade) * 0.62;
-    float packet = exp(-pow((mcp.y - fract(t * 0.25)) * 7.0, 2.0));
     float body = smoothstep(0.006, -0.006, od);
     float v = clamp(max(stream, body * (0.72 + 0.25 * packet) * u_fade), 0.0, 1.0);
     float hue = clamp((uv.x - 0.3) * 1.6, 0.0, 1.0);
@@ -234,27 +255,32 @@ void main() {
     return;
   }
 
+  float rampT = clamp((uv.x - 0.24) * 1.4 + heat * 0.3, 0.0, 1.0);
+  vec3 col = ramp(rampT, u_theme);
+  col = mix(col, vec3(1.0), (smoothstep(1.1, 2.1, e) * 0.55 + impact * 0.3) * u_theme);
+
   float a = clamp(glow, 0.0, 1.0) * edge * u_fade;
   a *= mix(0.76, 1.0, u_theme);
   vec3 rgb = col * a;
 
   float inside = 1.0 - carve;
-  vec2 glPos = mcpLocal(screen, u_aspect);
-  vec3 markRamp = ramp(clamp((glPos.x - 3.0) / 20.0, 0.0, 1.0), u_theme);
-  float shimmer = 0.6 + 0.4 * fbmSimplex3d(vec3(glPos.x * 0.30, glPos.y * 0.22 - t * 1.6, 9.0));
-  float innerRim = exp(min(od, 0.0) / 0.009);
-  float packet = exp(-pow((mcp.y - fract(t * 0.25)) * 7.0, 2.0));
+  if (inside > 0.0) {
+    vec2 glPos = mcpLocal(screen, u_aspect);
+    vec3 markRamp = ramp(clamp((glPos.x - 3.0) / 20.0, 0.0, 1.0), u_theme);
+    float shimmer = 0.6 + 0.4 * fbmSimplex3d(vec3(glPos.x * 0.30, glPos.y * 0.22 - t * 1.6, 9.0));
+    float innerRim = exp(min(od, 0.0) / 0.009);
 
-  vec3 emissive = markRamp * innerRim * (0.45 + 0.35 * throb) * shimmer;
-  emissive += markRamp * packet * (0.12 + 1.15 * innerRim);
-  emissive += vec3(1.0) * packet * innerRim * 0.32 * u_theme;
-  emissive *= inside * u_fade;
+    vec3 emissive = markRamp * innerRim * (0.45 + 0.35 * throb) * shimmer;
+    emissive += markRamp * packet * (0.12 + 1.15 * innerRim);
+    emissive += vec3(1.0) * packet * innerRim * 0.32 * u_theme;
+    emissive *= inside * u_fade;
 
-  float glassA = mix(0.24, 0.36, u_theme);
-  vec3 glassTint = mix(vec3(0.03, 0.09, 0.08), vec3(0.0), u_theme);
-  float emisA = clamp(max(emissive.r, max(emissive.g, emissive.b)), 0.0, 1.0);
-  rgb += glassTint * glassA * inside * u_fade + emissive;
-  a = clamp(a + (glassA * inside + emisA * 0.85) * u_fade, 0.0, 1.0);
+    float glassA = mix(0.24, 0.36, u_theme);
+    vec3 glassTint = mix(vec3(0.03, 0.09, 0.08), vec3(0.0), u_theme);
+    float emisA = clamp(max(emissive.r, max(emissive.g, emissive.b)), 0.0, 1.0);
+    rgb += glassTint * glassA * inside * u_fade + emissive;
+    a = clamp(a + (glassA * inside + emisA * 0.85) * u_fade, 0.0, 1.0);
+  }
 
   a = clamp(a + (hashNoise(uv * 8192.0) - 0.5) * 0.006, 0.0, 1.0);
   fragColor = vec4(rgb, a);
@@ -277,7 +303,7 @@ export function startMcpShaderGl(
   options: McpShaderOptions = {},
 ): McpShaderHandle {
   let disposed = false
-  let rafId = 0
+  let stopLoop: (() => void) | undefined
   let dark = options.dark ?? false
 
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
@@ -321,17 +347,13 @@ export function startMcpShaderGl(
   const uRes = gl.getUniformLocation(program, 'u_res')
 
   const syncSize = () => {
-    const rect = canvas.getBoundingClientRect()
-    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
-    const width = Math.max(1, Math.round(rect.width * dpr))
-    const height = Math.max(1, Math.round(rect.height * dpr))
+    const [width, height] = heroCanvasSize(canvas, dark)
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width
       canvas.height = height
     }
-    gl.viewport(0, 0, width, height)
-    return width / height
   }
+  syncSize()
 
   let targetX = 0.5
   let targetY = 0.5
@@ -342,13 +364,13 @@ export function startMcpShaderGl(
 
   const render = (timeSeconds: number, fade: number) => {
     if (disposed) return
-    const aspect = syncSize()
+    gl.viewport(0, 0, canvas.width, canvas.height)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.uniform1f(uTime, timeSeconds)
     gl.uniform1f(uFade, fade)
     gl.uniform1f(uTheme, dark ? 1 : 0)
-    gl.uniform1f(uAspect, aspect)
+    gl.uniform1f(uAspect, canvas.width / canvas.height)
     gl.uniform2f(uMouse, mouseX, mouseY)
     gl.uniform1f(uMouseStrength, mouseStrength)
     gl.uniform2f(uRes, canvas.width, canvas.height)
@@ -357,9 +379,10 @@ export function startMcpShaderGl(
 
   let detachPointer: (() => void) | undefined
   const observer = new ResizeObserver(() => {
+    syncSize()
     if (options.static) render(STATIC_TIME, 1)
   })
-  observer.observe(canvas)
+  if (canvas.parentElement) observer.observe(canvas.parentElement)
 
   if (options.static) {
     render(STATIC_TIME, 1)
@@ -383,14 +406,7 @@ export function startMcpShaderGl(
       document.documentElement.removeEventListener('mouseleave', onPointerLeave)
     }
 
-    const startMs = performance.now()
-    let lastMs = startMs
-    const tick = (nowMs: number) => {
-      if (disposed) return
-      const dt = Math.min(0.1, (nowMs - lastMs) / 1000)
-      lastMs = nowMs
-      const elapsed = (nowMs - startMs) / 1000
-
+    stopLoop = runHeroLoop(canvas, (elapsed, dt) => {
       const ease = 1 - Math.exp(-dt * 5)
       mouseX += (targetX - mouseX) * ease
       mouseY += (targetY - mouseY) * ease
@@ -398,9 +414,7 @@ export function startMcpShaderGl(
 
       const fade = Math.min(1, elapsed / 1.1)
       render(elapsed, fade * (2 - fade))
-      rafId = requestAnimationFrame(tick)
-    }
-    rafId = requestAnimationFrame(tick)
+    })
   }
 
   options.onReady?.()
@@ -408,11 +422,12 @@ export function startMcpShaderGl(
   return {
     setTheme(isDark) {
       dark = isDark
+      syncSize()
       if (options.static) render(STATIC_TIME, 1)
     },
     stop() {
       disposed = true
-      cancelAnimationFrame(rafId)
+      stopLoop?.()
       observer.disconnect()
       detachPointer?.()
       gl.deleteBuffer(buffer)
