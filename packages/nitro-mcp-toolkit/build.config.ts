@@ -13,6 +13,7 @@ export default defineBuildConfig({
         './src/runtime/index.ts',
         './src/runtime/engines/sdk.ts',
         './src/runtime/evlog.ts',
+        './src/runtime/feedback.ts',
         './src/runtime/otel.ts',
         './src/runtime/install.ts',
         './src/runtime/vercel.ts',

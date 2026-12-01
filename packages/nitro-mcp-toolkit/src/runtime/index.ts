@@ -23,6 +23,8 @@ export { mcpHooksObserver } from './hooks.ts'
 export type { McpHooks } from './hooks.ts'
 export type {
   McpAuthDecision,
+  McpFeedback,
+  McpFeedbackReport,
   McpObserver,
   McpOperationEnd,
   McpOperationInfo,
@@ -45,6 +47,8 @@ export { mcpElicit, mcpElicitUrl } from 'h3-mcp'
 export type { McpEvent, McpLogLevel, McpNotifier, McpRequestContext } from './context.ts'
 export type {
   McpEra,
+  McpFeedbackFeature,
+  McpFeedbackServer,
   McpHandler,
   McpHandlerOptions,
   McpHandlerSetup,

@@ -118,3 +118,11 @@ Use `toolResult({ content, structuredContent })` for a full protocol envelope al
 Thrown application errors become `isError` results; numeric HTTP error status and data are included in the public error text. Arguments that fail input validation produce an `isError` result without invoking the handler. Unknown tools and invalid advertised output produce protocol errors. Keep private diagnostics in application logging.
 
 Annotations describe behavior but never grant authorization. Use typed `group`, `tags`, and `scopes` properties; do not hand-build their generated `_meta` entries. For private catalog metadata, use independently authenticated endpoints.
+
+## Agent feedback
+
+```ts [nuxt.config.ts]
+mcp: { feedback: { webhook: { url: { env: 'FEEDBACK_WEBHOOK_URL' } } } }
+```
+
+`feedback: true` adds a `send-feedback` tool to every server, appends a hint pointing at it to other tools' unexpected errors, logs each report and calls the `mcp:feedback` Nitro hook with `(report, event)`. Built-in destinations: `webhook` (JSON POST; URL and headers as strings or `{ env: 'NAME' }`, read at request time; the OAuth user and session are left out) and, in code, `send: sentry(Sentry)` from `@nuxtjs/mcp-toolkit/feedback`, which takes the app's own Sentry SDK (Sentry keys its client by SDK version) and calls `captureFeedback` with `mcp.*` tags. The toolkit does not group, deduplicate or open issues: do that in the hook or a downstream tool. For one server or `createMcpHandler`, pass `feedback()` from `@nuxtjs/mcp-toolkit/feedback`, which also takes `send` functions. Agents fill `kind` and `summary` (required), `toolName`, `impact`, `details`, `suggestion`, `task`; the toolkit adds id, time, server, client, OAuth subject, session, trace ID and `tool.exists`. Free text is scrubbed of tokens and emails; a loop guard accepts 60 reports per minute per instance (`limit`). See [agent feedback](https://mcp-toolkit.nuxt.dev/1.x/advanced/feedback).

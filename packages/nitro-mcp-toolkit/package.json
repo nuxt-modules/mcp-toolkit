@@ -43,6 +43,10 @@
       "types": "./dist/runtime/install.d.mts",
       "import": "./dist/runtime/install.mjs"
     },
+    "./feedback": {
+      "types": "./dist/runtime/feedback.d.mts",
+      "import": "./dist/runtime/feedback.mjs"
+    },
     "./otel": {
       "types": "./dist/runtime/otel.d.mts",
       "import": "./dist/runtime/otel.mjs"
@@ -125,6 +129,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@opentelemetry/context-async-hooks": "^2.12.1",
     "@opentelemetry/core": "^2.12.1",
+    "@sentry/core": "11.20.0",
     "@valibot/to-json-schema": "^1.8.0",
     "@vitest/coverage-v8": "^4.1.12",
     "better-auth": "1.7.16",

@@ -10,6 +10,7 @@ const engineTests = [
   'context',
   'eras',
   'evlog',
+  'feedback',
   'grouping',
   'listing',
   'meta',

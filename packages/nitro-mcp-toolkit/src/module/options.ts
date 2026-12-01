@@ -154,6 +154,31 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
    * ```
    */
   evlog?: boolean | McpModuleEvlogOptions
+  /**
+   * Serve a `send-feedback` tool agents call to report a missing capability or
+   * a broken or confusing tool. Reports are logged and passed to the
+   * `mcp:feedback` hook, and to a webhook when one is set.
+   *
+   * @example
+   * ```ts
+   * mcp({ feedback: { webhook: { url: { env: 'FEEDBACK_WEBHOOK_URL' } } } })
+   * ```
+   */
+  feedback?: boolean | McpModuleFeedbackOptions
+}
+
+/** A credential the module reads from the environment at runtime, never a literal value. */
+export interface McpModuleSecret {
+  env: string | string[]
+}
+
+/** The JSON-serializable subset of `nitro-mcp-toolkit/feedback` options. */
+export interface McpModuleFeedbackOptions {
+  name?: string
+  description?: string
+  hints?: boolean
+  limit?: false | { max: number; windowMs: number }
+  webhook?: { url: string | McpModuleSecret; headers?: Record<string, string | McpModuleSecret> }
 }
 
 type McpModuleCapture = boolean | { maxLength?: number }
@@ -166,6 +191,7 @@ export interface McpModuleEvlogOptions {
 
 export interface ResolvedMcpModuleOptions {
   engine?: 'sdk'
+  feedback?: McpModuleFeedbackOptions
   /** `false` turns evlog off; left unset, the module follows evlog's own module. */
   evlog?: McpModuleEvlogOptions | false
   route: string
@@ -216,6 +242,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
     include,
     engine,
     evlog,
+    feedback,
     ...server
   } = options
 
@@ -236,6 +263,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
   return {
     ...(engine === 'sdk' ? { engine } : {}),
     ...(evlog === undefined ? {} : { evlog: evlog === true ? {} : evlog }),
+    ...(feedback ? { feedback: feedback === true ? {} : feedback } : {}),
     route: normalizeRoute(route),
     dir,
     server: { ...server, ...(auth && typeof auth !== 'string' ? { auth } : {}) },

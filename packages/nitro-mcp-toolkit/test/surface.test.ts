@@ -70,6 +70,13 @@ describe('public exports', () => {
     await expect(import('../src/runtime/servers.ts')).rejects.toThrow(/provided by `mcp\(\)`/)
   })
 
+  it('exposes the feedback feature on its own entry', async () => {
+    expect(Object.keys(await import('../src/runtime/feedback.ts')).sort()).toEqual([
+      'feedback',
+      'sentry',
+    ])
+  })
+
   it('exposes the SDK engine on its own entry', async () => {
     expect(Object.keys(await import('../src/runtime/engines/sdk.ts')).sort()).toEqual([
       'createMcpHandler',

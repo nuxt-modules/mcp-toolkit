@@ -45,7 +45,7 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
 
 export function createModule(options: McpModuleOptions, nitro2 = false) {
   const resolved = resolveModuleOptions(options)
-  const { route, dir, auth, oauth, include, engine, evlog } = resolved
+  const { route, dir, auth, oauth, include, engine, evlog, feedback } = resolved
   // Each endpoint reports under its own route, such as `admin/mcp`.
   const server =
     resolved.server.tracing === false
@@ -108,6 +108,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
           ...(pluginsPath ? { pluginsPath } : {}),
           ...(engine ? { engine } : {}),
           ...(observeEvlog ? { evlog: observeEvlog } : {}),
+          ...(feedback ? { feedback } : {}),
         })
       }
       registerServer(nitro, { route, slug, handlerId }, host.onTypes)

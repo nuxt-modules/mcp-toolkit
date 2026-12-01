@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { discoverPlugins, isPluginsFile } from '../src/module/discover.ts'
 import mcp from '../src/module/index.ts'
 import { renderHandler } from '../src/module/template.ts'
+import { resolveModuleOptions } from '../src/module/options.ts'
 import { defineMcpPlugins } from '../src/runtime/plugins.ts'
 
 async function appWith(files: Record<string, string>): Promise<string> {
@@ -86,6 +87,25 @@ describe('discovering the plugins file', () => {
 })
 
 describe('the generated handler', () => {
+  it('serves feedback from serializable options, before an index file can override it', () => {
+    const code = renderHandler(
+      '#mcp/mcp/registry',
+      {},
+      {
+        configPath: '/app/server/mcp/index.ts',
+        feedback: { webhook: { url: { env: 'FEEDBACK_WEBHOOK_URL' } } },
+      },
+    )
+    expect(code).toContain(`import { feedback } from 'nitro-mcp-toolkit/feedback'`)
+    expect(
+      code.indexOf('feedback: feedback({"webhook":{"url":{"env":"FEEDBACK_WEBHOOK_URL"}}}),'),
+    ).toBeLessThan(code.indexOf('...server,'))
+  })
+
+  it('resolves `feedback: true` to the default feature', () => {
+    expect(resolveModuleOptions({ feedback: true }).feedback).toEqual({})
+  })
+
   it('combines generated plugin arrays without a discovered plugins file', () => {
     const code = renderHandler(
       '#mcp/mcp/registry',
