@@ -61,9 +61,10 @@ watch(() => navigation?.value, () => {
 
 defineOgImage('Docs.takumi', {
   headline: headline.value,
-  title: formatOgTitle(title),
-  description: formatOgDescription(title, description),
-  version: version.value.prerelease ? `${version.value.label} beta` : version.value.label,
+  title,
+  description,
+  version: version.value.label,
+  beta: version.value.prerelease,
 })
 
 const github = computed(() => appConfig.github ? appConfig.github : null)

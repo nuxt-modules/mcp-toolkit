@@ -1,48 +1,51 @@
 <script lang="ts" setup>
-const { title, description, headline, version } = defineProps<{ title?: string, description?: string, headline?: string, version?: string }>()
+const { title, description, headline, version, beta } = defineProps<{
+  title?: string
+  description?: string
+  headline?: string
+  version?: string
+  beta?: boolean
+}>()
 
-const appConfig = useAppConfig()
-const { name: siteName } = useSiteConfig()
-const primaryColor = appConfig.ui?.colors?.primary ?? 'emerald'
+// Each section keeps the same crop of the hero shader's flow, so its pages share one look.
+const aurora = `/og/aurora-${[...(headline ?? '')].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 5}.jpg`
 </script>
 
 <template>
-  <div class="w-full h-full flex flex-col justify-between bg-neutral-950 px-[80px] py-[60px]">
-    <!-- Radial glow top-right: wide soft layer -->
-    <div class="absolute top-0 right-0 w-[700px] h-[700px] bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.10)_0%,rgba(255,255,255,0.04)_40%,transparent_70%)]" />
-    <!-- Radial glow top-right: tight bright core -->
-    <div class="absolute top-0 right-0 w-[350px] h-[350px] bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.22)_0%,rgba(255,255,255,0.08)_35%,transparent_65%)]" />
-
-    <div class="flex-1 flex flex-col justify-center">
-      <p
-        v-if="headline"
-        :class="`uppercase text-[22px] font-bold m-0 mb-5 tracking-[0.05em] text-${primaryColor}-500`"
-      >
-        {{ headline }}
-      </p>
-      <h1
-        v-if="title"
-        class="m-0 mb-6 text-[50px] font-bold text-white leading-[1.1] w-full max-w-[900px] wrap-break-word"
-      >
-        {{ title?.slice(0, 60) }}
-      </h1>
-      <p
-        v-if="description"
-        class="m-0 text-[28px] text-neutral-400 leading-[1.4] w-full max-w-[900px] wrap-break-word"
-      >
-        {{ description?.slice(0, 200) }}
-      </p>
-    </div>
-
-    <div class="flex items-center gap-4">
-      <div class="text-white text-[18px] font-normal rounded-lg px-5 py-2">
-        {{ siteName }}
-      </div>
-      <div
-        v-if="version"
-        class="text-neutral-200 text-[18px] font-normal rounded-full bg-neutral-800 px-4 py-1"
-      >
-        {{ version }}
+  <div class="relative w-full h-full flex bg-[#060606]">
+    <img
+      :src="aurora"
+      width="1200"
+      height="600"
+      class="absolute top-0 left-0 w-[1200px] h-[600px]"
+    >
+    <div class="absolute top-0 left-0 w-[1200px] h-[600px] bg-[linear-gradient(90deg,rgba(6,6,6,0.55)_0%,rgba(6,6,6,0.3)_50%,rgba(6,6,6,0)_80%)]" />
+    <div class="absolute top-0 left-0 w-[1200px] h-[600px] bg-[linear-gradient(180deg,rgba(6,6,6,0)_30%,rgba(6,6,6,0.6)_62%,rgba(6,6,6,0.85)_100%)]" />
+    <div class="relative flex flex-col w-full h-full px-[64px] pt-[56px] pb-[76px]">
+      <McpMark :size="36" />
+      <div class="flex-1 flex flex-col justify-end">
+        <div class="flex items-center mb-4 text-[20px] text-zinc-300">
+          <span>Nuxt MCP Toolkit</span>
+          <div
+            v-if="headline"
+            class="w-[4px] h-[4px] mx-[12px] bg-zinc-500"
+          />
+          <span v-if="headline">{{ headline }}</span>
+          <div class="w-[4px] h-[4px] mx-[12px] bg-zinc-500" />
+          <span :class="beta ? 'text-[#00DC82]' : 'text-zinc-400'">{{ beta ? `${version} beta` : version }}</span>
+        </div>
+        <h1
+          class="m-0 w-[1000px] text-[68px] font-medium leading-[1.04] tracking-[-0.04em] text-white line-clamp-2"
+          style="text-wrap: balance"
+        >
+          {{ title }}
+        </h1>
+        <p
+          v-if="description"
+          class="m-0 mt-5 w-[1000px] text-[24px] leading-[1.45] text-zinc-400 line-clamp-1"
+        >
+          {{ description }}
+        </p>
       </div>
     </div>
   </div>
