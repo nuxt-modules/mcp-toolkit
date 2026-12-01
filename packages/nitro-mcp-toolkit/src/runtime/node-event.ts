@@ -1,0 +1,132 @@
+import type { H3EventContext } from 'h3/generic'
+
+type RawBody = Promise<Uint8Array | string | undefined> | Uint8Array | string | object | undefined
+
+/**
+ * The parts of an H3 v1 event — what Nitro 2 routes receive — that the handler
+ * reads. Typed structurally so the toolkit never imports H3 v1 or `node:http`.
+ */
+export interface McpNodeEvent {
+  node: {
+    req: AsyncIterable<Uint8Array> & {
+      url?: string
+      socket?: { encrypted?: boolean }
+      rawBody?: RawBody
+      body?: RawBody
+      [key: symbol]: RawBody
+    }
+    res: { once: (event: 'close', listener: () => void) => unknown }
+  }
+  method: string
+  headers: Headers
+  context: H3EventContext
+  web?: { request?: Request }
+  _requestBody?: ReadableStream<Uint8Array>
+  waitUntil?: (promise: Promise<unknown>) => void
+}
+
+const PAYLOAD_METHODS = new Set(['PATCH', 'POST', 'PUT', 'DELETE'])
+// H3 v1 stores a body middleware already read under this global symbol.
+const RAW_BODY = Symbol.for('h3RawBody')
+
+export function isNodeEvent(event: object): event is McpNodeEvent {
+  return 'node' in event && typeof event.node === 'object' && event.node !== null
+}
+
+function bytesOf(value: Awaited<RawBody>): Uint8Array | undefined {
+  if (value === undefined) return undefined
+  if (value instanceof Uint8Array) return value
+  return new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value))
+}
+
+function streamOf(source: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+  const chunks = source[Symbol.asyncIterator]()
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await chunks.next()
+      if (done) controller.close()
+      else controller.enqueue(value)
+    },
+    async cancel() {
+      await chunks.return?.()
+    },
+  })
+}
+
+function bodyOf(event: McpNodeEvent): ReadableStream<Uint8Array> | undefined {
+  if (!PAYLOAD_METHODS.has(event.method)) return undefined
+  if (event._requestBody) return event._requestBody
+  const { req } = event.node
+  const read = req[RAW_BODY] ?? req.rawBody ?? req.body
+  if (read === undefined) return streamOf(req)
+  return new ReadableStream({
+    async start(controller) {
+      const bytes = bytesOf(await read)
+      if (bytes) controller.enqueue(bytes)
+      controller.close()
+    },
+  })
+}
+
+function requestOf(event: McpNodeEvent, signal: AbortSignal): Request {
+  const { headers, node } = event
+  const secure = node.req.socket?.encrypted === true || headers.get('x-forwarded-proto') === 'https'
+  const url = new URL(
+    node.req.url ?? '/',
+    `${secure ? 'https' : 'http'}://${headers.get('host') ?? 'localhost'}`,
+  )
+  // Undici refuses a streamed body without `duplex`, which `RequestInit` does not list yet.
+  const init: RequestInit & { duplex: 'half' } = {
+    method: event.method,
+    headers,
+    body: bodyOf(event),
+    signal,
+    duplex: 'half',
+  }
+  const source = event.web?.request
+  const request = source ? new Request(source, { signal }) : new Request(url, init)
+  return Object.assign(request, {
+    waitUntil: event.waitUntil?.bind(event),
+    runtime: { node: event.node, cloudflare: event.context.cloudflare },
+  })
+}
+
+/**
+ * Serve an H3 v1 event with a handler written for H3 v2: build the web
+ * `Request` it reads, abort it when the client disconnects, and stop reading
+ * an event stream nobody listens to any more.
+ */
+export async function serveNodeEvent(
+  event: McpNodeEvent,
+  serve: (request: Request, context: H3EventContext) => Promise<Response>,
+): Promise<Response> {
+  const disconnected = new AbortController()
+  event.node.res.once('close', () => disconnected.abort())
+  const request = requestOf(event, disconnected.signal)
+  const response = await serve(request, event.context)
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream'))
+    return response
+
+  const reader = response.body.getReader()
+  const abort = () => {
+    void reader.cancel()
+  }
+  if (request.signal.aborted) abort()
+  else request.signal.addEventListener('abort', abort, { once: true })
+  return new Response(
+    new ReadableStream({
+      async pull(controller) {
+        const { done, value } = await reader.read()
+        if (done) {
+          request.signal.removeEventListener('abort', abort)
+          controller.close()
+        } else controller.enqueue(value)
+      },
+      cancel(reason) {
+        request.signal.removeEventListener('abort', abort)
+        return reader.cancel(reason)
+      },
+    }),
+    response,
+  )
+}

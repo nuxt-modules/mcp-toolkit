@@ -234,44 +234,6 @@ ${names}
 `
 }
 
-export function renderNitro2Handler(id: string, h3: string): string {
-  return `${BANNER}
-import { defineEventHandler, toWebRequest } from 'h3'
-import { H3Event } from ${JSON.stringify(h3)}
-import handler from ${JSON.stringify(id)}
-
-export default defineEventHandler(async event => {
-  const request = toWebRequest(event)
-  const disconnected = new AbortController()
-  event.node.res.once('close', () => disconnected.abort())
-  const adapted = new Request(request, {
-    signal: AbortSignal.any([request.signal, disconnected.signal]),
-  })
-  adapted.waitUntil = promise => event.waitUntil(promise)
-  adapted.runtime = { node: event.node, cloudflare: event.context.cloudflare }
-  const response = await handler(new H3Event(adapted, event.context))
-  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) return response
-  const reader = response.body.getReader()
-  const abort = () => { void reader.cancel() }
-  if (adapted.signal.aborted) abort()
-  else adapted.signal.addEventListener('abort', abort, { once: true })
-  return new Response(new ReadableStream({
-    async pull(controller) {
-      const { done, value } = await reader.read()
-      if (done) {
-        adapted.signal.removeEventListener('abort', abort)
-        controller.close()
-      } else controller.enqueue(value)
-    },
-    cancel(reason) {
-      adapted.signal.removeEventListener('abort', abort)
-      return reader.cancel(reason)
-    },
-  }), response)
-})
-`
-}
-
 export function renderRuntimeOAuthMetadata(handlerId: string): string {
   return `${BANNER}
 import handler from ${JSON.stringify(handlerId)}

@@ -4,6 +4,8 @@ import { h3McpEngine } from './engines/h3-mcp.ts'
 import { assertMcpOAuth } from './auth.ts'
 import { insufficientScope } from './scopes.ts'
 import { challengeScopes, oauthChallenge } from './oauth.ts'
+import { isNodeEvent, serveNodeEvent } from './node-event.ts'
+import type { McpNodeEvent } from './node-event.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
@@ -243,6 +245,8 @@ function onClose(body: ReadableStream<Uint8Array>, done: () => void): ReadableSt
  */
 export interface McpHandler {
   (event: McpRequestEvent): Promise<Response>
+  /** A Nitro 2 (H3 v1) event: the same handler mounts as a Nitro 2 route. */
+  (event: McpNodeEvent): Promise<Response>
   /**
    * Serve one request outside of Nitro: Deno, Bun, a test, or any runtime that
    * speaks `fetch`.
@@ -483,9 +487,13 @@ export function serveWithEngine<Plugins>(
       }
     : answer
 
-  return Object.assign(run, {
+  const fetch = (request: Request, context?: H3EventContext) => run(new H3Event(request, context))
+  const serve = (event: H3Event | McpNodeEvent) =>
+    isNodeEvent(event) ? serveNodeEvent(event, fetch) : run(event)
+
+  return Object.assign(serve, {
     ...(oauth ? { oauth } : {}),
-    fetch: (request: Request, context?: H3EventContext) => run(new H3Event(request, context)),
+    fetch,
     definitions: Object.freeze(summarize(registrations)),
     notify,
   })

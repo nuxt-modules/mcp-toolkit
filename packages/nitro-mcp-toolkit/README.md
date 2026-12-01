@@ -540,7 +540,7 @@ export default () => {
 
 ## Wiring it by hand
 
-The direct Nitro route example below targets Nitro 3. Nitro 2 applications use the adapter module above.
+The same handler mounts on Nitro 2 and Nitro 3: it accepts an H3 v1 event as well as an H3 v2 one, so a Nitro 2 route can `export default createMcpHandler(...)` too.
 
 The module is convenience, never a requirement: `createMcpHandler` returns a value that **is** a Nitro route handler, so a route is all it takes. Reach for this when a server needs something the module's data-only options cannot carry.
 
