@@ -4,6 +4,7 @@ export default defineNuxtConfig({
   extends: ['./layer'],
   modules: [[Mcp, {
     name: 'shared-engine-fixture',
+    install: true,
     servers: {
       default: { route: '/mcp' },
       admin: { route: '/admin/mcp', dir: 'mcp-admin' },

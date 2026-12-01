@@ -17,6 +17,13 @@ export interface ModuleOptions extends Omit<McpModuleOptions, 'include'> {
   servers?: Record<string, Omit<McpModuleOptions, 'include'>>
   inspector?: McpInspectorConfig
   llms?: boolean
+  /**
+   * Serve `<route>/deeplink` and `<route>/badge.svg` for every server, so a
+   * link or README badge can add it to Cursor or VS Code.
+   *
+   * @default false
+   */
+  install?: boolean
 }
 
 export default defineNuxtModule<ModuleOptions>({
@@ -34,7 +41,7 @@ export default defineNuxtModule<ModuleOptions>({
     }
 
     const resolver = createResolver(import.meta.url)
-    const { enabled: _enabled, autoImports, servers, inspector: _inspector, llms, ...defaults } = options
+    const { enabled: _enabled, autoImports, servers, inspector: _inspector, llms, install, ...defaults } = options
     const layers = getLayerDirectories()
     const baseRoute = defaults.route ?? '/mcp'
     const configured = new Map(Object.entries(servers ?? { default: {} }))
@@ -49,7 +56,7 @@ export default defineNuxtModule<ModuleOptions>({
         // Lazy, so reading metadata never loads an endpoint before a request needs it.
         const entries = mounted.map(({ key, route, handlerId }) =>
           `  { key: ${JSON.stringify(key)}, route: ${JSON.stringify(route)}, load: () => import(${JSON.stringify(handlerId)}).then(m => m.default.server) },`)
-        return `export const baseRoute = ${JSON.stringify(baseRoute)}\nexport default [\n${entries.join('\n')}\n]\n`
+        return `export default [\n${entries.join('\n')}\n]\n`
       },
     })
 
@@ -71,6 +78,11 @@ export default defineNuxtModule<ModuleOptions>({
         })
         instances.push(instance)
         mounted.push({ key, route, handlerId: instance.handlerId })
+        // Registered only when asked for, so an app without them bundles neither.
+        if (install) {
+          addServerHandler({ route: `${route}/deeplink`, handler: resolver.resolve('runtime/server/mcp/deeplink') })
+          addServerHandler({ route: `${route}/badge.svg`, handler: resolver.resolve('runtime/server/mcp/badge-image') })
+        }
       }
     })
 
@@ -88,8 +100,6 @@ export default defineNuxtModule<ModuleOptions>({
       references.push({ path: hooks }, { path: virtual })
     })
 
-    addServerHandler({ route: `${baseRoute}/deeplink`, handler: resolver.resolve('runtime/server/mcp/deeplink') })
-    addServerHandler({ route: `${baseRoute}/badge.svg`, handler: resolver.resolve('runtime/server/mcp/badge-image') })
     if (llms && hasNuxtModule('nuxt-llms')) addServerPlugin(resolver.resolve('runtime/server/plugins/llms'))
     if (nuxt.options.dev) {
       void import('./runtime/server/mcp/devtools').then(({ addDevToolsCustomTabs }) => addDevToolsCustomTabs(nuxt, options))
