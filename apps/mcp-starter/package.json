@@ -17,7 +17,7 @@
     "lint:fix": "eslint . --fix"
   },
   "dependencies": {
-    "@nuxtjs/mcp-toolkit": "^0.24.4",
+    "@nuxtjs/mcp-toolkit": "^0.24.5",
     "nuxt": "^4.7.0",
     "zod": "^4.4.3"
   },

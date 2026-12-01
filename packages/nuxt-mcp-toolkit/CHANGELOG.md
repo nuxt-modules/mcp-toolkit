@@ -1,5 +1,11 @@
 # @nuxtjs/mcp-toolkit
 
+## 0.24.5
+
+### Patch Changes
+
+- [#438](https://github.com/nuxt-modules/mcp-toolkit/pull/438) [`3d2ec30`](https://github.com/nuxt-modules/mcp-toolkit/commit/3d2ec3065834f93d1e737efc8b213bc4346666a2) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Declare `@nuxt/devtools-kit` as a dependency. The development-only DevTools launcher imports it, and with pnpm's strict layout an app could not resolve it from the module, so `nuxt dev` reported `Cannot find package '@nuxt/devtools-kit'` and the MCP Inspector tab never appeared.
+
 ## 0.24.4
 
 ### Patch Changes

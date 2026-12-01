@@ -1,5 +1,15 @@
 # nitro-mcp-toolkit
 
+## 0.5.0
+
+### Minor Changes
+
+- [#436](https://github.com/nuxt-modules/mcp-toolkit/pull/436) [`effd6f7`](https://github.com/nuxt-modules/mcp-toolkit/commit/effd6f73f277d581c25a5013cd804f01d1c64cd3) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Support Nitro `3.0.261103-rc`, the release Nuxt 4.7 requires when an app opts into Nitro v3. npm now installs the toolkit next to it, and development servers rebuild when a definition file appears. The release candidates no longer generate types, so the module stops writing extra export names into them: only `mcp` is typed in `nitro-mcp-toolkit/servers`, on every Nitro 3 release. Import other servers from their handler id, such as `import adminMcp from '#mcp/admin-mcp/handler'`.
+
+### Patch Changes
+
+- [#424](https://github.com/nuxt-modules/mcp-toolkit/pull/424) [`277ee77`](https://github.com/nuxt-modules/mcp-toolkit/commit/277ee77e23f9779245cc102e8f3cc49043393cbd) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Development servers no longer miss a definitions directory created after startup. The watcher now attaches before it checks the directory, so a folder or file that appears in between still triggers a rebuild.
+
 ## 0.4.0
 
 ### Minor Changes
