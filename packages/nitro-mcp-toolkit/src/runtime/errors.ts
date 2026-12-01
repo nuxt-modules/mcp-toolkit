@@ -76,6 +76,12 @@ export const mcpErrorCatalog = {
     why: 'The access token does not grant every scope this definition declares.',
     fix: 'Sign in again and grant the missing scopes, or call a definition the token already covers.',
   },
+  MCP_OUTPUT_SCHEMA_MISMATCH: {
+    code: -32603,
+    status: 500,
+    why: 'The tool declares an outputSchema, and the MCP specification requires its structured results to conform to it.',
+    fix: 'Return data that matches the outputSchema from the handler, or change the schema to describe what it returns.',
+  },
 } satisfies Record<string, { code: number; status: number; why: string; fix: string }>
 
 export type McpErrorId = keyof typeof mcpErrorCatalog
@@ -213,14 +219,19 @@ function h3Status(error: Error): number | undefined {
 /**
  * What a resource read or prompt failure becomes. Resources and prompts have no
  * `isError` result, so the MCP specification asks for `-32602` when the request
- * names something that is not there, and `-32603` for anything else. An app says
+ * names something that is not there (`-32002` for a resource on 2025-era
+ * revisions), and `-32603` for anything else. An app says
  * which one it means the way it would in any Nitro route: a 4xx H3, Nitro, Nuxt
  * or evlog error. Every other error stays an internal error, with its message
  * kept on the server.
  *
  * @internal
  */
-export function asRequestError(error: unknown, details?: Record<string, unknown>): unknown {
+export function asRequestError(
+  error: unknown,
+  details?: Record<string, unknown>,
+  code = INVALID_PARAMS,
+): unknown {
   if (asProtocolError(error)) return error
   const guidance = errorGuidance(error)
   if (
@@ -238,7 +249,7 @@ export function asRequestError(error: unknown, details?: Record<string, unknown>
     ...details,
   }
   return new McpError({
-    code: INVALID_PARAMS,
+    code,
     message: error.message,
     ...(why ? { why } : {}),
     ...(fix ? { fix } : {}),

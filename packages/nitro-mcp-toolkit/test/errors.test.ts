@@ -137,25 +137,16 @@ const cases: Record<string, (client: McpTestClient) => Promise<unknown>> = {
  */
 const knownDivergences: Record<Era, string[]> = {
   modern: [
-    // h3-mcp answers HTTP 400 and the SDK 200; the SDK names the tool in its message.
-    'unknown tool',
-    // -32602 with HTTP 400 on h3-mcp, -32603 with 200 on the SDK.
-    'tool result breaks its outputSchema',
     // Only h3-mcp's modern context has `requireClientCapability`, so elsewhere the check is skipped.
     'missing client capability',
-    // h3-mcp answers HTTP 500 and the SDK 200, with the same -32603 body.
-    'resource throws',
-    // HTTP 400 and `data.uri` on h3-mcp, 200 and the URI in the message on the SDK.
-    'unknown resource',
-    'prompt throws',
-    'unknown prompt',
   ],
   legacy: [
-    // -32004 on h3-mcp, -32602 on the SDK.
+    // h3-mcp throws a 404 HTTPError, which H3 maps to -32004; the spec asks for -32602.
     'unknown tool',
-    'tool result breaks its outputSchema',
+    // 2025-era revisions call a missing resource -32002, which h3-mcp sends and the
+    // SDK rewrites to -32602 on every revision.
+    'resource throws a 404',
     'unknown resource',
-    'unknown prompt',
   ],
 }
 
@@ -277,14 +268,26 @@ describe('agent-facing guidance', () => {
   })
 
   it.for(['modern', 'legacy'] as const)(
-    'answers a resource 404 with -32602 and its URI, as the spec requires (%s)',
+    "answers a resource 404 with the revision's not-found code and its URI (%s)",
     async (era) => {
       const handler = createMcpHandler({ resources })
-      await using client = await createMcpTestClient(handler, { era })
+      let sent: Outcome['error']
+      // Read off the wire: the SDK client reports a received -32002 as -32602.
+      await using client = await createMcpTestClient(
+        {
+          fetch: async (request) => {
+            const response = await handler.fetch(request)
+            sent = (await readMessage(response.clone()))?.error ?? sent
+            return response
+          },
+        },
+        { era },
+      )
 
-      await expect(client.readResource({ uri: 'file:///missing-document' })).rejects.toMatchObject({
-        code: -32602,
-        message: expect.stringContaining('Document not found'),
+      await client.readResource({ uri: 'file:///missing-document' }).catch(() => {})
+      expect(sent).toEqual({
+        code: era === 'modern' ? -32602 : -32002,
+        message: 'Document not found',
         data: { uri: 'file:///missing-document' },
       })
     },
@@ -312,6 +315,20 @@ describe('agent-facing guidance', () => {
     expect(error).toMatchObject({ code: -32603 })
     expect(String(error.message)).not.toContain('Cannot read')
   })
+
+  it.for([h3McpEngine, sdkEngine])(
+    'refuses a result that breaks its outputSchema as a server error on $name',
+    async (engine) => {
+      const handler = createMcpHandler({ tools }, { engine })
+      await using client = await createMcpTestClient(handler, { era: 'legacy' })
+
+      await expect(client.callTool({ name: 'wrong-output', arguments: {} })).rejects.toMatchObject({
+        code: -32603,
+        message: expect.stringContaining('does not match its outputSchema: count:'),
+        data: { id: 'MCP_OUTPUT_SCHEMA_MISMATCH', fix: expect.any(String) },
+      })
+    },
+  )
 
   it('refuses a missing scope with its catalog entry', async () => {
     const handler = createMcpHandler({

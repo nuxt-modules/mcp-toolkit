@@ -395,7 +395,7 @@ handler: async ({ id }) => {
 
 An evlog error (`createError` from `evlog`) keeps its status, and its `why`, `fix` and `link` reach the model on their own lines.
 
-Resources and prompts don't have an `isError` field on the wire, so a thrown error there surfaces as a JSON-RPC-level error instead — the client's `readResource`/`getPrompt` call rejects rather than returning a result. A 4xx H3 or evlog error becomes `-32602` with its message (and the resource `uri`), as the specification asks for a missing resource or prompt; anything else becomes `-32603` with its message kept on the server. The errors the toolkit raises itself, each with an id, `why` and `fix`, are listed at https://mcp-toolkit.nuxt.dev/1.x/reference/errors.
+Resources and prompts don't have an `isError` field on the wire, so a thrown error there surfaces as a JSON-RPC-level error instead — the client's `readResource`/`getPrompt` call rejects rather than returning a result. A 4xx H3 or evlog error becomes `-32602` with its message (and the resource `uri`; a 2025-era client gets `-32002` for a resource, as its revision asks); anything else becomes `-32603` with its message kept on the server. The errors the toolkit raises itself, each with an id, `why` and `fix`, are listed at https://mcp-toolkit.nuxt.dev/1.x/reference/errors.
 
 ### Tracking tool calls
 

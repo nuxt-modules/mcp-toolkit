@@ -129,7 +129,7 @@ export function defineMcpResource(
             try {
               return toReadResult(url, await handler(url, attachNotify(event, notify)))
             } catch (error) {
-              throw asRequestError(error, { uri: url.href })
+              throw asRequestError(error, { uri: url.href }, notFoundCode(event))
             }
           },
         })
@@ -157,12 +157,17 @@ export function defineMcpResource(
           try {
             return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
           } catch (error) {
-            throw asRequestError(error, { uri: url.href })
+            throw asRequestError(error, { uri: url.href }, notFoundCode(event))
           }
         },
       })
     },
   }
+}
+
+/** What the negotiated revision calls a missing resource: 2025-era revisions used -32002. */
+function notFoundCode(event: H3Event): number {
+  return event.context.mcp?.era === 'legacy' ? -32002 : -32602
 }
 
 export type { ResourceDescriptor }
