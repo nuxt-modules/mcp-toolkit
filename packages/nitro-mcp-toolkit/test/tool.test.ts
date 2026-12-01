@@ -85,6 +85,35 @@ describe('observers', () => {
   })
 })
 
+describe('limits.maxBatchSize', () => {
+  it('refuses a legacy batch over the limit before calling any tool', async () => {
+    let calls = 0
+    const handler = createMcpHandler({
+      limits: { maxBatchSize: 1 },
+      tools: [defineMcpTool({ name: 'ping', handler: () => String(++calls) })],
+    })
+    const call = (id: number) => ({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name: 'ping', arguments: {} },
+    })
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+        },
+        body: JSON.stringify([call(1), call(2)]),
+      }),
+    )
+    expect(response.status).toBe(413)
+    expect(calls).toBe(0)
+  })
+})
+
 describe('defineMcpTool', () => {
   it('exposes the tool with its metadata and calls it', async () => {
     await using client = await createMcpTestClient(

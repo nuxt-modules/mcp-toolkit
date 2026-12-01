@@ -58,6 +58,34 @@ function serialize(value: unknown, capture: McpEvlogCapture, operation: McpOpera
   return maxLength !== undefined && text.length > maxLength ? `${text.slice(0, maxLength)}…` : text
 }
 
+/**
+ * A tool result's text blocks, each passed through `map`. The toolkit renders
+ * an object result as JSON text, which redaction rules cannot see into, so the
+ * capture parses that text before redaction and serializes it again after.
+ */
+function mapTextBlocks(result: unknown, map: (text: unknown) => unknown): unknown {
+  if (!isRecord(result) || !Array.isArray(result.content)) return result
+  return {
+    ...result,
+    content: result.content.map((block: unknown) =>
+      isRecord(block) && block.type === 'text' ? { ...block, text: map(block.text) } : block,
+    ),
+  }
+}
+
+function parseJsonText(text: unknown): unknown {
+  if (typeof text !== 'string' || !/^\s*[[{]/.test(text)) return text
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
+function stringifyText(text: unknown): unknown {
+  return typeof text === 'string' ? text : JSON.stringify(text)
+}
+
 function argumentPath(operation: McpOperationInfo): readonly [string, ...string[]] {
   if (operation.kind === 'tool') return ['gen_ai', 'tool', 'call', 'arguments']
   if (operation.kind === 'prompt') return ['gen_ai', 'prompt', 'variables']
@@ -128,11 +156,17 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
     path: readonly [string, ...string[]],
     value: unknown,
     operation: McpOperationInfo,
+    toolResult = false,
   ): Fields | undefined {
     if (!setting || value === undefined) return undefined
     const config = redaction()
-    const nested = nest(path, value)
-    const safe = config ? unnest(redactEvent(nested, config), path) : value
+    let safe: unknown = value
+    if (config) {
+      const redact = (input: unknown) => unnest(redactEvent(nest(path, input), config), path)
+      safe = toolResult
+        ? mapTextBlocks(redact(mapTextBlocks(value, parseJsonText)), stringifyText)
+        : redact(value)
+    }
     const text = serialize(safe, setting === true ? {} : setting, operation)
     return text === undefined ? undefined : nest(path, text)
   }
@@ -207,6 +241,7 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
                 ['gen_ai', 'tool', 'call', 'result'],
                 end.result,
                 operation,
+                true,
               )
               if (result) merge(fields, result)
             }

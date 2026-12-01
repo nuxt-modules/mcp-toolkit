@@ -1,5 +1,6 @@
+import { readFile, rm, stat } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
-import { inspectorMcpUrl, inspectorNpxSpec } from '../src/runtime/server/mcp/devtools'
+import { inspectorMcpUrl, inspectorNpxSpec, writeInspectorConfig } from '../src/runtime/server/mcp/devtools'
 
 const NPMJS = 'https://registry.npmjs.org'
 
@@ -45,30 +46,47 @@ describe('inspectorNpxSpec', () => {
     expect(spec.env.NPM_CONFIG_REGISTRY).toBe(mirror)
   })
 
-  it('passes configured HTTP headers to the inspector process', () => {
-    const spec = inspectorNpxSpec('http://localhost:3000/mcp', { PATH: '/usr/bin' }, {
+  it('keeps configured headers out of the process arguments, in a file only this user reads', async () => {
+    const config = await writeInspectorConfig('http://localhost:3000/mcp', {
       'Authorization': 'Bearer test-token',
       'X-Trace': ['one', 'two'],
       'X-Empty': '',
     })
+    expect(config).toBeDefined()
+    const { dir, path } = config!
+    try {
+      const spec = inspectorNpxSpec('http://localhost:3000/mcp', { PATH: '/usr/bin' }, path)
 
-    expect(spec.args).toContain('--header')
-    expect(spec.args).toEqual([
-      '--registry',
-      NPMJS,
-      '-y',
-      '@modelcontextprotocol/inspector',
-      '--transport',
-      'http',
-      '--server-url',
-      'http://localhost:3000/mcp',
-      '--header',
-      'Authorization: Bearer test-token',
-      '--header',
-      'X-Trace: one',
-      '--header',
-      'X-Trace: two',
-    ])
+      expect(spec.args).toEqual([
+        '--registry',
+        NPMJS,
+        '-y',
+        '@modelcontextprotocol/inspector',
+        '--config',
+        path,
+      ])
+      expect(spec.args.join(' ')).not.toContain('test-token')
+      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+        mcpServers: {
+          nuxt: {
+            type: 'streamable-http',
+            url: 'http://localhost:3000/mcp',
+            headers: { 'Authorization': 'Bearer test-token', 'X-Trace': 'one, two' },
+          },
+        },
+      })
+      if (process.platform !== 'win32') {
+        expect((await stat(path)).mode & 0o777).toBe(0o600)
+        expect((await stat(dir)).mode & 0o777).toBe(0o700)
+      }
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('writes no config file when no header has a value', async () => {
+    expect(await writeInspectorConfig('http://localhost:3000/mcp', { 'X-Empty': '' })).toBeUndefined()
   })
 })
 

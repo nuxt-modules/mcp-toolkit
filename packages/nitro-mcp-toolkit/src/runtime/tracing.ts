@@ -1,4 +1,4 @@
-import { peekBody } from './cancellation.ts'
+import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
 import { rejection } from './observe.ts'
 import { onClose } from './stream.ts'
 import type { H3Event } from 'h3'
@@ -284,6 +284,12 @@ function startSpan(trace: Trace, message: Message): McpSpan {
   return span
 }
 
+/** The engine's own POST limits, `undefined` where it has none. */
+interface TracedLimits {
+  maxBodySize: number | undefined
+  maxBatchSize: number | undefined
+}
+
 type Outcome = { outcome: string; errorType?: string; code?: number }
 
 function outcomeOf(
@@ -292,7 +298,7 @@ function outcomeOf(
   status: number,
   cancelled: boolean,
 ): Outcome {
-  if (message.id === undefined) return { outcome: 'success' }
+  if (message.id === undefined && status < 400) return { outcome: 'success' }
   if (message.settled === 'cancelled' || (!answer && cancelled))
     return { outcome: 'request_error', errorType: 'cancelled' }
   if (!answer) {
@@ -445,9 +451,17 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
     event: H3Event,
     tracer: McpTracer,
     api: OpenTelemetry,
-    bodyLimit: number | undefined,
+    limits: TracedLimits,
   ): Promise<Trace | undefined> {
-    const body = await peekBody(event, bodyLimit)
+    // Tracing reads before origin and auth run, so it never reads unbounded.
+    const body = await peekBody(event, limits.maxBodySize ?? ENGINE_MAX_BODY_SIZE)
+    // The engine refuses a batch over its limit; tracing does not span each entry.
+    if (
+      Array.isArray(body) &&
+      limits.maxBatchSize !== undefined &&
+      body.length > limits.maxBatchSize
+    )
+      return undefined
     const startTime = Date.now()
     const messages = (Array.isArray(body) ? body : [body])
       .map((value) => readMessage(value, startTime))
@@ -506,14 +520,14 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
     async serve(
       event: H3Event,
       next: (event: H3Event) => Promise<Response>,
-      bodyLimit: number | undefined,
+      limits: TracedLimits,
     ): Promise<Response> {
       if (event.req.method !== 'POST') return next(event)
       const api: OpenTelemetry = Reflect.get(globalThis, API_KEY) ?? {}
       const tracer = options.tracer ?? api.trace?.getTracer('nitro-mcp-toolkit')
       if (!tracer) return next(event)
 
-      const trace = await begin(event, tracer, api, bodyLimit).catch((error: unknown) => {
+      const trace = await begin(event, tracer, api, limits).catch((error: unknown) => {
         report(error)
         return undefined
       })

@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   defineMcpPrompt,
   defineMcpResource,
   defineMcpTool,
 } from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import type { McpHandler } from '../src/runtime/index.ts'
+import { onSdk } from './helpers/engine.ts'
 
 function serve() {
   return createMcpHandler({
@@ -49,6 +52,51 @@ describe('handler.notify', () => {
     )
 
     await subscription.close()
+  })
+})
+
+describe.skipIf(!onSdk)('subscriptions/listen capacity', () => {
+  function listen(handler: McpHandler, id: number) {
+    return handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+          'mcp-method': 'subscriptions/listen',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'subscriptions/listen',
+          params: {
+            notifications: { toolsListChanged: true },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      }),
+    )
+  }
+
+  it('counts open subscriptions across requests to one endpoint', async () => {
+    const handler = serve()
+    const open = await Promise.all(Array.from({ length: 1024 }, (_, id) => listen(handler, id)))
+    expect(open.every((response) => response.status === 200)).toBe(true)
+
+    const refused = await listen(handler, 1024)
+    expect(refused.headers.get('content-type')).toContain('application/json')
+    expect(await refused.text()).toContain('Subscription limit reached')
+
+    // Closing one stream frees its place.
+    await open[0]!.body!.cancel()
+    const admitted = await listen(handler, 1025)
+    expect(admitted.headers.get('content-type')).toContain('text/event-stream')
+
+    await Promise.all([...open.slice(1), admitted].map((response) => response.body!.cancel()))
   })
 })
 

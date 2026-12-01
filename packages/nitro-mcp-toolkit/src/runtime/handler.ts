@@ -9,7 +9,7 @@ import type { McpNodeEvent } from './node-event.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
-import { engineBodyLimit } from './cancellation.ts'
+import { engineBatchLimit, engineBodyLimit } from './cancellation.ts'
 import { onClose } from './stream.ts'
 import { createTracing } from './tracing.ts'
 import type { McpTracingOptions } from './tracing.ts'
@@ -464,8 +464,11 @@ export function serveWithEngine<Plugins>(
     return oauth ? withOAuthChallenge(response, event, oauth) : response
   }
 
-  const bodyLimit = engineBodyLimit(limits)
-  const traced = tracing ? (event: H3Event) => tracing.serve(event, answer, bodyLimit) : answer
+  const engineLimits = {
+    maxBodySize: engineBodyLimit(limits),
+    maxBatchSize: engineBatchLimit(limits),
+  }
+  const traced = tracing ? (event: H3Event) => tracing.serve(event, answer, engineLimits) : answer
 
   const run = observers.some((observer) => observer.request)
     ? async (event: H3Event): Promise<Response> => {
