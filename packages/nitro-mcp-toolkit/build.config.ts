@@ -47,12 +47,20 @@ export default defineBuildConfig({
           '@vercel/otel',
           'evlog',
           'evlog/toolkit',
-          'evlog/catalog',
         ],
       },
     },
   ],
   hooks: {
+    // obuild externalizes every subpath of a peer dependency. `evlog/catalog` is
+    // inlined instead, so the toolkit's error catalog works without evlog installed.
+    rolldownConfig(config) {
+      if (Array.isArray(config.external)) {
+        config.external = config.external.filter(
+          (entry) => !(entry instanceof RegExp && entry.source === '^evlog\\/'),
+        )
+      }
+    },
     // The dts pass drops triple-slash references, so the declaration of the
     // modules `mcp()` generates has to be re-attached here. Without it, a
     // consumer's `import mcp from '#mcp/mcp/handler'` still resolves at runtime
