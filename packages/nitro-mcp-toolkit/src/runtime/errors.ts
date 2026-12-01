@@ -70,13 +70,13 @@ function isMcpError(value: unknown): value is McpError {
  * {@link MCP_ERRORS_URL}.
  */
 export const mcpErrorCatalog = {
-  MCP_INSUFFICIENT_SCOPE: {
+  'mcp.INSUFFICIENT_SCOPE': {
     code: -32003,
     status: 403,
     why: 'The access token does not grant every scope this definition declares.',
     fix: 'Sign in again and grant the missing scopes, or call a definition the token already covers.',
   },
-  MCP_OUTPUT_SCHEMA_MISMATCH: {
+  'mcp.OUTPUT_SCHEMA_MISMATCH': {
     code: -32603,
     status: 500,
     why: 'The tool declares an outputSchema, and the MCP specification requires its structured results to conform to it.',
@@ -96,7 +96,8 @@ export function catalogError(
     ...mcpErrorCatalog[id],
     id,
     message,
-    link: `${MCP_ERRORS_URL}#${id.toLowerCase()}`,
+    // The docs slug a heading the way GitHub does, which drops the dot.
+    link: `${MCP_ERRORS_URL}#${id.toLowerCase().replaceAll('.', '')}`,
     ...(data ? { data } : {}),
   })
 }
