@@ -246,6 +246,25 @@ ${names}
 `
 }
 
+/** The endpoint's Server Card, mounted at `<route>/server-card`. */
+export function renderServerCard(handlerId: string, route: string): string {
+  return `${BANNER}
+import { mcpServerCardHandler } from 'nitro-mcp-toolkit/install'
+import handler from ${JSON.stringify(handlerId)}
+
+export default mcpServerCardHandler(handler, ${JSON.stringify(route)})
+`
+}
+
+/** The app's AI Catalog, listing every endpoint that opted into discovery. */
+export function renderAiCatalog(routes: readonly string[]): string {
+  return `${BANNER}
+import { mcpAiCatalogHandler } from 'nitro-mcp-toolkit/install'
+
+export default mcpAiCatalogHandler(${JSON.stringify(routes)})
+`
+}
+
 export function renderRuntimeOAuthMetadata(handlerId: string): string {
   return `${BANNER}
 import handler from ${JSON.stringify(handlerId)}

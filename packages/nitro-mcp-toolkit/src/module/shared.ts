@@ -3,15 +3,18 @@ import { basename, resolve } from 'pathe'
 import { discoverDefinitions, discoverPlugins, discoverServerConfig } from './discover.ts'
 import { resolveModuleOptions } from './options.ts'
 import { reportDefinitions } from './report.ts'
-import { registerServer, slugify } from './servers.ts'
+import { discoverableRoutes, registerServer } from './servers.ts'
+import { slugify } from '../runtime/route.ts'
 import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
 import {
+  renderAiCatalog,
   renderAuthorizationServer,
   renderHandler,
   renderOAuth,
   renderOAuthMetadata,
   renderRegistry,
   renderRuntimeOAuthMetadata,
+  renderServerCard,
   renderVercelTracing,
 } from './template.ts'
 import { watchDefinitions } from './watch.ts'
@@ -20,6 +23,8 @@ import type { McpNitro, McpNitroHost } from './nitro.ts'
 
 const AS_METADATA = '/.well-known/oauth-authorization-server'
 const VERCEL_TRACING = '#mcp/vercel-tracing'
+const AI_CATALOG = '/.well-known/ai-catalog.json'
+const AI_CATALOG_ID = '#mcp/ai-catalog'
 
 /** On Vercel, register `@vercel/otel` once for every endpoint that keeps its spans. */
 function traceOnVercel(nitro: McpNitro): void {
@@ -29,6 +34,31 @@ function traceOnVercel(nitro: McpNitro): void {
   nitro.logger.info(
     'MCP spans go to Vercel tracing. Add a sampling rule under Settings > Tracing to see them in MCP observability.',
   )
+}
+
+/**
+ * Mount the endpoint's Server Card, and the app's AI Catalog once. The catalog
+ * renders at build time, after every `mcp()` has registered, and is left alone
+ * when the app mounts its own.
+ */
+function publishForDiscovery(nitro: McpNitro, route: string, slug: string, handlerId: string) {
+  const cardId = `#mcp/${slug}/server-card`
+  nitro.options.virtual[cardId] = () => renderServerCard(handlerId, route)
+  nitro.options.handlers.push({
+    route: `${route}/server-card`,
+    handler: cardId,
+    lazy: true,
+    middleware: false,
+  })
+
+  if (nitro.options.handlers.some((handler) => handler.route === AI_CATALOG)) return
+  nitro.options.virtual[AI_CATALOG_ID] = () => renderAiCatalog(discoverableRoutes(nitro))
+  nitro.options.handlers.push({
+    route: AI_CATALOG,
+    handler: AI_CATALOG_ID,
+    lazy: true,
+    middleware: false,
+  })
 }
 
 /** Select a root module when the convention is unambiguous. */
@@ -45,7 +75,7 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
 
 export function createModule(options: McpModuleOptions, nitro2 = false) {
   const resolved = resolveModuleOptions(options)
-  const { route, dir, auth, oauth, include, engine, evlog, feedback } = resolved
+  const { route, dir, auth, oauth, include, engine, evlog, feedback, discovery } = resolved
   // Each endpoint reports under its own route, such as `admin/mcp`.
   const server =
     resolved.server.tracing === false
@@ -111,7 +141,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
           ...(feedback ? { feedback } : {}),
         })
       }
-      registerServer(nitro, { route, slug, handlerId }, host.onTypes)
+      registerServer(nitro, { route, slug, handlerId, discovery }, host.onTypes)
 
       // Static presets and `nuxt generate` set this. The virtuals stay so imports still resolve.
       if (nitro.options.static) {
@@ -167,8 +197,9 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         })
       }
 
+      if (discovery) publishForDiscovery(nitro, route, slug, handlerId)
       if (server.tracing !== false) traceOnVercel(nitro)
-      reportDefinitions(nitro, route, definitionsDir, include)
+      reportDefinitions(nitro, route, definitionsDir, include, discovery)
 
       if (nitro.options.dev) {
         for (const root of definitionsDir) watchDefinitions(nitro, root, host.reload)

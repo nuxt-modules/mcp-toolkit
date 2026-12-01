@@ -59,6 +59,7 @@ export function reportDefinitions(
   route: string,
   dir: readonly string[],
   include?: McpModuleOptions['include'],
+  discovery = false,
 ): void {
   let reported: string | undefined
 
@@ -101,7 +102,11 @@ export function reportDefinitions(
       ]
       const withPlugins = installed.length ? `, with ${installed.join(', ')}` : ''
 
-      nitro.logger.info(`[mcp] ${route} serves ${counted(definitions)} from ${where}${withPlugins}`)
+      const published = discovery ? `, published at ${route}/server-card` : ''
+
+      nitro.logger.info(
+        `[mcp] ${route} serves ${counted(definitions)} from ${where}${withPlugins}${published}`,
+      )
     }
 
     for (const { found, expected, root } of misnamed) {

@@ -5,9 +5,10 @@ export default defineNuxtConfig({
   modules: [[Mcp, {
     name: 'shared-engine-fixture',
     install: true,
+    discovery: true,
     servers: {
       default: { route: '/mcp' },
-      admin: { route: '/admin/mcp', dir: 'mcp-admin' },
+      admin: { route: '/admin/mcp', dir: 'mcp-admin', discovery: false },
       runtime: { route: '/runtime/mcp', dir: 'mcp-runtime' },
     },
   }]],

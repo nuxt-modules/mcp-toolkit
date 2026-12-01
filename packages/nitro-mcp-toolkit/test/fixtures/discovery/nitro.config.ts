@@ -10,6 +10,9 @@ export default defineConfig({
   // instances come from the tests, which mount the same two servers a
   // `nitro.config.ts` would — the playground covers that path for real.
   alias: {
+    'nitro-mcp-toolkit/install': fileURLToPath(
+      new URL('../../../src/runtime/install.ts', import.meta.url),
+    ),
     'nitro-mcp-toolkit': fileURLToPath(new URL('../../../src/runtime/index.ts', import.meta.url)),
   },
 })

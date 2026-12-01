@@ -1,3 +1,9 @@
+import { isNodeEvent, urlOf } from './node-event.ts'
+import { slugify } from './route.ts'
+import type { H3Event as McpRequestEvent } from 'h3/generic'
+import type { McpHandler } from './handler.ts'
+import type { McpNodeEvent } from './node-event.ts'
+
 /** A client that can add an MCP server from a link. */
 export type McpInstallClient = 'cursor' | 'vscode'
 
@@ -104,4 +110,131 @@ export function mcpInstallBadge(options: McpInstallBadgeOptions = {}): string {
   ${icon ? ICONS[client] : ''}
   <text x="${icon ? 34 : width / 2}" y="21" fill="#${textColor}" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" text-anchor="${icon ? 'start' : 'middle'}">${escaped}</text>
 </svg>`
+}
+
+const CARD_TYPE = 'application/mcp-server-card+json'
+const CARD_SCHEMA = 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json'
+// The card schema caps `title` and `description` at 100 characters.
+const MAX_TEXT = 100
+const DISCOVERY_CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET',
+  'access-control-allow-headers': 'Content-Type, If-None-Match',
+  'access-control-expose-headers': 'ETag',
+} as const
+
+/** An H3 v2 event, or the H3 v1 event a Nitro 2 route receives. */
+export type McpDiscoveryEvent = McpRequestEvent | McpNodeEvent
+
+function requestOf(event: McpDiscoveryEvent): { url: URL; method: string; headers: Headers } {
+  return isNodeEvent(event)
+    ? { url: urlOf(event), method: event.method, headers: event.headers }
+    : { url: event.url, method: event.req.method, headers: event.req.headers }
+}
+
+function clip(text: string): string {
+  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text
+}
+
+// Reverse-DNS from the host that served the request: `mcp.example.com` gives `com.example.mcp`.
+function reverseHost(url: URL): string {
+  return url.hostname
+    .replace(/[^a-z0-9.-]/gi, '-')
+    .split('.')
+    .reverse()
+    .join('.')
+}
+
+async function discoveryResponse(
+  event: McpDiscoveryEvent,
+  type: string,
+  build: (url: URL) => object,
+): Promise<Response> {
+  const { url, method, headers } = requestOf(event)
+  if (method === 'OPTIONS') return new Response(null, { status: 204, headers: DISCOVERY_CORS })
+
+  const body = JSON.stringify(build(url))
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(body))
+  const etag = `"${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}"`
+  const responseHeaders = new Headers({
+    ...DISCOVERY_CORS,
+    'cache-control': 'public, max-age=3600',
+    etag,
+  })
+
+  if (
+    headers
+      .get('if-none-match')
+      ?.split(',')
+      .some((tag) => tag.trim() === etag)
+  ) {
+    return new Response(null, { status: 304, headers: responseHeaders })
+  }
+
+  responseHeaders.set('content-type', type)
+  return new Response(body, { headers: responseHeaders })
+}
+
+/**
+ * Serves the MCP Server Card (SEP-2127) of the endpoint mounted on `route`,
+ * built from its advertised identity and the request's origin. The card never
+ * lists tools, resources or prompts.
+ *
+ * @experimental Follows the Server Card extension, which is still in Beta.
+ *
+ * @example
+ * ```ts
+ * // server/routes/mcp/server-card.ts
+ * import { mcpServerCardHandler } from 'nitro-mcp-toolkit/install'
+ * import { mcp } from 'nitro-mcp-toolkit/servers'
+ *
+ * export default mcpServerCardHandler(mcp, '/mcp')
+ * ```
+ */
+export function mcpServerCardHandler(
+  handler: Pick<McpHandler, 'server'>,
+  route: string,
+): (event: McpDiscoveryEvent) => Promise<Response> {
+  const { name, version, title, description, icons, websiteUrl } = handler.server
+
+  return (event) =>
+    discoveryResponse(event, CARD_TYPE, (url) => ({
+      $schema: CARD_SCHEMA,
+      name: `${reverseHost(url)}/${slugify(route)}`,
+      version,
+      description: clip(description ?? `${title ?? name} MCP server`),
+      ...(title !== undefined ? { title: clip(title) } : {}),
+      ...(websiteUrl !== undefined ? { websiteUrl } : {}),
+      ...(icons !== undefined ? { icons } : {}),
+      remotes: [{ type: 'streamable-http', url: `${url.origin}${route}` }],
+    }))
+}
+
+/**
+ * Serves an AI Catalog listing the Server Card of each endpoint route given,
+ * so clients can discover them from the domain. Mount it on
+ * `/.well-known/ai-catalog.json`.
+ *
+ * @experimental Follows the Server Card extension, which is still in Beta.
+ *
+ * @example
+ * ```ts
+ * // server/routes/.well-known/ai-catalog.json.ts
+ * import { mcpAiCatalogHandler } from 'nitro-mcp-toolkit/install'
+ *
+ * export default mcpAiCatalogHandler(['/mcp'])
+ * ```
+ */
+export function mcpAiCatalogHandler(
+  routes: readonly string[],
+): (event: McpDiscoveryEvent) => Promise<Response> {
+  return (event) =>
+    discoveryResponse(event, 'application/ai-catalog+json', (url) => ({
+      specVersion: '1.0',
+      entries: routes.map((route) => ({
+        identifier: `urn:air:${url.hostname}:mcp:${slugify(route)}`,
+        type: CARD_TYPE,
+        url: `${url.origin}${route}/server-card`,
+      })),
+    }))
 }
