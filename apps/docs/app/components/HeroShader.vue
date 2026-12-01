@@ -52,7 +52,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div aria-hidden="true">
+  <div
+    aria-hidden="true"
+    class="overflow-hidden"
+  >
     <canvas
       :key="backend"
       ref="canvas"

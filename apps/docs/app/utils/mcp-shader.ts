@@ -1,7 +1,83 @@
-import type { FrameLoopHandle, Gpu } from 'vgpu'
+import type { Gpu } from 'vgpu'
 import mcpShader from './mcp.wgsl'
 
 const STATIC_TIME = 4.6
+const FPS = 30
+// Dark mode is soft glow, so it renders below CSS resolution and the browser upscales it.
+const DARK_SCALE = 0.75
+const MAX_DARK_PIXELS = 640_000
+
+/**
+ * Sizes the hero canvas for the theme and returns its render size. Light mode renders one pixel per
+ * Bayer cell (the grid of the approved dither, `max(2, round(deviceHeight / 260))` device pixels) and
+ * is scaled up without smoothing; the canvas overhangs its clipped parent by under one cell.
+ */
+export function heroCanvasSize(canvas: HTMLCanvasElement, dark: boolean): [number, number] {
+  const box = canvas.parentElement
+  const cssW = box?.clientWidth ?? 0
+  const cssH = box?.clientHeight ?? 0
+  if (!cssW || !cssH) return [1, 1]
+  if (dark) {
+    const scale = Math.min(DARK_SCALE, Math.sqrt(MAX_DARK_PIXELS / (cssW * cssH)))
+    canvas.style.width = '100%'
+    canvas.style.height = '100%'
+    canvas.style.imageRendering = 'auto'
+    return [Math.max(1, Math.round(cssW * scale)), Math.max(1, Math.round(cssH * scale))]
+  }
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
+  const cell = Math.max(2, Math.round(cssH * dpr / 260))
+  const width = Math.ceil(cssW * dpr / cell)
+  const height = Math.ceil(cssH * dpr / cell)
+  canvas.style.width = `${width * cell / dpr}px`
+  canvas.style.height = `${height * cell / dpr}px`
+  canvas.style.imageRendering = 'pixelated'
+  return [width, height]
+}
+
+/**
+ * Calls `draw` at up to 30 fps while the canvas is on screen and the tab is visible. Time only
+ * advances while it runs, so the animation resumes where it paused.
+ */
+export function runHeroLoop(canvas: HTMLCanvasElement, draw: (time: number, dt: number) => void): () => void {
+  let onScreen = false
+  let raf = 0
+  let last: number | undefined
+  let time = 0
+
+  const tick = (now: number) => {
+    raf = requestAnimationFrame(tick)
+    if (last !== undefined && now - last < 1000 / FPS - 2) return
+    const dt = last === undefined ? 0 : Math.min(0.1, (now - last) / 1000)
+    last = now
+    time += dt
+    draw(time, dt)
+  }
+  const update = () => {
+    const run = onScreen && document.visibilityState === 'visible'
+    if (run && !raf) {
+      raf = requestAnimationFrame(tick)
+    }
+    else if (!run && raf) {
+      cancelAnimationFrame(raf)
+      raf = 0
+      last = undefined
+    }
+  }
+
+  const observer = new IntersectionObserver(([entry]) => {
+    onScreen = !!entry?.isIntersecting
+    update()
+  })
+  observer.observe(canvas)
+  document.addEventListener('visibilitychange', update)
+
+  return () => {
+    cancelAnimationFrame(raf)
+    raf = 0
+    observer.disconnect()
+    document.removeEventListener('visibilitychange', update)
+  }
+}
 
 export interface McpShaderOptions {
   dark?: boolean
@@ -24,14 +100,15 @@ export function startMcpShader(
 ): McpShaderHandle {
   let disposed = false
   let gpu: Gpu | undefined
-  let loop: FrameLoopHandle | undefined
+  let stopLoop: (() => void) | undefined
+  let resizeObserver: ResizeObserver | undefined
   let detachPointer: (() => void) | undefined
   let applyTheme: ((dark: boolean) => void) | undefined
   let dark = options.dark ?? false
 
   void (async () => {
     try {
-      const { clock, effect, frame, frameLoop, init, surface } = await import('vgpu')
+      const { effect, frame, init, surface } = await import('vgpu')
 
       gpu = await init()
       if (disposed) return gpu.dispose()
@@ -41,14 +118,14 @@ export function startMcpShader(
       const handleDeviceFailure = () => {
         if (disposed || lost) return
         lost = true
-        loop?.stop()
-        loop = undefined
+        stopLoop?.()
+        stopLoop = undefined
         options.onLost?.()
       }
       activeGpu.onError(handleDeviceFailure)
       void activeGpu.gpu.lost.then(handleDeviceFailure)
 
-      const canvasSurface = surface(activeGpu, canvas, { dpr: [1, 2] })
+      const canvasSurface = surface(activeGpu, canvas, { size: heroCanvasSize(canvas, dark) })
       const slipstream = effect(activeGpu, mcpShader, {
         label: 'nuxt-mcp-slipstream',
         set: {
@@ -85,9 +162,13 @@ export function startMcpShader(
         slipstream.set({ params: { aspect: width / height, resolution: [width, height] } })
         redraw()
       })
+      const syncSize = () => canvasSurface.resize(heroCanvasSize(canvas, dark))
+      resizeObserver = new ResizeObserver(syncSize)
+      if (canvas.parentElement) resizeObserver.observe(canvas.parentElement)
 
       applyTheme = (isDark) => {
         slipstream.set({ params: { theme: isDark ? 1 : 0 } })
+        syncSize()
         redraw()
       }
       applyTheme(dark)
@@ -121,23 +202,27 @@ export function startMcpShader(
           document.documentElement.removeEventListener('mouseleave', onPointerLeave)
         }
 
-        const time = clock(activeGpu)
-        loop = frameLoop(activeGpu, (f) => {
-          const ease = 1 - Math.exp(-time.deltaTime * 5)
+        stopLoop = runHeroLoop(canvas, (time, dt) => {
+          const ease = 1 - Math.exp(-dt * 5)
           mouseX += (targetX - mouseX) * ease
           mouseY += (targetY - mouseY) * ease
           mouseStrength += (targetStrength - mouseStrength) * ease * 0.7
 
-          const fade = Math.min(1, time.time / 1.1)
+          const fade = Math.min(1, time / 1.1)
           slipstream.set({
             params: {
-              time: time.time,
+              time,
               fade: fade * (2 - fade),
               mouse: [mouseX, mouseY],
               mouseStrength,
             },
           })
-          f.pass(canvasSurface, slipstream)
+          try {
+            frame(activeGpu, f => f.pass(canvasSurface, slipstream))
+          }
+          catch {
+            handleDeviceFailure()
+          }
         })
       }
 
@@ -158,7 +243,8 @@ export function startMcpShader(
     stop() {
       disposed = true
       detachPointer?.()
-      loop?.stop()
+      stopLoop?.()
+      resizeObserver?.disconnect()
       gpu?.dispose()
     },
   }
