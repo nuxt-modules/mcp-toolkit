@@ -2,7 +2,7 @@
 
 export { createMcpHandler } from './handler.ts'
 export { defineMcpEngine } from './engine.ts'
-export type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
+export type { McpEngine, McpEngineHandler, McpEngineSpec, McpEngineSupport } from './engine.ts'
 export { defineMcpServer } from './server.ts'
 export type { McpServerConfig } from './server.ts'
 export { defineMcpAuth } from './auth.ts'

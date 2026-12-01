@@ -116,6 +116,7 @@ function createNotifier() {
  */
 export const h3McpEngine: McpEngine<PluginOptions> = {
   name: 'h3-mcp',
+  supports: { plugins: true, sessions: true, legacyOnly: true },
   create(spec, plugins) {
     const { server, era, session, limits, origin, auth, catalog, selectTools } = spec
     const shared = {

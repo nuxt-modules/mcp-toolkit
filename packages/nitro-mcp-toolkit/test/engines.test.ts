@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
@@ -9,8 +10,9 @@ import {
   inputRequired,
   mcpElicit,
 } from '../src/runtime/index.ts'
+import { h3McpEngine } from '../src/runtime/engines/h3-mcp.ts'
 import { sdkEngine } from '../src/runtime/engines/sdk.ts'
-import type { McpEngineSpec } from '../src/runtime/index.ts'
+import type { McpEngineSpec, McpEngineSupport } from '../src/runtime/index.ts'
 
 const tools = [
   defineMcpTool({ name: 'first', handler: () => 'one' }),
@@ -65,14 +67,70 @@ describe('a custom engine', () => {
   })
 })
 
-describe('the SDK engine', () => {
-  it('refuses what it cannot serve when the handler is created', () => {
+describe('engine support', () => {
+  it('refuses every option the engine does not support, before creating it', () => {
+    let created = false
+    const narrow = defineMcpEngine({
+      name: 'narrow',
+      supports: { sessions: false, legacyOnly: false },
+      create: (spec) => {
+        created = true
+        return h3McpEngine.create(spec)
+      },
+    })
+
+    expect(() => createMcpHandler({ session: true, era: 'legacy' }, { engine: narrow })).toThrow(
+      expect.objectContaining({
+        id: 'mcp.UNSUPPORTED_BY_ENGINE',
+        message: expect.stringContaining(
+          "The narrow engine does not support legacy sessions, `era: 'legacy'` alone.",
+        ),
+      }),
+    )
+    expect(() =>
+      createMcpHandler({ session: { enabled: false } }, { engine: narrow }),
+    ).not.toThrow()
+    expect(created).toBe(true)
+  })
+
+  it('serves an option the engine leaves out of supports', () => {
+    const permissive = defineMcpEngine({
+      name: 'permissive',
+      create: (spec) => h3McpEngine.create(spec),
+    })
+
+    expect(() => createMcpHandler({ era: 'legacy' }, { engine: permissive })).not.toThrow()
+  })
+
+  it('refuses legacy sessions and era legacy on the SDK engine', () => {
     expect(() => createMcpHandler({ session: true }, { engine: sdkEngine })).toThrow(
-      /does not support legacy sessions/,
+      /The sdk engine does not support legacy sessions\./,
     )
     expect(() => createMcpHandler({ era: 'legacy' }, { engine: sdkEngine })).toThrow(
-      /cannot serve `era: 'legacy'` alone/,
+      /The sdk engine does not support `era: 'legacy'` alone\./,
     )
+  })
+
+  it('matches the table on the engines page', async () => {
+    const page = await readFile(
+      new URL('../../../apps/docs/content/5.advanced/12.engines.md', import.meta.url),
+      'utf8',
+    )
+    const rows = Object.fromEntries(
+      [
+        ...page.matchAll(
+          /^\| (extension plugins|legacy sessions|`era: 'legacy'` alone) \| (Yes|No) \| (Yes|No) \|$/gm,
+        ),
+      ].map(([, option, h3, sdk]) => [option, [h3 === 'Yes', sdk === 'Yes']]),
+    )
+    const yes = (engine: { supports?: McpEngineSupport }, feature: keyof McpEngineSupport) =>
+      engine.supports?.[feature] !== false
+
+    expect(rows).toEqual({
+      'extension plugins': [yes(h3McpEngine, 'plugins'), yes(sdkEngine, 'plugins')],
+      'legacy sessions': [yes(h3McpEngine, 'sessions'), yes(sdkEngine, 'sessions')],
+      "`era: 'legacy'` alone": [yes(h3McpEngine, 'legacyOnly'), yes(sdkEngine, 'legacyOnly')],
+    })
   })
 })
 

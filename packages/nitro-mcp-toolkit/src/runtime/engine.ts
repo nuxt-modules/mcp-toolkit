@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 import type { H3Event } from 'h3'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpNotifier } from './context.ts'
@@ -53,6 +54,46 @@ export interface McpEngineHandler {
 }
 
 /**
+ * Endpoint options an engine may not serve. `createMcpHandler` refuses an
+ * option the chosen engine sets to `false`, before the engine is created.
+ *
+ * @experimental The engine contract may change in any release.
+ */
+export interface McpEngineSupport {
+  /** Extension plugins, the engine's own `Plugins` argument. */
+  plugins?: boolean
+  /** Legacy protocol sessions (`session`). */
+  sessions?: boolean
+  /** Serving only 2025-era clients (`era: 'legacy'`). */
+  legacyOnly?: boolean
+}
+
+const FEATURES = {
+  plugins: 'extension plugins',
+  sessions: 'legacy sessions',
+  legacyOnly: "`era: 'legacy'` alone",
+} satisfies Record<keyof McpEngineSupport, string>
+
+/**
+ * Refuse every option in `used` that the engine does not support.
+ *
+ * @internal
+ */
+export function assertSupported(
+  engine: Pick<McpEngine, 'name' | 'supports'>,
+  used: Record<keyof McpEngineSupport, boolean>,
+): void {
+  const refused = (Object.keys(FEATURES) as (keyof McpEngineSupport)[]).filter(
+    (feature) => used[feature] && engine.supports?.[feature] === false,
+  )
+  if (refused.length)
+    throw configError(
+      'mcp.UNSUPPORTED_BY_ENGINE',
+      `The ${engine.name} engine does not support ${refused.map((feature) => FEATURES[feature]).join(', ')}.`,
+    )
+}
+
+/**
  * A protocol engine: turns a toolkit catalog into an MCP endpoint.
  * `Plugins` is the engine's own extension contract; plugins written for one
  * engine do not carry over to another.
@@ -61,6 +102,8 @@ export interface McpEngineHandler {
  */
 export interface McpEngine<Plugins = unknown> {
   readonly name: string
+  /** Options the engine refuses, set to `false`. Leaving one out means the engine supports it. */
+  readonly supports?: McpEngineSupport
   create: (spec: McpEngineSpec, plugins?: Plugins) => McpEngineHandler
 }
 

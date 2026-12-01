@@ -16,6 +16,7 @@ import { createTracing } from './tracing.ts'
 import type { McpTracingOptions } from './tracing.ts'
 import type { PluginOptions } from 'h3-mcp'
 import type { Icon } from './spec.ts'
+import { assertSupported } from './engine.ts'
 import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims } from './oauth.ts'
@@ -519,6 +520,11 @@ export function serveWithEngine<Plugins>(
     catalog,
     selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools,
   }
+  assertSupported(engine, {
+    plugins: plugins !== undefined,
+    sessions: session === true || (typeof session === 'object' && session.enabled !== false),
+    legacyOnly: era === 'legacy',
+  })
   const handler = engine.create(spec, plugins)
   served = handler
 

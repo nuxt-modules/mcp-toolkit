@@ -160,7 +160,7 @@ describe('the generated handler', () => {
         {},
         { engine: 'sdk', pluginsPath: '/app/server/mcp/plugins.ts' },
       ),
-    ).toThrow(/does not support extension plugins/)
+    ).toThrow(/The sdk engine does not support extension plugins\./)
   })
 
   it('takes no second argument when the app declared no plugins', () => {

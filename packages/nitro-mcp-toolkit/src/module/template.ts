@@ -1,4 +1,6 @@
 import { configError } from '../runtime/errors.ts'
+import { assertSupported } from '../runtime/engine.ts'
+import { sdkSupport } from '../runtime/engines/sdk-support.ts'
 import { DEFINITION_DIRS } from './discover.ts'
 import type { DefinitionDir, DiscoveredDefinition } from './discover.ts'
 import type {
@@ -188,11 +190,11 @@ export function renderHandler(
     : pluginsPath
       ? 'plugins'
       : undefined
-  // The SDK entry takes no plugins; a plugins file there fails the build loudly.
-  if (engine && plugins)
-    throw configError(
-      'mcp.UNSUPPORTED_BY_ENGINE',
-      'The SDK engine does not support extension plugins yet.',
+  // A plugins file the engine cannot serve fails the build, not the first request.
+  if (engine)
+    assertSupported(
+      { name: engine, supports: sdkSupport },
+      { plugins: Boolean(plugins), sessions: false, legacyOnly: false },
     )
   const setup = engine ? '' : plugins ? `, { extensionPlugins: ${plugins} }` : ''
 
