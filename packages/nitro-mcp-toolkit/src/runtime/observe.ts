@@ -2,7 +2,12 @@ import { asProtocolError } from './errors.ts'
 import { isInputRequired, thrownErrors } from './results.ts'
 import { insufficientScope } from './scopes.ts'
 import type { H3Event } from 'h3'
-import type { CallToolResult, Implementation, InputRequiredResult, ToolAnnotations } from 'h3-mcp'
+import type {
+  CallToolResult,
+  Implementation,
+  InputRequiredResult,
+  ToolAnnotations,
+} from './spec.ts'
 import type { McpAuthScheme } from './auth.ts'
 import type { McpRequestContext } from './context.ts'
 import type { McpCatalog, McpDefinition } from './definition.ts'

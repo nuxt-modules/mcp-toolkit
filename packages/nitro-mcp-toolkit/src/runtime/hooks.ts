@@ -1,4 +1,4 @@
-import type { CallToolResult, InputRequiredResult } from 'h3-mcp'
+import type { CallToolResult, InputRequiredResult } from './spec.ts'
 import type { H3Event } from 'h3'
 import type {
   McpAuthDecision,

@@ -1,5 +1,5 @@
 import type { H3Event } from 'h3/generic'
-import type { ClientCapabilities, Implementation } from 'h3-mcp'
+import type { ClientCapabilities, Implementation } from './spec.ts'
 
 /**
  * Push list-changed and resource-updated events to every client currently

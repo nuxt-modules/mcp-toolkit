@@ -3,7 +3,7 @@ import type { McpAuthOptions } from './auth.ts'
 import type { McpNotifier } from './context.ts'
 import type { McpCatalog, McpCatalogTool } from './definition.ts'
 import type { McpEra, McpLimitsOptions, McpSessionOptions } from './handler.ts'
-import type { Icon } from 'h3-mcp'
+import type { Icon } from './spec.ts'
 
 /**
  * What `createMcpHandler` hands an engine once it has resolved the options:

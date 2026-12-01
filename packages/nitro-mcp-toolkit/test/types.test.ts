@@ -10,6 +10,8 @@ import {
   defineMcpTool,
 } from '../src/runtime/index.ts'
 import type { CallToolResult, McpToolResult } from '../src/runtime/index.ts'
+import type * as spec from '../src/runtime/spec.ts'
+import type * as engine from 'h3-mcp'
 // Type-only: the module exists once a build generates it, never here.
 import type generated from '#mcp/admin-mcp/handler'
 import type { mcp } from 'nitro-mcp-toolkit/servers'
@@ -224,4 +226,29 @@ describe('scope typing', () => {
   it('reports them on what a handler says it serves', () => {
     expectTypeOf<McpDefinitionSummary['scopes']>().toEqualTypeOf<string[] | undefined>()
   })
+})
+
+// The toolkit owns its spec types; each must stay interchangeable with the engine's.
+it('keeps the owned spec types interchangeable with h3-mcp 0.2.0', () => {
+  expectTypeOf<spec.CallToolResult>().toEqualTypeOf<engine.CallToolResult>()
+  expectTypeOf<spec.ContentBlock>().toEqualTypeOf<engine.ContentBlock>()
+  expectTypeOf<spec.GetPromptResult>().toEqualTypeOf<engine.GetPromptResult>()
+  expectTypeOf<spec.ReadResourceResult>().toEqualTypeOf<engine.ReadResourceResult>()
+  expectTypeOf<spec.InputRequiredResult>().toEqualTypeOf<engine.InputRequiredResult>()
+  expectTypeOf<spec.Icon>().toEqualTypeOf<engine.Icon>()
+  expectTypeOf<spec.ToolAnnotations>().toEqualTypeOf<engine.ToolAnnotations>()
+  expectTypeOf<spec.PromptArgument>().toEqualTypeOf<engine.PromptArgument>()
+  expectTypeOf<spec.ResourceDescriptor>().toEqualTypeOf<engine.ResourceDescriptor>()
+  expectTypeOf<spec.ClientCapabilities>().toEqualTypeOf<engine.ClientCapabilities>()
+  expectTypeOf<spec.Implementation>().toEqualTypeOf<engine.Implementation>()
+  expectTypeOf<spec.ElicitRequestedSchema>().toEqualTypeOf<engine.ElicitRequestedSchema>()
+  expectTypeOf<spec.ElicitResult>().toEqualTypeOf<engine.ElicitResult>()
+  expectTypeOf<spec.StandardTypedV1<string>>().toEqualTypeOf<engine.StandardTypedV1<string>>()
+  expectTypeOf<
+    spec.ElicitContentOf<{
+      type: 'object'
+      properties: { name: { type: 'string' }; age: { type: 'number' } }
+      required: ['name']
+    }>
+  >().toEqualTypeOf<{ name: string; age?: number }>()
 })

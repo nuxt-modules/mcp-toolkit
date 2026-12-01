@@ -11,7 +11,7 @@ import type {
   ResourceTemplateListCallback,
   StandardTypedV1,
   ToolAnnotations,
-} from 'h3-mcp'
+} from './spec.ts'
 import type { McpNotifier } from './context.ts'
 
 interface McpCatalogEntry {

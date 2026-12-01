@@ -1,4 +1,4 @@
-import type { Icon } from 'h3-mcp'
+import type { Icon } from '../runtime/spec.ts'
 import type { DefinitionDir } from './discover.ts'
 import type { McpEra, McpLimitsOptions } from '../runtime/handler.ts'
 import type { McpOAuthSetup } from '../runtime/oauth.ts'
