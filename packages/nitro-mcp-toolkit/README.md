@@ -47,6 +47,8 @@ export default defineMcpTool({
 
 Your server answers MCP at `/mcp`, with one tool named `greet` — after the file it lives in.
 
+MCP needs a server. On a static preset, `mcp()` warns and mounts no MCP routes; `nitro-mcp-toolkit/servers` still resolves, so imports of it keep building.
+
 ## Configure a server beside its definitions
 
 An optional `index.ts` at each discovered root default-exports `defineMcpServer()`:

@@ -1,4 +1,4 @@
-import { addServerHandler, addServerPlugin, addServerTemplate, createResolver, defineNuxtModule, getLayerDirectories, getNitroVersion, hasNuxtModule, logger, resolveAlias, resolveServerVariant } from '@nuxt/kit'
+import { addServerHandler, addServerPlugin, addServerTemplate, createResolver, defineNuxtModule, getLayerDirectories, getNitroVersion, hasNuxtModule, resolveAlias, resolveServerVariant } from '@nuxt/kit'
 import mcp from 'nitro-mcp-toolkit/module/nitro2'
 import mcp3 from 'nitro-mcp-toolkit/module'
 import { resolve as resolvePath } from 'pathe'
@@ -31,10 +31,9 @@ export default defineNuxtModule<ModuleOptions>({
   defaults: { enabled: true, autoImports: true, name: 'nuxt-mcp-server', route: '/mcp', llms: true },
   setup(options, nuxt) {
     if (!options.enabled) return
-    if (nuxt.options.nitro.static || ('_generate' in nuxt.options && nuxt.options._generate === true)) {
-      logger.warn('MCP endpoints require a server and cannot be generated as static files.')
-      return
-    }
+    // `nuxt generate` sets this too. The Nitro module skips the endpoints and warns;
+    // Nuxt only stops advertising them.
+    const advertise = !nuxt.options.nitro.static
     const nitroVersion = getNitroVersion(nuxt)
     if ((nitroVersion !== 2 && nitroVersion !== 3) || !resolveServerVariant({ nitro2: true, nitro3: true })) {
       throw new Error('@nuxtjs/mcp-toolkit requires a Nitro 2 or Nitro 3 server builder.')
@@ -76,7 +75,7 @@ export default defineNuxtModule<ModuleOptions>({
         instances.push(instance)
         mounted.push({ key, route, handlerId: instance.handlerId })
         // Registered only when asked for, so an app without them bundles neither.
-        if (install) {
+        if (install && advertise) {
           addServerHandler({ route: `${route}/deeplink`, handler: resolver.resolve('runtime/server/mcp/deeplink') })
           addServerHandler({ route: `${route}/badge.svg`, handler: resolver.resolve('runtime/server/mcp/badge-image') })
         }
@@ -97,7 +96,7 @@ export default defineNuxtModule<ModuleOptions>({
       references.push({ path: hooks }, { path: virtual })
     })
 
-    if (llms && hasNuxtModule('nuxt-llms')) addServerPlugin(resolver.resolve('runtime/server/plugins/llms'))
+    if (llms && advertise && hasNuxtModule('nuxt-llms')) addServerPlugin(resolver.resolve('runtime/server/plugins/llms'))
     if (nuxt.options.dev) {
       void import('./runtime/server/mcp/devtools').then(({ addDevToolsCustomTabs }) => addDevToolsCustomTabs(nuxt, options))
     }
