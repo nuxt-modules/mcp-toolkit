@@ -1,4 +1,4 @@
-import { asProtocolError } from './errors.ts'
+import { asProtocolError, configError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
 import { defineMcpTool } from './tool.ts'
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from './spec.ts'
@@ -211,8 +211,9 @@ function describeSecret(secret: McpSecret | undefined, defaults: readonly string
 function assertSecret(value: unknown, field: string): void {
   if (value === undefined || typeof value === 'function') return
   if (typeof value === 'object' && value !== null && 'env' in value) return
-  throw new TypeError(
-    `[nitro-mcp-toolkit] feedback ${field} must be { env: 'VARIABLE' } or a function, so it is never written into the build.`,
+  throw configError(
+    'mcp.INVALID_FEEDBACK_SECRET',
+    `feedback ${field} must be { env: 'VARIABLE' } or a function, so it is never written into the build.`,
   )
 }
 

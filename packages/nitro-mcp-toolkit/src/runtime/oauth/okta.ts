@@ -1,3 +1,4 @@
+import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
 import { createMcpOAuth } from '../oauth.ts'
 import type { McpOAuth, McpOAuthSetup } from '../oauth.ts'
@@ -39,8 +40,9 @@ function issuerFromDomain(domain: string, authorizationServerId: string): string
   const host = domain.trim()
 
   if (host.includes('/') || host.includes(':')) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `okta` `domain` is a hostname (acme.okta.com). Pass `issuer` for a full authorization-server URL.',
+    throw configError(
+      'mcp.INVALID_OKTA_CONFIG',
+      '`okta` `domain` is a hostname (acme.okta.com). Pass `issuer` for a full authorization-server URL.',
     )
   }
 
@@ -54,7 +56,7 @@ function issuerFromDomain(domain: string, authorizationServerId: string): string
  */
 export function okta(options: OktaOAuthOptions): McpOAuthSetup & McpOAuth {
   if (options.issuer && options.domain) {
-    throw new Error('[nitro-mcp-toolkit] `okta` takes `issuer` or `domain`, not both.')
+    throw configError('mcp.INVALID_OKTA_CONFIG', '`okta` takes `issuer` or `domain`, not both.')
   }
 
   const authorizationServerId = options.authorizationServerId ?? DEFAULT_AUTH_SERVER
@@ -66,16 +68,18 @@ export function okta(options: OktaOAuthOptions): McpOAuthSetup & McpOAuth {
     (fromEnvDomain ? issuerFromDomain(fromEnvDomain, authorizationServerId) : undefined)
 
   if (!issuer) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `okta` needs `issuer` or `domain`, or `OKTA_ISSUER` / `OKTA_DOMAIN`.',
+    throw configError(
+      'mcp.INVALID_OKTA_CONFIG',
+      '`okta` needs `issuer` or `domain`, or `OKTA_ISSUER` / `OKTA_DOMAIN`.',
     )
   }
 
   const normalized = issuer.replace(/\/+$/, '')
 
   if (!normalized.includes('/oauth2/')) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `okta` `issuer` must be a custom authorization server (`https://{domain}/oauth2/{id}`). Org-server tokens are opaque.',
+    throw configError(
+      'mcp.INVALID_OKTA_CONFIG',
+      '`okta` `issuer` must be a custom authorization server (`https://{domain}/oauth2/{id}`). Org-server tokens are opaque.',
     )
   }
 

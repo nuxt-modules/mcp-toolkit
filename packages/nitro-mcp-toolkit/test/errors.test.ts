@@ -9,8 +9,9 @@ import {
   defineMcpPrompt,
   defineMcpResource,
   defineMcpTool,
+  defineRequestState,
 } from '../src/runtime/index.ts'
-import { mcpErrors } from '../src/runtime/errors.ts'
+import { mcpConfigErrorCatalog, mcpErrors } from '../src/runtime/errors.ts'
 import { h3McpEngine } from '../src/runtime/engines/h3-mcp.ts'
 import { sdkEngine } from '../src/runtime/engines/sdk.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
@@ -373,6 +374,18 @@ describe('error catalog', () => {
     )
     const headings = [...page.matchAll(/^## (\S+)$/gm)].map((match) => match[1])
 
-    expect(headings).toEqual(mcpErrors._codes)
+    expect(headings).toEqual([...mcpErrors._codes, ...Object.keys(mcpConfigErrorCatalog)])
+  })
+
+  it('tells the developer how to fix a misconfiguration', () => {
+    expect(() => defineRequestState({ key: 'short' })).toThrow(
+      expect.objectContaining({
+        id: 'mcp.INVALID_REQUEST_STATE_OPTIONS',
+        message: expect.stringContaining(
+          'Fix: Pass `defineRequestState` a key of at least 32 bytes',
+        ),
+        link: 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors#mcpinvalid_request_state_options',
+      }),
+    )
   })
 })

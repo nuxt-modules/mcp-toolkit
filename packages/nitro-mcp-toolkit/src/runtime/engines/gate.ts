@@ -1,3 +1,4 @@
+import { configError } from '../errors.ts'
 import type { H3Event } from 'h3'
 import type { McpAuthCredentials } from '../auth.ts'
 import type { McpEngineSpec } from '../engine.ts'
@@ -38,7 +39,7 @@ function challengeUrl(url: string): string {
     hasUnsafeChallengeChar(url) ||
     hasUnsafeChallengeChar(normalized)
   )
-    throw new TypeError(`Invalid auth resourceMetadataUrl: ${url}`)
+    throw configError('mcp.INVALID_AUTH_OPTIONS', `Invalid auth resourceMetadataUrl: ${url}`)
   return normalized
 }
 
@@ -73,7 +74,8 @@ export function createGate(
     allow: new Set(
       (spec.origin.allow ?? []).map((entry) => {
         const normalized = normalizeOrigin(entry)
-        if (!normalized) throw new TypeError(`Invalid origin allowlist entry: ${entry}`)
+        if (!normalized)
+          throw configError('mcp.INVALID_ORIGIN', `Invalid origin allowlist entry: ${entry}`)
         return normalized
       }),
     ),
@@ -84,13 +86,20 @@ export function createGate(
   const auth = spec.auth && spec.auth.enabled !== false ? spec.auth : undefined
   const schemes = new Set(auth?.schemes ?? ['bearer', 'api-key'])
   const header = (auth?.header ?? 'x-api-key').trim().toLowerCase()
-  if (!/^[a-z0-9-]+$/.test(header)) throw new TypeError(`Invalid auth header name: ${auth?.header}`)
+  if (!/^[a-z0-9-]+$/.test(header))
+    throw configError('mcp.INVALID_AUTH_OPTIONS', `Invalid auth header name: ${auth?.header}`)
   const metadataUrl = auth?.resourceMetadataUrl && challengeUrl(auth.resourceMetadataUrl)
   if (metadataUrl && !schemes.has('bearer'))
-    throw new TypeError('Auth resourceMetadataUrl requires the bearer scheme')
+    throw configError(
+      'mcp.INVALID_AUTH_OPTIONS',
+      'Auth resourceMetadataUrl requires the bearer scheme',
+    )
   const tokens = auth?.tokens?.map((token) => token.trim()).filter(Boolean)
   if (auth && !tokens?.length && !auth.validate)
-    throw new TypeError('Auth requires at least one token or validate callback')
+    throw configError(
+      'mcp.INVALID_AUTH_OPTIONS',
+      'Auth requires at least one token or validate callback',
+    )
   const challenge = [
     ...(schemes.has('bearer')
       ? [

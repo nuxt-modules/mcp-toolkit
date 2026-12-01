@@ -121,9 +121,83 @@ export const mcpErrors = defineErrorCatalog(
       fix: 'Call the tool again without requestState to start over.',
     },
   },
-  // The docs slug a heading the way GitHub does, which drops the dot.
-  { link: ({ code }) => `${MCP_ERRORS_URL}#${code.toLowerCase().replaceAll('.', '')}` },
+  { link: ({ code }) => errorLink(code) },
 )
+
+/**
+ * Misconfigurations the toolkit refuses while building or starting a server.
+ * Each entry is the fix; the specific problem is in the message.
+ */
+export const mcpConfigErrorCatalog = {
+  'mcp.INVALID_ROUTE': 'Set `route` to a path such as `/mcp`, or leave it out to use `/mcp`.',
+  'mcp.ROUTE_CONFLICT': 'Give each `mcp()` its own `route`.',
+  'mcp.DUPLICATE_SERVER_FILE':
+    'Keep one `index` and one `plugins` file per definitions directory, and delete the others.',
+  'mcp.SERVERS_NOT_GENERATED':
+    'Add `mcp()` to your Nitro modules, or import `createMcpHandler` from `nitro-mcp-toolkit` and mount it yourself.',
+  'mcp.INVALID_SERVER_CONFIG':
+    'Default-export `defineMcpServer({ ... })` from the definitions directory index file.',
+  'mcp.INVALID_DEFINITIONS':
+    'Fix each definition the message lists: give every tool, resource and prompt a name, and keep names and resource URIs unique per endpoint.',
+  'mcp.NO_MCP_REQUEST':
+    'Call definitions through the handler `createMcpHandler` returns, or through `createMcpTestClient` in tests.',
+  'mcp.INVALID_ENGINE': "Set `engine` to `'h3-mcp'` (the default) or `'sdk'`.",
+  'mcp.UNSUPPORTED_BY_ENGINE':
+    "Use the default h3-mcp engine, or remove the option: the SDK engine serves no extension plugins, no legacy sessions, and not `era: 'legacy'` alone.",
+  'mcp.INVALID_SCHEMA':
+    'Write schemas with a Standard JSON Schema library (Zod 4, ArkType, Valibot), and describe tool input as an object.',
+  'mcp.INVALID_AUTH_MODULE':
+    'Point `auth` at a file, relative to the project root, that default-exports `defineMcpAuth({ ... })`.',
+  'mcp.INVALID_AUTH_OPTIONS':
+    'Give `auth` at least one token or a `validate` callback, a header name of letters, digits and dashes, and use `resourceMetadataUrl` only with the bearer scheme.',
+  'mcp.INVALID_ORIGIN':
+    'List each allowed origin as `scheme://host[:port]`, such as `https://app.example.com`.',
+  'mcp.AUTH_CONFLICT':
+    'Configure either `auth` or `oauth`, and in one place: the module options or the definitions directory index file. `oauth` already requires a bearer token.',
+  'mcp.AUTHORIZE_WITHOUT_OAUTH':
+    'Configure `oauth`, or check the caller in `auth.validate` instead of `authorize`.',
+  'mcp.INVALID_OAUTH':
+    'Create OAuth with `createMcpOAuth()` or a provider adapter (`clerk`, `okta`, `workos`), with at least one authorization server and either `jwt` or `verify`.',
+  'mcp.OAUTH_RESOURCE_MISMATCH':
+    "Set the index file's OAuth `resource` to the endpoint's own URL, so its metadata is served where `mcp()` mounts it.",
+  'mcp.INVALID_OAUTH_URL':
+    'Use an absolute `https://` URL with no credentials, query or fragment. Plain `http://` is accepted only on a loopback host.',
+  'mcp.INVALID_CLERK_CONFIG':
+    'Pass `publishableKey`, or set `CLERK_PUBLISHABLE_KEY`, to the `pk_test_…` or `pk_live_…` key from the Clerk dashboard.',
+  'mcp.INVALID_OKTA_CONFIG':
+    'Pass `issuer` (`https://{domain}/oauth2/{id}`) or `domain` (`acme.okta.com`), not both, or set `OKTA_ISSUER` or `OKTA_DOMAIN`.',
+  'mcp.INVALID_WORKOS_CONFIG':
+    'Pass `issuer`, or set `WORKOS_AUTHKIT_ISSUER`, to your AuthKit domain.',
+  'mcp.INVALID_FEEDBACK_SECRET':
+    "Pass `{ env: 'VARIABLE' }` or a function that reads the secret at runtime, so it is never written into the build.",
+  'mcp.INVALID_REQUEST_STATE_OPTIONS':
+    'Pass `defineRequestState` a key of at least 32 bytes and a positive `ttlMs`, on a runtime with the Web Crypto API.',
+} satisfies Record<string, string>
+
+export type McpConfigErrorId = keyof typeof mcpConfigErrorCatalog
+
+// The docs slug a heading the way GitHub does, which drops the dot.
+function errorLink(id: string): string {
+  return `${MCP_ERRORS_URL}#${id.toLowerCase().replaceAll('.', '')}`
+}
+
+/**
+ * A misconfiguration, for the developer and their coding agent. It is a plain
+ * `Error`, never relayed to a client as JSON-RPC data.
+ *
+ * @internal
+ */
+export function configError(
+  id: McpConfigErrorId,
+  message: string,
+): Error & { id: McpConfigErrorId; fix: string; link: string } {
+  const fix = mcpConfigErrorCatalog[id]
+  const link = errorLink(id)
+  return Object.assign(
+    new Error(`[nitro-mcp-toolkit] ${message}\nFix: ${fix}\nMore info: ${link}`),
+    { id, fix, link },
+  )
+}
 
 function isObject(value: unknown): value is Record<PropertyKey, unknown> {
   return typeof value === 'object' && value !== null

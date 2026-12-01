@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose'
 import {
   assertAbsoluteHttpUrl,
@@ -292,22 +293,23 @@ export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
   )
 
   if (authorizationServers.length === 0) {
-    throw new Error('[nitro-mcp-toolkit] `authorizationServers` needs at least one issuer.')
+    throw configError('mcp.INVALID_OAUTH', '`authorizationServers` needs at least one issuer.')
   }
 
   if (!options.jwt && !options.verify) {
-    throw new Error('[nitro-mcp-toolkit] `createMcpOAuth` needs `jwt` or `verify`.')
+    throw configError('mcp.INVALID_OAUTH', '`createMcpOAuth` needs `jwt` or `verify`.')
   }
 
   for (const entry of options.serviceTokens ?? []) {
     if (typeof entry?.claims?.sub !== 'string' || entry.claims.sub === '') {
-      throw new Error('[nitro-mcp-toolkit] Each `serviceTokens` entry needs `claims.sub`.')
+      throw configError('mcp.INVALID_OAUTH', 'Each `serviceTokens` entry needs `claims.sub`.')
     }
   }
 
   if (options.jwt?.audience === false && !options.verify) {
-    throw new Error(
-      '[nitro-mcp-toolkit] Disabling audience validation requires a resource verifier in `verify`.',
+    throw configError(
+      'mcp.INVALID_OAUTH',
+      'Disabling audience validation requires a resource verifier in `verify`.',
     )
   }
 

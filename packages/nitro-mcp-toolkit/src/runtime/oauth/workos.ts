@@ -1,3 +1,4 @@
+import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
 import { assertAbsoluteHttpUrl } from '../oauth-url.ts'
 import { createMcpOAuth } from '../oauth.ts'
@@ -15,7 +16,10 @@ export interface WorkOSOAuthOptions {
 export function workos(options: WorkOSOAuthOptions): McpOAuthSetup & McpOAuth {
   const value = options.issuer ?? envValue(['WORKOS_AUTHKIT_ISSUER'])
   if (!value) {
-    throw new Error('[nitro-mcp-toolkit] `workos` needs `issuer`, or `WORKOS_AUTHKIT_ISSUER`.')
+    throw configError(
+      'mcp.INVALID_WORKOS_CONFIG',
+      '`workos` needs `issuer`, or `WORKOS_AUTHKIT_ISSUER`.',
+    )
   }
   const issuer = assertAbsoluteHttpUrl(value, '`workos.issuer`').href.replace(/\/+$/, '')
   const setup: McpOAuthSetup = {

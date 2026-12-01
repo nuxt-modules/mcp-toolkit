@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 import type { McpDefinition, McpDefinitionSummary, McpIdentity, McpResource } from './definition.ts'
 
 const KINDS = { tool: 'Tools', resource: 'Resources', prompt: 'Prompts' } as const
@@ -10,7 +11,7 @@ export interface McpRegistration {
 
 function fail(problems: string[]): never {
   const detail = problems.map((problem) => `  - ${problem}`).join('\n')
-  throw new Error(`[nitro-mcp-toolkit] Invalid MCP definitions:\n${detail}`)
+  throw configError('mcp.INVALID_DEFINITIONS', `Invalid MCP definitions:\n${detail}`)
 }
 
 /** Where a definition came from, for error messages that must be actionable. */

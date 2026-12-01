@@ -1,3 +1,4 @@
+import { configError } from '../errors.ts'
 import { decodeJwt } from 'jose'
 import { envValue } from './env.ts'
 import { createMcpOAuth } from '../oauth.ts'
@@ -59,8 +60,9 @@ function frontendApiFromPublishableKey(key: string): string {
   const trimmed = key.trim()
 
   if (!KEY_PREFIX.test(trimmed)) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `clerk` needs a Clerk publishable key (pk_test_… or pk_live_…).',
+    throw configError(
+      'mcp.INVALID_CLERK_CONFIG',
+      '`clerk` needs a Clerk publishable key (pk_test_… or pk_live_…).',
     )
   }
 
@@ -69,14 +71,15 @@ function frontendApiFromPublishableKey(key: string): string {
   try {
     decoded = atob(trimmed.replace(KEY_PREFIX, ''))
   } catch {
-    throw new Error('[nitro-mcp-toolkit] `clerk` publishable key is not valid base64.')
+    throw configError('mcp.INVALID_CLERK_CONFIG', '`clerk` publishable key is not valid base64.')
   }
 
   const host = decoded.replace(/\$$/, '')
 
   if (!host.includes('.')) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `clerk` publishable key did not contain a Frontend API host.',
+    throw configError(
+      'mcp.INVALID_CLERK_CONFIG',
+      '`clerk` publishable key did not contain a Frontend API host.',
     )
   }
 
@@ -97,8 +100,9 @@ export function clerk(
   const key = options.publishableKey ?? envValue(CLERK_ENV)
 
   if (!key) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `clerk` needs `publishableKey`, or `CLERK_PUBLISHABLE_KEY` / `NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.',
+    throw configError(
+      'mcp.INVALID_CLERK_CONFIG',
+      '`clerk` needs `publishableKey`, or `CLERK_PUBLISHABLE_KEY` / `NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.',
     )
   }
 

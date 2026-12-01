@@ -1,3 +1,4 @@
+import { configError } from '../runtime/errors.ts'
 import { DEFINITION_DIRS } from './discover.ts'
 import type { DefinitionDir, DiscoveredDefinition } from './discover.ts'
 import type {
@@ -189,15 +190,18 @@ export function renderHandler(
       : undefined
   // The SDK entry takes no plugins; a plugins file there fails the build loudly.
   if (engine && plugins)
-    throw new Error('[nitro-mcp-toolkit] The SDK engine does not support extension plugins yet.')
+    throw configError(
+      'mcp.UNSUPPORTED_BY_ENGINE',
+      'The SDK engine does not support extension plugins yet.',
+    )
   const setup = engine ? '' : plugins ? `, { extensionPlugins: ${plugins} }` : ''
 
   const runtimeConfig = configPath
     ? `const server = defineMcpServer(config)\n${
         oauthId || authPath || server.auth !== undefined
-          ? `if (server.auth !== undefined || server.oauth !== undefined) throw new Error('MCP authentication must be configured either in index or in module options, not both.')\n`
+          ? `if (server.auth !== undefined || server.oauth !== undefined) throw new Error(${JSON.stringify(configError('mcp.AUTH_CONFLICT', 'MCP authentication must be configured either in index or in module options, not both.').message)})\n`
           : ''
-      }${oauthMetadataPath ? `if (server.oauth && server.oauth.metadataPath !== ${JSON.stringify(oauthMetadataPath)}) throw new Error('MCP OAuth resource path must match its endpoint route.')\n` : ''}\n`
+      }${oauthMetadataPath ? `if (server.oauth && server.oauth.metadataPath !== ${JSON.stringify(oauthMetadataPath)}) throw new Error(${JSON.stringify(configError('mcp.OAUTH_RESOURCE_MISMATCH', 'MCP OAuth resource path must match its endpoint route.').message)})\n` : ''}\n`
     : ''
 
   return `${BANNER}

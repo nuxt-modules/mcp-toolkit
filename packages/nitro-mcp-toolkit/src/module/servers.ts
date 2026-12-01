@@ -1,3 +1,4 @@
+import { configError } from '../runtime/errors.ts'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'pathe'
 import { renderServers, renderServerTypes } from './template.ts'
@@ -100,8 +101,9 @@ export function registerServer(
   const collision = list.find((entry) => entry.exportName === name)
 
   if (collision) {
-    throw new Error(
-      `[nitro-mcp-toolkit] ${instance.route} and ${collision.route} both export as \`${name}\`. ` +
+    throw configError(
+      'mcp.ROUTE_CONFLICT',
+      `${instance.route} and ${collision.route} both export as \`${name}\`. ` +
         'Give one of them a different `route`.',
     )
   }

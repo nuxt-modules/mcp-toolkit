@@ -1,3 +1,4 @@
+import { configError } from './errors.ts'
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 export function assertAbsoluteHttpUrl(value: string, label: string, allowQuery = false): URL {
@@ -6,27 +7,28 @@ export function assertAbsoluteHttpUrl(value: string, label: string, allowQuery =
   try {
     url = new URL(value)
   } catch {
-    throw new Error(`[nitro-mcp-toolkit] ${label} is not an absolute URL.`)
+    throw configError('mcp.INVALID_OAUTH_URL', `${label} is not an absolute URL.`)
   }
 
   if (url.username || url.password) {
-    throw new Error(`[nitro-mcp-toolkit] ${label} cannot include credentials.`)
+    throw configError('mcp.INVALID_OAUTH_URL', `${label} cannot include credentials.`)
   }
 
   if (url.hash || (!allowQuery && url.search)) {
-    throw new Error(`[nitro-mcp-toolkit] ${label} cannot include a query or fragment.`)
+    throw configError('mcp.INVALID_OAUTH_URL', `${label} cannot include a query or fragment.`)
   }
 
   const loopback = LOOPBACK_HOSTS.has(url.hostname)
 
   if (url.protocol === 'http:') {
     if (!loopback) {
-      throw new Error(
-        `[nitro-mcp-toolkit] ${label} must be HTTPS, except on a loopback host in development.`,
+      throw configError(
+        'mcp.INVALID_OAUTH_URL',
+        `${label} must be HTTPS, except on a loopback host in development.`,
       )
     }
   } else if (url.protocol !== 'https:') {
-    throw new Error(`[nitro-mcp-toolkit] ${label} must be an http(s) URL.`)
+    throw configError('mcp.INVALID_OAUTH_URL', `${label} must be an http(s) URL.`)
   }
 
   return url
