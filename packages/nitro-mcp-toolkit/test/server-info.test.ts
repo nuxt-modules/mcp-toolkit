@@ -12,6 +12,16 @@ const identity = {
 }
 
 describe('what the server advertises', () => {
+  it('exposes the advertised identity on the handler, without instructions', () => {
+    const handler = createMcpHandler({ ...identity, instructions: 'Search first.' })
+    expect(handler.server).toEqual(identity)
+    expect(Object.isFrozen(handler.server)).toBe(true)
+  })
+
+  it('fills in the defaults a client sees when none are configured', () => {
+    expect(createMcpHandler().server).toEqual({ name: 'nitro-mcp-server', version: '0.0.0' })
+  })
+
   it('carries its identity, icons and site to the client', async () => {
     const handler = createMcpHandler({
       ...identity,

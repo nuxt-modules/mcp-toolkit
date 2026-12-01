@@ -50,6 +50,7 @@ export type {
   McpHandlerSetup,
   McpLimitsOptions,
   McpOriginOptions,
+  McpServerInfo,
   McpSessionOptions,
 } from './handler.ts'
 export type { McpExtensionPlugin } from './plugins.ts'

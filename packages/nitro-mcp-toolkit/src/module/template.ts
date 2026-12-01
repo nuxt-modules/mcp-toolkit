@@ -56,19 +56,6 @@ function line(key: string, value: unknown): string {
   return `  ${key}: ${JSON.stringify(value)},`
 }
 
-export function renderServerMetadata(server: McpServerOptions, configPath?: string): string {
-  const defaults = {
-    name: server.name,
-    description: server.description,
-    websiteUrl: server.websiteUrl,
-  }
-  return `${BANNER}
-${configPath ? `import { defineMcpServer } from 'nitro-mcp-toolkit'\nimport config from ${JSON.stringify(configPath)}\n` : ''}
-const server = { ...${JSON.stringify(defaults)}${configPath ? ', ...defineMcpServer(config)' : ''} }
-export default { name: server.name, description: server.description, websiteUrl: server.websiteUrl }
-`
-}
-
 /** The `createMcpOAuth` instance the handler and metadata routes share. */
 export function renderOAuth(oauth: ResolvedMcpOAuthOptions): string {
   return `${BANNER}

@@ -28,7 +28,7 @@ describe('llms.txt integration', async () => {
   it('links the server website as documentation entry point', async () => {
     const txt = await $fetch<string>('/llms.txt')
 
-    expect(txt).toContain('[MCP documentation](https://docs.fixture.test/mcp)')
+    expect(txt).toContain('[Fixture MCP documentation](https://docs.fixture.test/mcp)')
   })
 
   it('uses the discovered server name in installation links', async () => {

@@ -1,6 +1,7 @@
 import type { ModuleOptions as LlmsOptions, LLMsSection } from 'nuxt-llms'
+import type { McpServerInfo } from 'nitro-mcp-toolkit'
 import { defineNitroPlugin } from 'nitropack/runtime'
-import config from '#nuxt-mcp-toolkit/config.mjs'
+import servers from '#nuxt-mcp-toolkit/config.mjs'
 
 const SECTION_TITLE = 'MCP Server'
 
@@ -9,32 +10,33 @@ function joinUrl(domain: string, path: string): string {
   return `${domain.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
 }
 
-function buildMcpLlmsSection(options: LlmsOptions): LLMsSection {
-  const endpoint = joinUrl(options.domain, config.route)
-  const links: NonNullable<LLMsSection['links']> = [
+function buildMcpLlmsSection(options: LlmsOptions, mounted: { route: string, server: McpServerInfo }[]): LLMsSection {
+  const links: NonNullable<LLMsSection['links']> = mounted.flatMap(({ route, server }) => [
     {
-      title: config.name || 'MCP endpoint',
-      description: 'Streamable HTTP endpoint — connect an MCP client to this URL to call the tools, resources and prompts exposed by this site.',
-      href: endpoint,
+      title: server.name,
+      description: server.description
+        ?? 'Streamable HTTP endpoint — connect an MCP client to this URL to call the tools, resources and prompts exposed by this site.',
+      href: joinUrl(options.domain, route),
     },
-  ]
-
-  if (config.websiteUrl) {
-    links.push({ title: 'MCP documentation', href: config.websiteUrl })
-  }
+    ...(server.websiteUrl ? [{ title: `${server.name} documentation`, href: server.websiteUrl }] : []),
+  ])
+  const [first] = mounted
+  const endpoint = first ? joinUrl(options.domain, first.route) : options.domain
 
   return {
     title: SECTION_TITLE,
-    description: config.description
-      || `This site exposes a Model Context Protocol (MCP) server over streamable HTTP at ${endpoint}.`,
+    description: mounted.length === 1 && first?.server.description
+      ? first.server.description
+      : `This site exposes Model Context Protocol (MCP) servers over streamable HTTP, starting at ${endpoint}.`,
     links,
   }
 }
 
 export default defineNitroPlugin((nitroApp) => {
-  nitroApp.hooks.hook('llms:generate', (_event, options) => {
+  nitroApp.hooks.hook('llms:generate', async (_event, options) => {
     if (options.sections.some(section => section.title === SECTION_TITLE)) return
 
-    options.sections.push(buildMcpLlmsSection(options))
+    const mounted = await Promise.all(servers.map(async ({ route, load }) => ({ route, server: await load() })))
+    options.sections.push(buildMcpLlmsSection(options, mounted))
   })
 })

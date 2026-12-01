@@ -1,4 +1,7 @@
 declare module '#nuxt-mcp-toolkit/config.mjs' {
-  const config: { name?: string, route: string, description?: string, websiteUrl?: string }
-  export default config
+  import type { McpServerInfo } from 'nitro-mcp-toolkit'
+
+  export const baseRoute: string
+  const servers: { key: string, route: string, load: () => Promise<McpServerInfo> }[]
+  export default servers
 }
