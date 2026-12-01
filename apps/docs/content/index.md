@@ -117,7 +117,7 @@ File-based discovery, schema validation, authentication, testing, and DevTools i
 #features
 :landing-feature-item{description="Drop files into server/mcp/tools, resources, or prompts. Routes, names, and schemas wire up automatically." icon="i-lucide-folder-search" title="File-based discovery" to="/1.x/servers/directories-layers"}
 
-:landing-feature-item{description="Validate inputs and outputs with Zod, Valibot, or ArkType, and return plain objects with full TypeScript inference." icon="i-lucide-braces" title="Type-safe schemas" to="/1.x/tools/define-tools"}
+:landing-feature-item{description="Validate inputs and outputs with Zod, Valibot, or ArkType, and return plain objects with full TypeScript inference." icon="i-lucide-braces" title="Type-safe schemas" to="/1.x/core/tools/input-schemas"}
 
 :landing-feature-item{description="Protect private endpoints with Better Auth, Clerk, Okta, WorkOS, or service tokens, and restrict tools by scope." icon="i-lucide-shield-check" title="OAuth 2.1 & scopes" to="/1.x/authentication/providers"}
 
@@ -131,9 +131,9 @@ File-based discovery, schema validation, authentication, testing, and DevTools i
 
 :landing-feature-item{description="Connect a real MCP client to your handlers in memory during CI with Vitest, with no extra server or tunnel." icon="i-lucide-flask-conical" title="Test like any route" to="/1.x/advanced/testing"}
 
-:landing-feature-item{description="Ask users for confirmation, missing fields, or sign-in mid-tool call inside their AI client." icon="i-lucide-message-square-plus" title="Interactive user input" to="/1.x/advanced/elicitation"}
+:landing-feature-item{description="Ask users for confirmation, missing fields, or sign-in mid-tool call inside their AI client." icon="i-lucide-message-square-plus" title="Interactive user input" to="/1.x/core/tools/elicitation"}
 
-:landing-feature-item{description="Stream step-by-step progress back to the client while long-running tools fetch data or run jobs." icon="i-lucide-activity" title="Live progress updates" to="/1.x/advanced/notifications-progress"}
+:landing-feature-item{description="Stream step-by-step progress back to the client while long-running tools fetch data or run jobs." icon="i-lucide-activity" title="Live progress updates" to="/1.x/core/tools/progress-cancellation"}
 
 :landing-feature-item{description="Read the signed-in user, headers, and Nitro cached functions directly inside every tool handler." icon="i-lucide-zap" title="Request context & caching" to="/1.x/advanced/request-context"}
 
