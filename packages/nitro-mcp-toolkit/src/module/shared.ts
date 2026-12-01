@@ -1,9 +1,10 @@
-import { statSync } from 'node:fs'
-import { basename, resolve } from 'pathe'
+import { readFileSync, statSync } from 'node:fs'
+import { basename, join, resolve } from 'pathe'
 import { discoverDefinitions, discoverPlugins, discoverServerConfig } from './discover.ts'
 import { resolveModuleOptions } from './options.ts'
 import { reportDefinitions } from './report.ts'
-import { discoverableRoutes, registerServer } from './servers.ts'
+import { serverNameFromPackage } from './naming.ts'
+import { discoverableRoutes, registerServer, servedRoutes } from './servers.ts'
 import { slugify } from '../runtime/route.ts'
 import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
 import {
@@ -73,6 +74,13 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
   return paths[0]
 }
 
+function readPackage(rootDir: string): { name?: unknown; version?: unknown } {
+  const path = join(rootDir, 'package.json')
+  return statSync(path, { throwIfNoEntry: false })?.isFile()
+    ? JSON.parse(readFileSync(path, 'utf8'))
+    : {}
+}
+
 export function createModule(options: McpModuleOptions, nitro2 = false) {
   const resolved = resolveModuleOptions(options)
   const { route, dir, auth, oauth, include, engine, evlog, feedback, discovery } = resolved
@@ -123,23 +131,39 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
             ? undefined
             : (evlog ?? (nitro.options.runtimeConfig.evlog ? {} : undefined))
 
-        return renderHandler(registryId, server, {
-          ...(authPath ? { authPath } : {}),
-          ...(configPath
-            ? {
-                configPath,
-                oauthMetadataPath: protectedResourceMetadataUrl(`http://localhost${route}`)
-                  .pathname,
-              }
-            : {}),
-          ...(include?.plugins?.length ? { extraPlugins: include.plugins } : {}),
-          ...(nitro2 ? { nitro2: true } : {}),
-          ...(oauth ? { oauthId } : {}),
-          ...(pluginsPath ? { pluginsPath } : {}),
-          ...(engine ? { engine } : {}),
-          ...(observeEvlog ? { evlog: observeEvlog } : {}),
-          ...(feedback ? { feedback } : {}),
-        })
+        // Read at render time too, once every `mcp()` has registered its route.
+        const pkg = readPackage(nitro.options.rootDir)
+        const name =
+          server.name ??
+          serverNameFromPackage(
+            typeof pkg.name === 'string' ? pkg.name : undefined,
+            route,
+            servedRoutes(nitro),
+          )
+        const version =
+          server.version ?? (typeof pkg.version === 'string' ? pkg.version : undefined)
+
+        return renderHandler(
+          registryId,
+          { ...server, ...(name ? { name } : {}), ...(version ? { version } : {}) },
+          {
+            ...(authPath ? { authPath } : {}),
+            ...(configPath
+              ? {
+                  configPath,
+                  oauthMetadataPath: protectedResourceMetadataUrl(`http://localhost${route}`)
+                    .pathname,
+                }
+              : {}),
+            ...(include?.plugins?.length ? { extraPlugins: include.plugins } : {}),
+            ...(nitro2 ? { nitro2: true } : {}),
+            ...(oauth ? { oauthId } : {}),
+            ...(pluginsPath ? { pluginsPath } : {}),
+            ...(engine ? { engine } : {}),
+            ...(observeEvlog ? { evlog: observeEvlog } : {}),
+            ...(feedback ? { feedback } : {}),
+          },
+        )
       }
       registerServer(nitro, { route, slug, handlerId, discovery }, host.onTypes)
 

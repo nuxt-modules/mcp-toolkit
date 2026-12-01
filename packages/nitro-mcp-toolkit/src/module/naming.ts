@@ -23,3 +23,28 @@ export function identityFromFilename(filename: string): { name: string; title: s
 
   return { name: kebabCase(stem), title: titleCase(stem) }
 }
+
+const STARTER_NAMES = new Set(['nuxt-app', 'nitro-app'])
+
+/**
+ * The server name a project's package implies: `@acme/shop` serves as `shop`
+ * and, beside other servers, `/admin/mcp` as `shop-admin`. A starter's
+ * untouched name implies nothing.
+ */
+export function serverNameFromPackage(
+  packageName: string | undefined,
+  route: string,
+  routes: readonly string[],
+): string | undefined {
+  const base = packageName?.replace(/^@[^/]+\//, '')
+  if (!base || STARTER_NAMES.has(base)) return undefined
+  if (routes.length < 2) return base
+
+  const suffix = route
+    .split('/')
+    .filter((segment) => segment && segment !== 'mcp')
+    .join('-')
+    .replace(/[^a-z0-9]+/gi, '-')
+    .toLowerCase()
+  return suffix ? `${base}-${suffix}` : base
+}

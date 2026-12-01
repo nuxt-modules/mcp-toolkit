@@ -9,7 +9,10 @@ import type { McpOAuthSetup } from '../runtime/oauth.ts'
  * live authentication callbacks belong in the module's `auth` file.
  */
 export interface McpServerOptions {
-  /** Advertised to clients during initialization. */
+  /**
+   * Advertised to clients during initialization. Defaults to the app's
+   * `package.json` name and version, read at build time.
+   */
   name?: string
   version?: string
   title?: string

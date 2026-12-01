@@ -357,6 +357,7 @@ describe('the mcp() module', () => {
       export default createMcpHandler({
         name: "oauth-fixture",
         tracing: {"route":"oauth/mcp"},
+        version: "2.3.4",
         oauth,
         observers: [mcpHooksObserver({ callHook: (name, ...args) => useNitroHooks().callHook(name, ...args) })],
         tools,
