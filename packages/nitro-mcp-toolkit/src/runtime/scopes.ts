@@ -9,6 +9,9 @@ import type { McpOAuthClaims } from './oauth.ts'
 /** Scopes a refused call needs, per request, for the `403` `WWW-Authenticate` challenge. */
 export const insufficientScope = new WeakMap<object, string[]>()
 
+/** Scopes `authorize` allows the user on this request, when it returned a list. */
+const permittedScopes = new WeakMap<object, ReadonlySet<string>>()
+
 function spaceDelimited(value: unknown): string[] {
   return typeof value === 'string' ? value.split(' ').filter((scope) => scope !== '') : []
 }
@@ -26,6 +29,18 @@ export function grantedScopes(claims: McpOAuthClaims | undefined): Set<string> {
     : spaceDelimited(claims.scp)
 
   return new Set([...spaceDelimited(claims.scope), ...scp])
+}
+
+/**
+ * Narrow the request's claims to the token's scopes that `authorize` allows
+ * this user, so definitions and handlers see the same scopes.
+ */
+export function restrictScopes(event: H3Event, permitted: readonly string[]): void {
+  const allowed = new Set(permitted)
+  const { scp, ...claims } = event.context.oauth ?? {}
+  const scope = [...grantedScopes({ ...claims, scp })].filter((name) => allowed.has(name))
+  event.context.oauth = { ...claims, scope: scope.join(' ') }
+  permittedScopes.set(event, allowed)
 }
 
 /**
@@ -50,8 +65,11 @@ export function requireScopes(
   if (missing.length === 0) return
 
   // Read by the handler to send RFC 6750's `insufficient_scope` challenge,
-  // asking for what the token already holds plus what this call needs.
-  insufficientScope.set(event, [...new Set([...granted, ...scopes])])
+  // asking for what the token already holds plus what this call needs. A scope
+  // `authorize` withholds gets a plain refusal: signing in again cannot grant it.
+  const permitted = permittedScopes.get(event)
+  if (!permitted || missing.every((scope) => permitted.has(scope)))
+    insufficientScope.set(event, [...new Set([...granted, ...scopes])])
 
   throw mcpErrors.INSUFFICIENT_SCOPE({
     kind,

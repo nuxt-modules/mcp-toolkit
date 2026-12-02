@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
 import { accounts } from '../src/runtime/oauth/accounts.ts'
 import { github, upstreamToken } from '../src/runtime/oauth/github.ts'
+import type { McpHandlerOptions } from '../src/runtime/index.ts'
 import type { McpOAuthServer } from '../src/runtime/oauth/server.ts'
 
 const RESOURCE = 'https://example.com/mcp'
@@ -12,9 +13,14 @@ const encoder = new TextEncoder()
 
 type Server = ReturnType<typeof serve>
 
-function serve(oauth: McpOAuthServer, scopes = ['repos']) {
+function serve(
+  oauth: McpOAuthServer,
+  scopes = ['repos'],
+  authorize?: McpHandlerOptions['authorize'],
+) {
   return createMcpHandler({
     oauth,
+    ...(authorize ? { authorize } : {}),
     tools: [
       defineMcpTool({
         name: 'whoami',
@@ -232,7 +238,7 @@ async function exchange(proxy: Server, body: Record<string, string>) {
   return { status: response.status, body: await fields(response) }
 }
 
-function mcpCall(token: string, version = '2026-07-28') {
+function mcpCall(token: string, version = '2026-07-28', tool = 'whoami') {
   return new Request(RESOURCE, {
     method: 'POST',
     headers: {
@@ -245,7 +251,7 @@ function mcpCall(token: string, version = '2026-07-28') {
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name: 'whoami', arguments: {} },
+      params: { name: tool, arguments: {} },
     }),
   })
 }
@@ -516,7 +522,7 @@ describe('github() OAuth proxy', () => {
 
 describe('accounts()', () => {
   const SECRET = 's'.repeat(32)
-  const app = () =>
+  const app = (authorize?: McpHandlerOptions['authorize']) =>
     serve(
       accounts({
         resource: RESOURCE,
@@ -528,6 +534,7 @@ describe('accounts()', () => {
         },
       }),
       ['read', 'admin'],
+      authorize,
     )
 
   async function approve(server: Server, browser: Browser, page: Response) {
@@ -542,9 +549,9 @@ describe('accounts()', () => {
     )
   }
 
-  async function start(server: Server, browser: Browser, verifier = VERIFIER) {
+  async function start(server: Server, browser: Browser, verifier = VERIFIER, scope = 'read') {
     const { body } = await register(server)
-    const url = authorizeUrl(body.client_id, await challengeOf(verifier), { scope: 'read' })
+    const url = authorizeUrl(body.client_id, await challengeOf(verifier), { scope })
     return { clientId: body.client_id, url, page: await browser.send(server, new Request(url)) }
   }
 
@@ -635,6 +642,26 @@ describe('accounts()', () => {
     expect((await browser.send(server, new Request(url))).status).toBe(200)
   })
 
+  it('asks again for scopes beyond those remembered or approved before sign-in', async () => {
+    const server = app()
+    const browser = new Browser()
+    browser.jar.set('app-session', 'alice')
+    const { clientId, url, page } = await start(server, browser)
+    await approve(server, browser, page)
+    const wider = authorizeUrl(clientId, await challengeOf(VERIFIER), { scope: 'read admin' })
+    expect((await browser.send(server, new Request(wider))).status).toBe(200)
+    expect((await browser.send(server, new Request(url))).status).toBe(302)
+
+    const signedOut = new Browser()
+    const pending = await start(server, signedOut)
+    await approve(server, signedOut, pending.page)
+    signedOut.jar.set('app-session', 'alice')
+    const resumed = authorizeUrl(pending.clientId, await challengeOf(VERIFIER), {
+      scope: 'read admin',
+    })
+    expect((await signedOut.send(server, new Request(resumed))).status).toBe(200)
+  })
+
   it('refuses an approval when the signed-in account changed after the page was shown', async () => {
     const server = app()
     const browser = new Browser()
@@ -644,6 +671,90 @@ describe('accounts()', () => {
     const response = await approve(server, browser, page)
     expect(response.status).toBe(403)
     expect(response.headers.get('location')).toBeNull()
+  })
+
+  it('grants each account only the scopes authorize returns, at consent and on every call', async () => {
+    const roles = new Map([
+      ['alice', ['read', 'admin']],
+      ['bob', ['read']],
+    ])
+    const server = app(({ sub }) => roles.get(sub) ?? false)
+
+    const signIn = async (sub: string) => {
+      const browser = new Browser()
+      browser.jar.set('app-session', sub)
+      const { clientId, page } = await start(server, browser, VERIFIER, 'read admin')
+      if (page.status !== 200) return { page }
+      const html = await page.clone().text()
+      const location = new URL((await approve(server, browser, page)).headers.get('location')!)
+      const tokens = await exchange(server, {
+        grant_type: 'authorization_code',
+        code: location.searchParams.get('code')!,
+        redirect_uri: REDIRECT,
+        code_verifier: VERIFIER,
+        client_id: clientId,
+      })
+      return { page, html, tokens: tokens.body }
+    }
+
+    const bob = await signIn('bob')
+    expect(bob.html).toContain('<dt>Access</dt><dd>read</dd>')
+    expect(bob.tokens!.scope).toBe('read')
+
+    const alice = await signIn('alice')
+    expect(alice.tokens!.scope).toBe('read admin')
+    const call = (tool: string, token = alice.tokens!.access_token) => {
+      const request = mcpCall(token, undefined, tool)
+      request.headers.set('mcp-method', 'tools/call')
+      request.headers.set('mcp-name', tool)
+      const body = {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: tool,
+          arguments: {},
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      }
+      return server.fetch(new Request(request, { body: JSON.stringify(body) }))
+    }
+    expect(await (await call('admin')).text()).toContain('admin')
+
+    // A scope the user may have but the token lacks: the client is asked to sign in for it.
+    roles.set('bob', ['read', 'admin'])
+    const stepUp = await call('admin', bob.tokens!.access_token)
+    expect(stepUp.status).toBe(403)
+    expect(stepUp.headers.get('www-authenticate')).toContain('error="insufficient_scope"')
+
+    // Demoted after sign-in: the token still carries `admin`, the next call does not get it,
+    // and no challenge sends the client to sign in for a scope it cannot receive.
+    roles.set('alice', ['read'])
+    const refused = await call('admin')
+    expect(refused.status).toBe(403)
+    expect(await refused.clone().text()).toContain('-32003')
+    expect(refused.headers.get('www-authenticate')).toBeNull()
+    expect(await (await call('whoami')).text()).toContain('alice')
+
+    roles.delete('alice')
+    expect((await call('whoami')).status).toBe(403)
+    const { page } = await signIn('alice')
+    const location = new URL(page.headers.get('location')!)
+    expect(location.searchParams.get('error')).toBe('access_denied')
+    expect(location.searchParams.get('code')).toBeNull()
+  })
+
+  it('warns when it grants declared scopes without authorize', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    app()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('without `authorize`'))
+    warn.mockClear()
+    app(() => true)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
   })
 
   it('needs a secret of at least 32 characters and an account with a sub', async () => {

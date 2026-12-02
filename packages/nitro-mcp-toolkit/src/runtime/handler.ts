@@ -4,7 +4,13 @@ import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
 import { constantTimeEqual } from './engines/gate.ts'
 import { assertMcpOAuth } from './auth.ts'
-import { ScopeRefusal, insufficientScope, refuseOutOfScope, scopedCalls } from './scopes.ts'
+import {
+  ScopeRefusal,
+  insufficientScope,
+  refuseOutOfScope,
+  restrictScopes,
+  scopedCalls,
+} from './scopes.ts'
 import type { McpScopedCall } from './scopes.ts'
 import {
   OAuthUnavailable,
@@ -151,11 +157,17 @@ export interface McpHandlerOptions {
    * Unless `scopes` is set, it advertises the scopes the definitions declare.
    */
   oauth?: McpOAuthOptions | McpOAuth
-  /** Runs after authentication for each request. A denied user receives HTTP 403. */
+  /**
+   * Runs after authentication for each request. Return `false` to refuse the
+   * user (HTTP 403), `true` to allow every scope their token carries, or the
+   * scopes this user may use: a call then needs its scopes in both the token
+   * and this list. An endpoint that issues its own tokens, such as with
+   * `accounts()`, also calls it on the consent page and grants only these scopes.
+   */
   authorize?: (
     identity: McpOAuthClaims & { sub: string },
     event: McpRequestEvent,
-  ) => boolean | Promise<boolean>
+  ) => boolean | readonly string[] | Promise<boolean | readonly string[]>
 
   /** Advertised to clients during initialization. */
   name?: string
@@ -496,8 +508,8 @@ export function serveWithEngine<Plugins>(
     configuredOAuth === undefined
       ? undefined
       : isMcpOAuth(configuredOAuth)
-        ? configuredOAuth[oauthBuild](declaring)
-        : buildMcpOAuth(configuredOAuth, declaring)
+        ? configuredOAuth[oauthBuild](declaring, authorize)
+        : buildMcpOAuth(configuredOAuth, declaring, authorize)
   const configured = oauth?.auth ?? configuredAuth
   const tracing =
     tracingOptions === false
@@ -509,6 +521,14 @@ export function serveWithEngine<Plugins>(
     throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
   if (authorize && !oauth)
     throw configError('mcp.AUTHORIZE_WITHOUT_OAUTH', 'MCP authorize requires OAuth.')
+  if (
+    oauth?.routesHandler &&
+    !authorize &&
+    Object.values(oauth.scopes).some((required) => required.length)
+  )
+    console.warn(
+      `[nitro-mcp-toolkit] ${oauth.metadata.resource} issues its own tokens without \`authorize\`, so every signed-in user can receive every scope its definitions declare. Return the scopes each user may have from \`authorize\`.`,
+    )
   const observedAuth =
     observers.some((observer) => observer.auth) &&
     configured &&
@@ -532,13 +552,15 @@ export function serveWithEngine<Plugins>(
             const identity = event.context.oauth
             if (!identity || typeof identity.sub !== 'string' || !identity.sub) return false
             const granted = await authorize({ ...identity, sub: identity.sub }, event)
+            const scopes = typeof granted === 'object' && granted !== null ? granted : undefined
             notifyAuth(observers, {
               stage: 'authorize',
-              outcome: granted ? 'granted' : 'denied',
+              outcome: granted === true || scopes ? 'granted' : 'denied',
               event,
               subject: identity.sub,
             })
-            if (!granted) throw new AccessDenied()
+            if (scopes) restrictScopes(event, scopes)
+            else if (granted !== true) throw new AccessDenied()
             return true
           },
         }

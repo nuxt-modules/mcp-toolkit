@@ -115,7 +115,7 @@ export default defineMcpServer({
 })
 ```
 
-`accounts()` and `github()` make the endpoint its own authorization server, under `<route>/oauth/*`, with a consent page per client. `accounts()` reads the app's own session; `user` must return an object with `sub`, and `login` must send the user back to its `redirect` query. `github()` signs users in with a GitHub App with expiring user tokens (`NUXT_OAUTH_GITHUB_CLIENT_ID` and `_SECRET`); tools read the GitHub token with `upstreamToken(event)`. Both need `NUXT_MCP_OAUTH_SECRET` of at least 32 characters (`github()` derives one from its client secret otherwise). Nothing is stored, so `authorize` is what revokes a user.
+`accounts()` and `github()` make the endpoint its own authorization server, under `<route>/oauth/*`, with a consent page per client. `accounts()` reads the app's own session; `user` must return an object with `sub`, and `login` must send the user back to its `redirect` query. `github()` signs users in with a GitHub App with expiring user tokens (`NUXT_OAUTH_GITHUB_CLIENT_ID` and `_SECRET`); tools read the GitHub token with `upstreamToken(event)`. Both need `NUXT_MCP_OAUTH_SECRET` of at least 32 characters (`github()` derives one from its client secret otherwise). Nothing is stored, so `authorize` is what revokes a user. Every signed-in user can receive every declared scope unless `authorize` returns the scopes that user may have; the consent page and every call then apply that list.
 
 Connectors configure verification and discovery. Provider login and client registration still need provider-side setup and testing with the intended MCP clients.
 

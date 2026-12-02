@@ -11,6 +11,7 @@ import { envValue } from './oauth/env.ts'
 import type { H3Event } from 'h3/generic'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpDefinition } from './definition.ts'
+import type { McpHandlerOptions } from './handler.ts'
 import type { McpNodeEvent } from './node-event.ts'
 
 export { authorizationServerMetadataUrl, protectedResourceMetadataUrl } from './oauth-url.ts'
@@ -196,11 +197,13 @@ export interface McpOAuthServerParts {
 export type McpOAuthServerFactory = (context: {
   resource: string
   scopes: readonly string[]
+  authorize?: McpHandlerOptions['authorize']
 }) => McpOAuthServerParts
 
 /** @internal */
 export type McpOAuthBuild = (
   definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
+  authorize?: McpHandlerOptions['authorize'],
 ) => McpOAuth
 
 /** @internal */
@@ -440,6 +443,7 @@ export function isMcpOAuth(oauth: McpOAuthOptions | McpOAuth): oauth is McpOAuth
 export function buildMcpOAuth(
   options: McpOAuthOptions,
   definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
+  authorize?: McpHandlerOptions['authorize'],
 ): McpOAuth {
   if (!options.resource) {
     throw configError(
@@ -476,7 +480,7 @@ export function buildMcpOAuth(
 
   const declared = definitions.flatMap((definition) => definition.scopes ?? [])
   const scopes = options.scopes ?? [...new Set([...declared, ...(options.extraScopes ?? [])])]
-  const server = ownServer?.({ resource, scopes })
+  const server = ownServer?.({ resource, scopes, ...(authorize ? { authorize } : {}) })
   const verifyToken = server?.verify ?? options.verify
 
   // JWT verification is the default; `verify` alone replaces it.
@@ -559,7 +563,7 @@ export function buildMcpOAuth(
     ...(server ? { routesHandler: server.routesHandler } : {}),
     scopes: Object.freeze(required),
     metadata,
-    [oauthBuild]: (declaring) => buildMcpOAuth(options, declaring),
+    [oauthBuild]: (declaring, authorize) => buildMcpOAuth(options, declaring, authorize),
     [oauthChallenge]: { resourceMetadataUrl: metadataUrl.href, ...(scope ? { scope } : {}) },
   }
 }

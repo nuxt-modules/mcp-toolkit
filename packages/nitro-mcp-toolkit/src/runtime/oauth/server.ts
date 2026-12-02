@@ -170,13 +170,14 @@ interface ConsentPayload extends JWTPayload {
   account?: string
 }
 interface ConsentedPayload extends JWTPayload {
-  /** `{sub} {client_id}` pairs. */
-  clients: string[]
+  /** The scopes each `{sub} {client_id}` pair was granted with the user's consent. */
+  clients: { pair: string; scope: string[] }[]
 }
 interface ApprovedPayload extends JWTPayload {
   client_id: string
   redirect_uri: string
   code_challenge: string
+  scope: string[]
 }
 interface PendingPayload extends JWTPayload {
   returnTo: string
@@ -218,6 +219,7 @@ const CONSENT_COOKIE = '__Host-mcp-oauth-consent'
 const CSRF_COOKIE = '__Host-mcp-oauth-csrf'
 const APPROVED_COOKIE = '__Host-mcp-oauth-approved'
 const PENDING_COOKIE = '__Host-mcp-oauth-pending-'
+const NOT_ALLOWED = 'This account may not use this MCP server.'
 
 const encoder = new TextEncoder()
 const now = () => Math.floor(Date.now() / 1000)
@@ -681,7 +683,7 @@ function authorizationServer(options: {
 function endpointServer(
   secret: string,
   createSource: (sealer: Sealer, issuer: string) => AccountSource,
-  context: { resource: string; scopes: readonly string[] },
+  context: Parameters<McpOAuthServerFactory>[0],
 ): McpOAuthServerParts {
   const { resource } = context
   const issuer = resource
@@ -756,6 +758,19 @@ function endpointServer(
     return asked.length ? supported.filter((scope) => asked.includes(scope)) : [...supported]
   }
 
+  // The requested scopes `authorize` lets this account receive, or nothing when it refuses the account.
+  async function allowedScopes(
+    account: McpAccount,
+    requested: string[],
+    event: H3Event,
+  ): Promise<string[] | undefined> {
+    if (!context.authorize) return requested
+    const granted = await context.authorize(account, event)
+    if (granted === true) return requested
+    if (typeof granted !== 'object' || granted === null) return undefined
+    return requested.filter((scope) => granted.includes(scope))
+  }
+
   function clientRedirect(request: AuthorizationRequest, params: Record<string, string>): string {
     const url = new URL(request.redirect_uri)
     for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value)
@@ -764,7 +779,7 @@ function endpointServer(
     return url.href
   }
 
-  async function consented(request: Request): Promise<string[]> {
+  async function consented(request: Request): Promise<ConsentedPayload['clients']> {
     const payload = await open<ConsentedPayload>('consented', cookies(request).get(CONSENT_COOKIE))
     return payload?.clients ?? []
   }
@@ -773,13 +788,21 @@ function endpointServer(
   async function complete(
     signedIn: SignedIn,
     authorization: AuthorizationRequest,
-    request: Request,
+    event: H3Event,
     extraCookies: string[] = [],
   ): Promise<Response> {
+    const request = event.req
+    const scope = await allowedScopes(signedIn.account, authorization.scope, event)
+    if (!scope) {
+      return redirect(
+        clientRedirect(authorization, { error: 'access_denied', error_description: NOT_ALLOWED }),
+        extraCookies,
+      )
+    }
     const grant: Grant = {
       ...signedIn,
       client_id: authorization.client_id,
-      scope: authorization.scope,
+      scope,
       expires_at: signedIn.upstream?.refreshExpiresAt ?? now() + GRANT_TTL,
     }
     const code = await seal(
@@ -792,10 +815,12 @@ function endpointServer(
       CODE_TTL,
     )
     const pair = `${signedIn.account.sub} ${authorization.client_id}`
-    const approved = [pair, ...(await consented(request)).filter((entry) => entry !== pair)].slice(
-      0,
-      MAX_CONSENTED_CLIENTS,
-    )
+    const remembered = await consented(request)
+    const before = remembered.find((entry) => entry.pair === pair)?.scope ?? []
+    const approved = [
+      { pair, scope: [...new Set([...before, ...scope])] },
+      ...remembered.filter((entry) => entry.pair !== pair),
+    ].slice(0, MAX_CONSENTED_CLIENTS)
     return redirect(clientRedirect(authorization, { code }), [
       ...extraCookies,
       setCookie(
@@ -886,7 +911,11 @@ function endpointServer(
     const resourceParam = params.get('resource')
     if (resourceParam !== null && normalizeResourceParam(resourceParam) !== resource)
       return refuse('invalid_target', `This server only issues tokens for ${resource}.`)
-    const scope = grantedScopes(params.get('scope'))
+    const signedIn = await source.current(event)
+    const scope = signedIn
+      ? await allowedScopes(signedIn.account, grantedScopes(params.get('scope')), event)
+      : grantedScopes(params.get('scope'))
+    if (!scope) return refuse('access_denied', NOT_ALLOWED)
 
     const authorization: AuthorizationRequest = {
       client_id: client.clientId,
@@ -897,19 +926,23 @@ function endpointServer(
       ...(state === undefined ? {} : { state }),
     }
 
-    const signedIn = await source.current(event)
     if (signedIn) {
       const approval = await open<ApprovedPayload>(
         'approved',
         cookies(event.req).get(APPROVED_COOKIE),
       )
+      // Consent covers the scopes it was given for; asking for more shows the page again.
+      const covers = (approvedScopes: string[]) =>
+        scope.every((name) => approvedScopes.includes(name))
       const approvedNow =
         approval?.client_id === client.clientId &&
         approval.redirect_uri === redirectUri &&
-        approval.code_challenge === challenge
+        approval.code_challenge === challenge &&
+        covers(approval.scope)
       const pair = `${signedIn.account.sub} ${client.clientId}`
-      if (approvedNow || (await consented(event.req)).includes(pair)) {
-        return complete(signedIn, authorization, event.req)
+      const remembered = (await consented(event.req)).find((entry) => entry.pair === pair)
+      if (approvedNow || (remembered && covers(remembered.scope))) {
+        return complete(signedIn, authorization, event)
       }
     }
 
@@ -960,7 +993,7 @@ function endpointServer(
           403,
         )
       }
-      return complete(signedIn, consent.request, request, [clearCsrf])
+      return complete(signedIn, consent.request, event, [clearCsrf])
     }
 
     // Approved before signing in: the approval waits in this browser for this exact request.
@@ -970,6 +1003,7 @@ function endpointServer(
         client_id: consent.request.client_id,
         redirect_uri: consent.request.redirect_uri,
         code_challenge: consent.request.code_challenge,
+        scope: consent.request.scope,
       },
       FLOW_TTL,
     )
