@@ -548,6 +548,19 @@ describe('oauth options on createMcpHandler', () => {
     })
   })
 
+  it('exposes the document it advertises, with the declared scopes', async () => {
+    const handler = serve({ ...base, extraScopes: ['offline_access'] })
+    const { metadata } = await advertised(handler)
+    expect(handler.oauth?.metadata).toEqual({
+      resource: RESOURCE,
+      authorization_servers: ['https://auth.example.com'],
+      bearer_methods_supported: ['header'],
+      scopes_supported: ['projects:read', 'projects:write', 'offline_access'],
+    })
+    expect(handler.oauth?.metadata).toEqual(metadata)
+    expect(Object.isFrozen(handler.oauth?.metadata.scopes_supported)).toBe(true)
+  })
+
   it('keeps declared scopes in the map when scopes narrows what is advertised', () => {
     expect(serve({ ...base, scopes: ['projects:read'] }).oauth?.scopes).toEqual({
       'projects:read': ['read', 'write'],
