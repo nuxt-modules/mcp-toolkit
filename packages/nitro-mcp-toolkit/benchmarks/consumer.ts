@@ -155,6 +155,8 @@ async function main() {
   try {
     const archive = execFileSync('git', ['archive', revision, 'packages/nitro-mcp-toolkit'], {
       cwd: root,
+      // The package's tarball outgrew the 1 MiB default.
+      maxBuffer: 64 * 1024 * 1024,
     })
     await writeFile(join(output, 'source.tar'), archive)
     execFileSync('tar', ['-xf', '-', '-C', temporary], { input: archive })
