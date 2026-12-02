@@ -236,6 +236,12 @@ describe('posthog()', () => {
       const calls = byEvent(captured, '$mcp_tool_call')
       expect(calls.map((call) => call.properties.$session_id)).toEqual([expected, expected])
       expect(calls[0]!.properties.$mcp_protocol_version).toBe('2025-11-25')
+      // Legacy calls carry no clientInfo; the session's handshake supplies it.
+      for (const call of calls)
+        expect(call.properties).toMatchObject({
+          $mcp_client_name: 'nitro-mcp-toolkit-test-client',
+          $mcp_client_version: '0.0.0',
+        })
 
       // The handshake opens the session, so it carries the same id as the calls.
       const [initialize] = byEvent(captured, '$mcp_initialize')
