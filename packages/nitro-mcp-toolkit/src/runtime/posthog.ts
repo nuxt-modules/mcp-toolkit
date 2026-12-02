@@ -12,6 +12,7 @@ import type {
 
 type Awaitable<T> = T | Promise<T>
 type Properties = Record<string, unknown>
+type ClientInfo = { name: string; version?: string }
 
 /** An event as `posthog-node`'s `capture()` takes it. */
 export interface McpPostHogMessage {
@@ -110,6 +111,8 @@ const HTTP_ERRORS = new Map([
 ])
 
 const CLIENT_INFO_META = 'io.modelcontextprotocol/clientInfo'
+// Legacy sessions whose client is remembered, per observer instance.
+const MAX_SESSION_CLIENTS = 1000
 const PROTOCOL_VERSION_META = 'io.modelcontextprotocol/protocolVersion'
 
 // PostHog's payload limits.
@@ -299,6 +302,9 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
   const requests = new WeakMap<H3Event, McpRequestInfo>()
   const sessions = new WeakMap<H3Event, string>()
   const pending = new WeakMap<H3Event, Promise<unknown>[]>()
+  // h3-mcp keeps no clientInfo for a legacy session, so each request after the
+  // handshake would otherwise arrive without one.
+  const sessionClients = new Map<string, ClientInfo>()
 
   function track(event: H3Event, work: Promise<unknown>): Promise<unknown> {
     const list = pending.get(event) ?? []
@@ -343,7 +349,11 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     }
   }
 
-  function clientProperties(client: { name: string; version?: string } | undefined): Properties {
+  function clientProperties(
+    reported: ClientInfo | undefined,
+    sessionId: string | undefined,
+  ): Properties {
+    const client = reported ?? (sessionId ? sessionClients.get(sessionId) : undefined)
     return {
       ...present('$mcp_client_name', client && cut(client.name, MAX_NAME)),
       ...present('$mcp_client_version', client?.version && cut(client.version, MAX_NAME)),
@@ -358,7 +368,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     const status = failed ? statusOf(end.error) : undefined
     const shared = {
       ...serverProperties(event, undefined),
-      ...clientProperties(operation.client),
+      ...clientProperties(operation.client, operation.sessionId),
       ...present('$mcp_protocol_version', operation.protocolVersion),
       $session_id: who.sessionId,
       $mcp_tool_name: cut(name, MAX_NAME),
@@ -412,7 +422,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...(who.groups ? { groups: who.groups } : {}),
       properties: {
         ...serverProperties(event, undefined),
-        ...clientProperties(operation.client),
+        ...clientProperties(operation.client, operation.sessionId),
         ...present('$mcp_protocol_version', operation.protocolVersion),
         $session_id: who.sessionId,
         $mcp_resource_name: cut(scrub(operation.uri ?? operation.name), MAX_TEXT),
@@ -435,6 +445,15 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     const meta = isRecord(params?._meta) ? params._meta : undefined
     const initialize = message.method === 'initialize'
     const info = initialize ? params?.clientInfo : meta?.[CLIENT_INFO_META]
+    const reported: ClientInfo | undefined =
+      isRecord(info) && typeof info.name === 'string'
+        ? { name: info.name, version: text(info.version) }
+        : undefined
+    if (initialize && reported && message.sessionId) {
+      if (sessionClients.size >= MAX_SESSION_CLIENTS)
+        sessionClients.delete(sessionClients.keys().next().value!)
+      sessionClients.set(message.sessionId, reported)
+    }
     const result = isRecord(message.result) ? message.result : undefined
     const version = initialize
       ? (text(result?.protocolVersion) ?? text(params?.protocolVersion))
@@ -448,11 +467,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...(who.groups ? { groups: who.groups } : {}),
       properties: {
         ...serverProperties(event, undefined),
-        ...clientProperties(
-          isRecord(info) && typeof info.name === 'string'
-            ? { name: info.name, version: text(info.version) }
-            : undefined,
-        ),
+        ...clientProperties(reported, message.sessionId),
         ...present('$mcp_protocol_version', version),
         $session_id: who.sessionId,
         $mcp_duration_ms: Math.round(message.durationMs),
@@ -481,7 +496,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...(who.groups ? { groups: who.groups } : {}),
       properties: {
         ...serverProperties(event, report.server.name),
-        ...clientProperties(report.client),
+        ...clientProperties(report.client, report.sessionId),
         ...present('$mcp_protocol_version', event.context.mcp?.protocolVersion),
         $session_id: who.sessionId,
         $mcp_resource_name: feedbackTool,
