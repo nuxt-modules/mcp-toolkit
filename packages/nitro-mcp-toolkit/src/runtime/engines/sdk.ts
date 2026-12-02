@@ -258,7 +258,8 @@ export const sdkEngine: McpEngine<never> = {
             ...(catalog.prompts.length ? { prompts: { listChanged: true } } : {}),
             ...(completes ? { completions: {} } : {}),
             ...(info.logging ? { logging: {} } : {}),
-            ...(extensions.length
+            // Advertised where the methods are served: 2026-07-28 only, as on h3-mcp.
+            ...(extensions.length && era === 'modern'
               ? {
                   extensions: Object.fromEntries(
                     extensions.map(({ id, settings = {} }) => [id, settings]),
