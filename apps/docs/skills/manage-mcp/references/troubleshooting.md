@@ -66,7 +66,7 @@ The continuation helpers work on every engine. Use `defineRequestState` for sign
 
 `outputSchema` remains supported, with return-type inference and runtime validation. Use a complete schema such as `z.object({ total: z.number() })` and return its data directly. No-argument tools omit `inputSchema` rather than adding `z.object({})`.
 
-Replace per-tool `cache: '10m'` with a Nitro cached application function using `maxAge: 600` seconds and an explicit `swr` setting. Keep that function outside the handler; check current authorization before calling it, and include verified identity in the key for private data. See the [complete cached product example](https://mcp-toolkit.nuxt.dev/1.x/advanced/caching#cache-public-data).
+Replace per-tool `cache: '10m'` with a Nitro cached application function using `maxAge: 600` seconds and an explicit `swr` setting. Keep that function outside the handler; check current authorization before calling it, and include verified identity in the key for private data. See the [complete cached product example](https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/caching#cache-public-data).
 
 JSON Schema’s `examples` annotation can describe expected inputs. Zod 4 emits it from `.meta({ examples })`. See [annotations and metadata](https://mcp-toolkit.nuxt.dev/1.x/core/tools/annotations-metadata) for the distinction between schema examples, custom `_meta.inputExamples`, and MCP metadata.
 
@@ -114,4 +114,4 @@ General resources and custom metadata remain available. Apps may return as a sep
 
 ## Verify your migrated application
 
-Run Nuxt preparation and your type checker, then test the built application with modern and legacy clients. Include scopes, private ownership, wrong/expired tokens, resource enumeration, prompt completion, streaming disconnects, and interaction capability fallbacks. See [testing](https://mcp-toolkit.nuxt.dev/1.x/advanced/testing).
+Run Nuxt preparation and your type checker, then test the built application with modern and legacy clients. Include scopes, private ownership, wrong/expired tokens, resource enumeration, prompt completion, streaming disconnects, and interaction capability fallbacks. See [testing](https://mcp-toolkit.nuxt.dev/1.x/advanced/tooling/testing).

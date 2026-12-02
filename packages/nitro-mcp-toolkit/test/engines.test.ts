@@ -144,7 +144,7 @@ describe('engine support', () => {
 
   it('matches the table on the engines page', async () => {
     const page = await readFile(
-      new URL('../../../apps/docs/content/5.advanced/12.engines.md', import.meta.url),
+      new URL('../../../apps/docs/content/6.advanced/2.protocol/2.engines.md', import.meta.url),
       'utf8',
     )
     const rows = Object.fromEntries(
