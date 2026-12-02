@@ -16,12 +16,11 @@ An application authentication service can also populate verified context. Never 
 
 ## Authenticate the MCP endpoint
 
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: {
-    oauth: { issuer: 'https://auth.example.com' },
-  },
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
+
+export default defineMcpServer({
+  oauth: { issuer: 'https://auth.example.com' },
 })
 ```
 

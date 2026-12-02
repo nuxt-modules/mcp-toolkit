@@ -10,11 +10,14 @@ export const { resolve } = createResolver(import.meta.url)
 export type McpHeaderValue = string | string[] | null | undefined
 export interface McpInspectorConfig { headers?: Record<string, McpHeaderValue> }
 
-export interface ModuleOptions extends McpModuleOptions {
+/** OAuth is configured in each server's `index.ts`, where adapters and runtime callbacks work. */
+export type McpServerModuleOptions = Omit<McpModuleOptions, 'oauth'>
+
+export interface ModuleOptions extends McpServerModuleOptions {
   enabled?: boolean
   autoImports?: boolean
   /** Named endpoints. Directories are relative to each Nuxt layer's server directory. */
-  servers?: Record<string, McpModuleOptions>
+  servers?: Record<string, McpServerModuleOptions>
   inspector?: McpInspectorConfig
   llms?: boolean
   /**
@@ -63,6 +66,9 @@ export default defineNuxtModule<ModuleOptions>({
     nuxt.hook('modules:done', () => {
       for (const [key, server] of configured) {
         const { dir = key === 'default' ? 'mcp' : `mcp-${key}`, ...config } = { ...defaults, ...server }
+        if ('oauth' in config) {
+          throw new Error(`[@nuxtjs/mcp-toolkit] \`oauth\` is no longer a module option (server \`${key}\`). Move it to that server's \`index.ts\`: \`export default defineMcpServer({ oauth })\`. See https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth`)
+        }
         const dirs = typeof dir === 'string' ? [dir] : dir
         // Nitro normalizes the same way, so links name the route it actually mounts.
         const trimmed = (server.route ?? (key === 'default' ? baseRoute : `${baseRoute}/${key}`)).trim().replace(/\/+$/, '')
