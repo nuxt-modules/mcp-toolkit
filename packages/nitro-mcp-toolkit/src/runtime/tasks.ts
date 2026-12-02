@@ -275,8 +275,8 @@ async function run(record: TaskRecord, spec: McpTaskSpec) {
  *
  * @example
  * ```ts
- * // server/mcp/plugins.ts
- * export default defineMcpPlugins([mcpTasks({ max: 100 })])
+ * // server/mcp/extensions.ts
+ * export default defineMcpExtensions([mcpTasks({ max: 100 })])
  * ```
  */
 export function mcpTasks(options: McpTasksOptions = {}): McpExtension {

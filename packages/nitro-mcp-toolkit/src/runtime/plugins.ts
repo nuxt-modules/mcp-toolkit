@@ -12,7 +12,7 @@ export type McpExtensionPlugin = ExtensionPlugin
 
 /**
  * Define the extensions an endpoint installs, as the default export of
- * `<dir>/plugins.ts`: toolkit extensions such as `mcpTasks()`, which run on
+ * `<dir>/extensions.ts`: toolkit extensions such as `mcpTasks()`, which run on
  * every engine, and h3-mcp plugins, which run on the default engine only.
  *
  * @experimental Extensions follow a contract that may change in any release.
@@ -22,14 +22,17 @@ export type McpExtensionPlugin = ExtensionPlugin
  *
  * @example
  * ```ts
- * // server/mcp/plugins.ts
- * import { defineMcpPlugins, mcpTasks } from 'nitro-mcp-toolkit'
+ * // server/mcp/extensions.ts
+ * import { defineMcpExtensions, mcpTasks } from 'nitro-mcp-toolkit'
  *
- * export default defineMcpPlugins([mcpTasks({ max: 100 })])
+ * export default defineMcpExtensions([mcpTasks({ max: 100 })])
  * ```
  */
-export function defineMcpPlugins(
-  plugins: readonly (McpExtension | McpExtensionPlugin)[],
+export function defineMcpExtensions(
+  extensions: readonly (McpExtension | McpExtensionPlugin)[],
 ): readonly (McpExtension | McpExtensionPlugin)[] {
-  return plugins
+  return extensions
 }
+
+/** @deprecated Use `defineMcpExtensions` in `<dir>/extensions.ts`. */
+export const defineMcpPlugins = defineMcpExtensions

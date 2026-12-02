@@ -14,7 +14,7 @@ export type DefinitionFiles = Partial<Record<DefinitionDir, readonly string[]>>
 const PATTERN = '**/*.{ts,js,mts,mjs}'
 
 const MODULE_EXTENSIONS = '{ts,js,mts,mjs}'
-const PLUGINS_FILE_RE = /^plugins\.(?:ts|js|mts|mjs)$/
+const EXTENSIONS_FILE_RE = /^(?:extensions|plugins)\.(?:ts|js|mts|mjs)$/
 
 /** A definition file, and everything its path says about the definition. */
 export interface DiscoveredDefinition {
@@ -85,15 +85,16 @@ async function discoverDirectory(dir: string): Promise<DiscoveredDefinition[]> {
 }
 
 /**
- * The optional plugins file beside the three directories. Its default export is
- * installed as the endpoint's `extensionPlugins`, which is how a plugin reaches
- * a `mcp()` server: the module carries only this path, never the plugins.
+ * The optional extensions file beside the three directories, `extensions.ts` or
+ * its former name `plugins.ts`. Its default export is installed on the
+ * endpoint, which is how an extension reaches a `mcp()` server: the module
+ * carries only this path, never the extensions.
  *
  * Sorted, and every match is returned — two of them is a configuration error,
  * reported where it can name the route rather than swallowed here.
  */
-export function discoverPlugins(dir: string | readonly string[]): Promise<string[]> {
-  return discoverRootFile(dir, 'plugins')
+export function discoverExtensions(dir: string | readonly string[]): Promise<string[]> {
+  return discoverRootFile(dir, '{extensions,plugins}')
 }
 
 export function discoverServerConfig(dir: string | readonly string[]): Promise<string[]> {
@@ -102,7 +103,7 @@ export function discoverServerConfig(dir: string | readonly string[]): Promise<s
 
 async function discoverRootFile(
   dir: string | readonly string[],
-  name: 'plugins' | 'index',
+  name: '{extensions,plugins}' | 'index',
 ): Promise<string[]> {
   if (typeof dir !== 'string') {
     for (const root of dir) {
@@ -122,9 +123,9 @@ async function discoverRootFile(
   return paths.sort((a, b) => a.localeCompare(b))
 }
 
-/** Whether `path` is the plugins file of the directory scanned at `dir`. */
-export function isPluginsFile(dir: string, path: string): boolean {
-  return dirname(path) === dir && PLUGINS_FILE_RE.test(basename(path))
+/** Whether `path` is the extensions file of the directory scanned at `dir`. */
+export function isExtensionsFile(dir: string, path: string): boolean {
+  return dirname(path) === dir && EXTENSIONS_FILE_RE.test(basename(path))
 }
 
 export function isServerConfigFile(dir: string, path: string): boolean {

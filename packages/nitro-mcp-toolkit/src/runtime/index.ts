@@ -12,7 +12,7 @@ export {
   authorizationServerMetadataUrl,
   protectedResourceMetadataUrl,
 } from './oauth.ts'
-export { defineMcpPlugins } from './plugins.ts'
+export { defineMcpExtensions, defineMcpPlugins } from './plugins.ts'
 export {
   defineMcpExtension,
   hasClientExtension,

@@ -46,7 +46,7 @@ export interface McpExtension extends McpExtensionSpec {
 
 /**
  * Define a protocol extension that runs on every engine. Install it from
- * `<dir>/plugins.ts` or with `createMcpHandler({ extensions })`.
+ * `<dir>/extensions.ts` or with `createMcpHandler({ extensions })`.
  *
  * @experimental The extension contract may change in any release.
  */

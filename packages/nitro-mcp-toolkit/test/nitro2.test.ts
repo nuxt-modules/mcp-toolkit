@@ -55,9 +55,9 @@ export default defineMcpResource({ uri: 'docs://readme', handler: () => 'Nitro 2
 import { defineMcpPrompt } from ${JSON.stringify(toolkit)}
 export default defineMcpPrompt({ handler: () => 'Review this app.' })
 `,
-      'server/mcp/plugins.ts': `
-import { defineMcpPlugins } from ${JSON.stringify(toolkit)}
-export default defineMcpPlugins([{ id: 'fixture/nitro2', settings: () => ({ enabled: true }) }])
+      'server/mcp/extensions.ts': `
+import { defineMcpExtensions } from ${JSON.stringify(toolkit)}
+export default defineMcpExtensions([{ id: 'fixture/nitro2', settings: () => ({ enabled: true }) }])
 `,
       'server/mcp-admin/tools/purge.ts': `
 import { defineMcpTool } from ${JSON.stringify(toolkit)}

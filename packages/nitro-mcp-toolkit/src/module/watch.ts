@@ -10,9 +10,9 @@ import { basename, dirname, extname, join, resolve, sep } from 'pathe'
 import {
   DEFINITION_DIRS,
   discoverDefinitions,
-  discoverPlugins,
+  discoverExtensions,
   discoverServerConfig,
-  isPluginsFile,
+  isExtensionsFile,
   isServerConfigFile,
 } from './discover.ts'
 import type { McpNitro, McpNitroHost } from './nitro.ts'
@@ -38,7 +38,7 @@ function watchableRoot(dir: string): string {
 }
 
 /**
- * Whether a path could change what is served: the plugins file, a definition
+ * Whether a path could change what is served: the extensions file, a definition
  * file in one of the three directories, or a directory on the way to one of
  * them. A directory counts because it can arrive with its files already inside
  * — a moved folder reports only itself, and on Linux a recursive watch attaches
@@ -47,7 +47,7 @@ function watchableRoot(dir: string): string {
 function couldChangeServed(dir: string, path: string): boolean {
   if (extname(path) && !DEFINITION_FILE_RE.test(path)) return false
 
-  if (isPluginsFile(dir, path) || isServerConfigFile(dir, path)) return true
+  if (isExtensionsFile(dir, path) || isServerConfigFile(dir, path)) return true
 
   return DEFINITION_DIRS.some((definitionDir) => {
     const scanned = join(dir, definitionDir)
@@ -62,7 +62,7 @@ function couldChangeServed(dir: string, path: string): boolean {
 async function served(dir: string): Promise<string> {
   const [definitions, plugins, config] = await Promise.all([
     discoverDefinitions(dir),
-    discoverPlugins(dir),
+    discoverExtensions(dir),
     discoverServerConfig(dir),
   ])
 

@@ -133,7 +133,7 @@ Connectors configure verification and discovery. Provider login and client regis
 - Put the authorization server in `authorizationServers`, never the enterprise IdP.
 - Keep `aud` bound to the MCP resource. Use Okta's `audience` only when its authorization server uses another identifier.
 
-Advertising the extension is optional. On the h3-mcp engine, a `plugins.ts` entry `{ id: 'io.modelcontextprotocol/enterprise-managed-authorization', settings: () => ({}) }` lists it under `capabilities.extensions` in `server/discover`. See [providers](https://mcp-toolkit.nuxt.dev/1.x/authentication/providers#enterprise-managed-authorization).
+Advertising the extension is optional. On the h3-mcp engine, an `extensions.ts` entry `{ id: 'io.modelcontextprotocol/enterprise-managed-authorization', settings: () => ({}) }` lists it under `capabilities.extensions` in `server/discover`. See [providers](https://mcp-toolkit.nuxt.dev/1.x/authentication/providers#enterprise-managed-authorization).
 
 ## Use a live verifier when needed
 

@@ -4,7 +4,7 @@ import { normalize } from 'pathe'
 import ts from 'typescript'
 import { z } from 'zod'
 import {
-  defineMcpPlugins,
+  defineMcpExtensions,
   defineMcpPrompt,
   defineMcpResource,
   defineMcpTool,
@@ -146,15 +146,15 @@ describe('the generated handler modules', () => {
   })
 })
 
-// Generated code imports the plugins file and is not typechecked with the app,
+// Generated code imports the extensions file and is not typechecked with the app,
 // so the helper is the only thing standing between a typo there and a runtime
 // failure. It takes toolkit extensions and the plugins h3-mcp installs, and nothing narrower.
-describe('the plugins convention', () => {
-  it('checks the array server/mcp/plugins.ts exports', () => {
-    expectTypeOf(defineMcpPlugins)
+describe('the extensions convention', () => {
+  it('checks the array server/mcp/extensions.ts exports', () => {
+    expectTypeOf(defineMcpExtensions)
       .parameter(0)
       .toEqualTypeOf<readonly (McpExtension | McpExtensionPlugin)[]>()
-    expectTypeOf(defineMcpPlugins([{ id: 'acme/stamp', settings: () => ({}) }])).toEqualTypeOf<
+    expectTypeOf(defineMcpExtensions([{ id: 'acme/stamp', settings: () => ({}) }])).toEqualTypeOf<
       readonly (McpExtension | McpExtensionPlugin)[]
     >()
 
