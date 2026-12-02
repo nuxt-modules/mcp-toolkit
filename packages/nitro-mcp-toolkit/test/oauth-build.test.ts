@@ -16,6 +16,15 @@ const resource = 'http://localhost/runtime/mcp'
 it.each([2, 3])(
   'serves runtime OAuth discovery and authorization in built Nitro %s',
   async (version) => {
+    const issuer = createServer((request, response) => {
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ issuer: 'http://127.0.0.1', path: request.url }))
+    })
+    issuer.listen(0, '127.0.0.1')
+    await once(issuer, 'listening')
+    const issuerAddress = issuer.address()
+    if (!issuerAddress || typeof issuerAddress === 'string') throw new Error('Missing issuer port')
+    const issuerUrl = `http://127.0.0.1:${issuerAddress.port}`
     const root = normalize(await realpath(await mkdtemp(join(tmpdir(), 'mcp-oauth-build-'))))
     await mkdir(join(root, 'server/mcp/tools'), { recursive: true })
     await writeFile(
@@ -25,6 +34,7 @@ import { defineMcpServer, createMcpOAuth } from ${JSON.stringify(toolkit)}
 export default defineMcpServer({
   oauth: createMcpOAuth({
     resource: ${JSON.stringify(resource)}, authorizationServers: ['https://auth.example.com'],
+    authorizationServer: ${JSON.stringify(issuerUrl)},
     verify(token, event) {
       if (!['member', 'outsider'].includes(token)) return false
       event.context.oauth = { sub: token, scope: 'read' }
@@ -97,6 +107,15 @@ export default defineMcpTool({ scopes: ['read'], handler: event => event.context
         resource,
         authorization_servers: ['https://auth.example.com'],
       })
+      // Configured in the server index, which used to leave this route unmounted.
+      const authorizationServer = await server.fetch(
+        new Request('http://localhost/.well-known/oauth-authorization-server'),
+      )
+      expect(authorizationServer.status).toBe(200)
+      expect(await authorizationServer.json()).toEqual({
+        issuer: 'http://127.0.0.1',
+        path: '/.well-known/oauth-authorization-server',
+      })
       for (const revision of ['2025-11-25', '2026-07-28']) {
         for (const [token, status] of [
           ['', 401],
@@ -130,6 +149,7 @@ export default defineMcpTool({ scopes: ['read'], handler: event => event.context
       }
     } finally {
       await server.close()
+      issuer.close()
       await rm(root, { recursive: true, force: true })
     }
   },

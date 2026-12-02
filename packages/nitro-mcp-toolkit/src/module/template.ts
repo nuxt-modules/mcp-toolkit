@@ -88,12 +88,23 @@ export default oauth.metadataHandler
 `
 }
 
-/** RFC 8414 document, proxied from the authorization server. */
-export function renderAuthorizationServer(oauthId: string): string {
+/**
+ * RFC 8414 document at the site root, for old clients that look on the
+ * resource origin. Answered by the first endpoint whose OAuth proxies one,
+ * whether it was configured in module options or in the server index.
+ */
+export function renderAuthorizationServer(handlerIds: readonly string[]): string {
+  const imports = handlerIds.map((id, index) => `import handler${index} from ${JSON.stringify(id)}`)
   return `${BANNER}
-import { oauth } from ${JSON.stringify(oauthId)}
+${imports.join('\n')}
 
-export default oauth.authorizationServerHandler
+const handlers = [${handlerIds.map((_id, index) => `handler${index}`).join(', ')}]
+
+export default (event) => {
+  const oauth = handlers.find((handler) => handler.oauth?.authorizationServerHandler)?.oauth
+  if (!oauth) return new Response(null, { status: 404 })
+  return oauth.authorizationServerHandler(event)
+}
 `
 }
 

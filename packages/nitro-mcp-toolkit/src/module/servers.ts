@@ -29,6 +29,11 @@ export function servedRoutes(nitro: Nitro): string[] {
   return instances.get(nitro)?.map((instance) => instance.route) ?? []
 }
 
+/** Handler ids of every `mcp()` instance on this Nitro, in mounting order. */
+export function servedHandlers(nitro: Nitro): string[] {
+  return instances.get(nitro)?.map((instance) => instance.handlerId) ?? []
+}
+
 /** `admin-mcp` becomes `adminMcp`, the name a route imports from `/servers`. */
 export function exportName(slug: string): string {
   const camel = slug.replace(/-([a-z0-9])/gi, (_, character: string) => character.toUpperCase())

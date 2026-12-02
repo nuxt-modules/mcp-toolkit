@@ -114,11 +114,12 @@ function merge(target: Fields, source: Fields): Fields {
 }
 
 function authFields(decision: McpAuthDecision): Fields {
-  const { stage, outcome, scheme, subject, required, missing } = decision
+  const { stage, outcome, scheme, subject, required, missing, reason } = decision
   return {
     mcp: {
       auth: {
         [stage]: outcome,
+        ...(reason ? { reason } : {}),
         ...(scheme ? { scheme } : {}),
         ...(subject ? { subject } : {}),
         ...(required || missing

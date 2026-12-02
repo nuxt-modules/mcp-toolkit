@@ -1,11 +1,11 @@
 import { configError } from '../runtime/errors.ts'
-import { readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'pathe'
 import { discoverDefinitions, discoverPlugins, discoverServerConfig } from './discover.ts'
 import { resolveModuleOptions } from './options.ts'
 import { reportDefinitions } from './report.ts'
 import { serverNameFromPackage } from './naming.ts'
-import { discoverableRoutes, registerServer, servedRoutes } from './servers.ts'
+import { discoverableRoutes, registerServer, servedHandlers, servedRoutes } from './servers.ts'
 import { slugify } from '../runtime/route.ts'
 import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
 import {
@@ -24,6 +24,7 @@ import type { McpModuleOptions } from './options.ts'
 import type { McpNitro, McpNitroHost } from './nitro.ts'
 
 const AS_METADATA = '/.well-known/oauth-authorization-server'
+const AS_METADATA_ID = '#mcp/oauth-authorization-server'
 const VERCEL_TRACING = '#mcp/vercel-tracing'
 const AI_CATALOG = '/.well-known/ai-catalog.json'
 const AI_CATALOG_ID = '#mcp/ai-catalog'
@@ -58,6 +59,36 @@ function publishForDiscovery(nitro: McpNitro, route: string, slug: string, handl
   nitro.options.handlers.push({
     route: AI_CATALOG,
     handler: AI_CATALOG_ID,
+    lazy: true,
+    middleware: false,
+  })
+}
+
+/**
+ * Whether the app serves this path from its own route file. Nitro releases
+ * disagree on which of two handlers on one route wins, so the module steps
+ * aside instead of relying on the order.
+ */
+function hasRouteFile(nitro: McpNitro, route: string): boolean {
+  const name = basename(route)
+  return nitro.options.scanDirs.some((scanDir) => {
+    const dir = resolve(scanDir, nitro.options.routesDir || 'routes', route.slice(1, -name.length))
+    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false
+    return readdirSync(dir, { withFileTypes: true }).some((entry) =>
+      entry.isDirectory() ? entry.name === name : entry.name.startsWith(`${name}.`),
+    )
+  })
+}
+
+/** One RFC 8414 route for the app, answered by whichever endpoint has an issuer to proxy. */
+function mountAuthorizationServer(nitro: McpNitro): void {
+  if (AS_METADATA_ID in nitro.options.virtual) return
+  if (nitro.options.handlers.some((handler) => handler.route === AS_METADATA)) return
+  if (hasRouteFile(nitro, AS_METADATA)) return
+  nitro.options.virtual[AS_METADATA_ID] = () => renderAuthorizationServer(servedHandlers(nitro))
+  nitro.options.handlers.push({
+    route: AS_METADATA,
+    handler: AS_METADATA_ID,
     lazy: true,
     middleware: false,
   })
@@ -102,7 +133,6 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       const registryId = `#mcp/${slug}/registry`
       const oauthId = `#mcp/${slug}/oauth`
       const metadataId = `#mcp/${slug}/oauth-metadata`
-      const asId = `#mcp/${slug}/oauth-authorization-server`
 
       if (handlerId in nitro.options.virtual) {
         throw configError(
@@ -197,19 +227,6 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
           lazy: true,
           middleware: false,
         })
-
-        if (
-          oauth.authorizationServer &&
-          !nitro.options.handlers.some((handler) => handler.route === AS_METADATA)
-        ) {
-          nitro.options.virtual[asId] = () => renderAuthorizationServer(oauthId)
-          nitro.options.handlers.push({
-            route: AS_METADATA,
-            handler: asId,
-            lazy: true,
-            middleware: false,
-          })
-        }
       }
 
       if (!oauth) {
@@ -223,6 +240,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         })
       }
 
+      mountAuthorizationServer(nitro)
       if (discovery) publishForDiscovery(nitro, route, slug, handlerId)
       if (server.tracing !== false) traceOnVercel(nitro)
       reportDefinitions(nitro, route, definitionsDir, include, discovery)

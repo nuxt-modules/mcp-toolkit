@@ -1,6 +1,9 @@
-import { mcpErrors } from './errors.ts'
+import { asProtocolError, mcpErrors, protocolData } from './errors.ts'
+import { peekBody } from './cancellation.ts'
+import { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 import type { H3Event } from 'h3'
-import type { McpDefinition } from './definition.ts'
+import type { McpCatalog, McpDefinition } from './definition.ts'
+import type { McpRegistration } from './validate.ts'
 import type { McpOAuthClaims } from './oauth.ts'
 
 /** Scopes a refused call needs, per request, for the `403` `WWW-Authenticate` challenge. */
@@ -56,4 +59,121 @@ export function requireScopes(
     missing,
     data: { requiredScopes: scopes, missingScopes: missing },
   })
+}
+
+/** Carries a scope refusal out of authentication, past the engine. @internal */
+export class ScopeRefusal extends Error {
+  readonly response: Response
+
+  constructor(response: Response) {
+    super('Insufficient scope')
+    this.response = response
+  }
+}
+
+/** A definition a modern request names in its `Mcp-Method` and `Mcp-Name` headers. */
+export interface McpScopedCall {
+  kind: McpDefinition['kind']
+  name: string
+  scopes: string[]
+}
+
+const NAMED_BY: Record<string, 'name' | 'uri'> = {
+  'tools/call': 'name',
+  'prompts/get': 'name',
+  'resources/read': 'uri',
+}
+
+const METHOD_OF: Record<McpDefinition['kind'], string> = {
+  tool: 'tools/call',
+  prompt: 'prompts/get',
+  resource: 'resources/read',
+}
+
+/**
+ * The scoped definitions a call names directly, keyed by method and name or
+ * URI. Resource templates are left out: matching a URI against them is the
+ * engine's job.
+ */
+export function scopedCalls(
+  registrations: readonly McpRegistration[],
+  catalog: McpCatalog,
+): Map<string, McpScopedCall> {
+  const calls = new Map<string, McpScopedCall>()
+  for (const { definition, identity } of registrations) {
+    if (!definition.scopes?.length) continue
+    const key =
+      'uri' in definition && typeof definition.uri === 'string'
+        ? catalog.resources.some((resource) => resource.uri === definition.uri)
+          ? definition.uri
+          : undefined
+        : identity.name
+    if (key === undefined) continue
+    calls.set(`${METHOD_OF[definition.kind]} ${key}`, {
+      kind: definition.kind,
+      name: identity.name,
+      scopes: definition.scopes,
+    })
+  }
+  return calls
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Refuse a modern call to a scoped definition before the engine answers it.
+ *
+ * The engine streams its answer when a request carries a progress token, and
+ * a stream has already sent `200` by the time the definition refuses the call,
+ * so the `403` and its `insufficient_scope` challenge never reach the client.
+ * The definition still checks its scopes; this only moves the refusal ahead of
+ * the stream.
+ */
+export async function refuseOutOfScope(
+  event: H3Event,
+  calls: ReadonlyMap<string, McpScopedCall>,
+  maxBodySize: number | undefined,
+): Promise<{ response: Response; call: McpScopedCall; missing: string[] } | undefined> {
+  const method = event.req.headers.get('mcp-method')
+  if (
+    !method ||
+    !(method in NAMED_BY) ||
+    event.req.headers.get('mcp-protocol-version') !== MODERN_PROTOCOL_VERSION
+  )
+    return undefined
+
+  const body = await peekBody(event, maxBodySize)
+  if (!isRecord(body) || body.method !== method || !isRecord(body.params)) return undefined
+  const meta = body.params._meta
+  if (
+    !isRecord(meta) ||
+    meta['io.modelcontextprotocol/protocolVersion'] !== MODERN_PROTOCOL_VERSION
+  )
+    return undefined
+  const { id } = body
+  if (typeof id !== 'string' && !(typeof id === 'number' && Number.isInteger(id))) return undefined
+  const target = body.params[NAMED_BY[method]!]
+  const call = typeof target === 'string' ? calls.get(`${method} ${target}`) : undefined
+  if (!call) return undefined
+
+  try {
+    requireScopes(event, call.scopes, call.kind, call.name)
+    return undefined
+  } catch (thrown) {
+    const error = asProtocolError(thrown)
+    if (!error) throw thrown
+    const data = protocolData(error)
+    const response = new Response(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        error: { code: error.code, message: error.message, ...(data ? { data } : {}) },
+      }),
+      { status: error.status, headers: { 'content-type': 'application/json' } },
+    )
+    const granted = grantedScopes(event.context.oauth)
+    return { response, call, missing: call.scopes.filter((scope) => !granted.has(scope)) }
+  }
 }
