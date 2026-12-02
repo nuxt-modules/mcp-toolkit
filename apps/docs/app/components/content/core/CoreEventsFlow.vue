@@ -17,7 +17,7 @@ interface FlowStep {
 const actors: { id: Actor, label: string, hint: string, icon: string }[] = [
   { id: 'app', label: 'Your app', hint: 'calls emit()', icon: 'i-lucide-app-window' },
   { id: 'server', label: 'Your MCP server', hint: 'toolkit', icon: 'i-lucide-server' },
-  { id: 'client', label: 'MCP client', hint: 'ChatGPT · eve', icon: 'i-lucide-bot' },
+  { id: 'client', label: 'MCP client', hint: 'ChatGPT · eve', icon: 'i-lucide-messages-square' },
 ]
 
 // Centre of each actor's column, as a share of the stage width.
