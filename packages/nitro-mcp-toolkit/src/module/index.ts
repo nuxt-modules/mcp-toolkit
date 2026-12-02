@@ -46,7 +46,11 @@ declare module 'nitro/types' {
  * A Nitro module serving one MCP endpoint. `handlerId` is the generated module
  * a route or a plugin imports to reach that endpoint's handler.
  */
-export type McpNitroModule = NitroModule & { handlerId: string }
+export type McpNitroModule = NitroModule & {
+  handlerId: string
+  /** The name this endpoint's handler has on `nitro-mcp-toolkit/servers`. */
+  exportName: string
+}
 
 /**
  * Serve an MCP endpoint from the files under `dir`: every definition in
@@ -74,6 +78,7 @@ export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
   return {
     name: module.name,
     handlerId: module.handlerId,
+    exportName: module.exportName,
     setup(nitro) {
       module.setup(nitro, {
         // The release candidates renamed the hook, and redirect only listeners
