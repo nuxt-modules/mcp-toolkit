@@ -29,7 +29,7 @@
     "docus": "^5.15.0",
     "minimark": "^1.0.0",
     "motion-v": "^2.9.0",
-    "nuxt": "^4.7.0",
+    "nuxt": "^4.7.1",
     "vgpu": "^0.3.0"
   },
   "devDependencies": {
