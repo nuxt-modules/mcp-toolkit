@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 interface SecurityGate {
   id: string
@@ -62,7 +62,6 @@ const gates: SecurityGate[] = [
 ]
 
 const selectedId = ref<string>('origin')
-const selectedGate = computed(() => gates.find(g => g.id === selectedId.value) ?? gates[0]!)
 </script>
 
 <template>
@@ -118,15 +117,43 @@ const selectedGate = computed(() => gates.find(g => g.id === selectedId.value) ?
       <div class="mt-3 border border-default bg-muted/30 p-3.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="font-mono text-xs font-medium text-primary">{{ selectedGate.order }}</span>
-            <span class="font-mono text-xs font-semibold text-highlighted">{{ selectedGate.name }}</span>
+            <span class="grid font-mono text-xs font-medium text-primary">
+              <span
+                v-for="gate in gates"
+                :key="gate.id"
+                class="col-start-1 row-start-1"
+                :class="{ invisible: gate.id !== selectedId }"
+                :aria-hidden="gate.id !== selectedId"
+              >{{ gate.order }}</span>
+            </span>
+            <span class="grid font-mono text-xs font-semibold text-highlighted">
+              <span
+                v-for="gate in gates"
+                :key="gate.id"
+                class="col-start-1 row-start-1"
+                :class="{ invisible: gate.id !== selectedId }"
+                :aria-hidden="gate.id !== selectedId"
+              >{{ gate.name }}</span>
+            </span>
           </div>
-          <span class="font-mono text-[11px] text-dimmed">
-            Default: {{ selectedGate.defaultBehavior }}
+          <span class="grid font-mono text-[11px] text-dimmed">
+            <span
+              v-for="gate in gates"
+              :key="gate.id"
+              class="col-start-1 row-start-1"
+              :class="{ invisible: gate.id !== selectedId }"
+              :aria-hidden="gate.id !== selectedId"
+            >Default: {{ gate.defaultBehavior }}</span>
           </span>
         </div>
-        <p class="mt-2 text-xs leading-relaxed text-default">
-          {{ selectedGate.detail }}
+        <p class="grid mt-2 text-xs leading-relaxed text-default">
+          <span
+            v-for="gate in gates"
+            :key="gate.id"
+            class="col-start-1 row-start-1"
+            :class="{ invisible: gate.id !== selectedId }"
+            :aria-hidden="gate.id !== selectedId"
+          >{{ gate.detail }}</span>
         </p>
       </div>
     </div>

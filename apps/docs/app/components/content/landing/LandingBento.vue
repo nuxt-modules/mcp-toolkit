@@ -299,7 +299,7 @@ expect(res.structuredContent).toEqual({ total: 42 })`
 
         <div class="flex justify-end border-t border-default pt-4">
           <NuxtLink
-            to="/1.x/advanced/testing"
+            to="/1.x/advanced/tooling/testing"
             class="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-primary transition-colors motion-reduce:transition-none"
           >
             <span>Testing &amp; evals</span>
@@ -350,7 +350,7 @@ expect(res.structuredContent).toEqual({ total: 42 })`
 
         <div class="flex justify-end border-t border-default pt-4">
           <NuxtLink
-            to="/1.x/advanced/protocol-runtimes"
+            to="/1.x/advanced/protocol/runtimes"
             class="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-primary transition-colors motion-reduce:transition-none"
           >
             <span>Protocol &amp; runtimes</span>

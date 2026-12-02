@@ -37,7 +37,6 @@ const modes: PromptMode[] = [
 ]
 
 const activeIndex = ref(0)
-const current = computed(() => modes[activeIndex.value]!)
 </script>
 
 <template>
@@ -116,36 +115,58 @@ const current = computed(() => modes[activeIndex.value]!)
         <div class="mb-2.5 text-xs font-medium text-default md:hidden">
           02 · Handler returns
         </div>
-        <pre class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-6 text-highlighted"><code>{{ current.handlerLines.join('\n') }}</code></pre>
+        <div class="grid">
+          <pre
+            v-for="(mode, index) in modes"
+            :key="index"
+            class="col-start-1 row-start-1 m-0 whitespace-pre-wrap break-words font-mono text-xs leading-6 text-highlighted"
+            :class="{ invisible: index !== activeIndex }"
+            :aria-hidden="index !== activeIndex"
+          ><code>{{ mode.handlerLines.join('\n') }}</code></pre>
+        </div>
       </div>
 
       <div class="bg-elevated/30 p-5">
         <div class="mb-2.5 text-xs font-medium text-default md:hidden">
           03 · Client chat thread
         </div>
-        <div class="space-y-2.5">
+        <div class="grid">
           <div
-            v-for="(message, idx) in current.messages"
-            :key="idx"
-            class="border-l-2 pl-3 text-xs leading-relaxed"
-            :class="message.role === 'assistant' ? 'border-primary' : 'border-muted'"
+            v-for="(mode, index) in modes"
+            :key="index"
+            class="col-start-1 row-start-1 space-y-2.5"
+            :class="{ invisible: index !== activeIndex }"
+            :aria-hidden="index !== activeIndex"
           >
             <div
-              class="mb-0.5 font-mono text-[10px] uppercase tracking-wider"
-              :class="message.role === 'assistant' ? 'text-primary' : 'text-muted'"
+              v-for="(message, idx) in mode.messages"
+              :key="idx"
+              class="border-l-2 pl-3 text-xs leading-relaxed"
+              :class="message.role === 'assistant' ? 'border-primary' : 'border-muted'"
             >
-              {{ message.role }}
-            </div>
-            <div class="whitespace-pre-line font-mono text-[11px] text-highlighted">
-              {{ message.text }}
+              <div
+                class="mb-0.5 font-mono text-[10px] uppercase tracking-wider"
+                :class="message.role === 'assistant' ? 'text-primary' : 'text-muted'"
+              >
+                {{ message.role }}
+              </div>
+              <div class="whitespace-pre-line font-mono text-[11px] text-highlighted">
+                {{ message.text }}
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <figcaption class="border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
-      {{ current.note }}
+    <figcaption class="grid border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
+      <span
+        v-for="(mode, index) in modes"
+        :key="index"
+        class="col-start-1 row-start-1"
+        :class="{ invisible: index !== activeIndex }"
+        :aria-hidden="index !== activeIndex"
+      >{{ mode.note }}</span>
     </figcaption>
   </figure>
 </template>

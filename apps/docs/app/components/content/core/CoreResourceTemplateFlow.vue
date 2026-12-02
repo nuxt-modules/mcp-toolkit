@@ -131,17 +131,29 @@ const current = computed(() => samples[activeIndex.value]!)
             </span>
           </span>
         </div>
-        <div
-          class="font-mono text-xs leading-relaxed"
-          :class="current.status === 'ok' ? 'text-highlighted' : 'text-red-600 dark:text-red-400'"
-        >
-          {{ current.result }}
+        <div class="grid font-mono text-xs leading-relaxed">
+          <span
+            v-for="(sample, index) in samples"
+            :key="sample.id"
+            class="col-start-1 row-start-1"
+            :class="[
+              sample.status === 'ok' ? 'text-highlighted' : 'text-red-600 dark:text-red-400',
+              { invisible: index !== activeIndex },
+            ]"
+            :aria-hidden="index !== activeIndex"
+          >{{ sample.result }}</span>
         </div>
       </div>
     </div>
 
-    <figcaption class="border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
-      {{ current.note }}
+    <figcaption class="grid border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
+      <span
+        v-for="(sample, index) in samples"
+        :key="sample.id"
+        class="col-start-1 row-start-1"
+        :class="{ invisible: index !== activeIndex }"
+        :aria-hidden="index !== activeIndex"
+      >{{ sample.note }}</span>
     </figcaption>
   </figure>
 </template>

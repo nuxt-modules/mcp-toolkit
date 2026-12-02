@@ -167,16 +167,24 @@ function lineClass(accent?: 'primary' | 'amber' | 'red' | 'muted') {
             <span class="font-medium text-default">Handler</span>
             <span class="font-mono text-[11px] text-muted">{{ current.stageLabel }}</span>
           </div>
-          <pre class="m-0 font-mono text-xs leading-6"><code><template
-            v-for="(line, i) in current.handlerLines"
-            :key="i"
-          ><span
-            v-if="line.muted"
-            class="text-muted"
-          >{{ line.muted }}</span><span
-            v-else
-            class="text-highlighted"
-          >{{ line.code }}</span>{{ i < current.handlerLines.length - 1 ? '\n' : '' }}</template></code></pre>
+          <div class="grid">
+            <pre
+              v-for="(item, index) in cases"
+              :key="item.id"
+              class="col-start-1 row-start-1 m-0 font-mono text-xs leading-6"
+              :class="{ invisible: index !== activeIndex }"
+              :aria-hidden="index !== activeIndex"
+            ><code><template
+              v-for="(line, i) in item.handlerLines"
+              :key="i"
+            ><span
+              v-if="line.muted"
+              class="text-muted"
+            >{{ line.muted }}</span><span
+              v-else
+              class="text-highlighted"
+            >{{ line.code }}</span>{{ i < item.handlerLines.length - 1 ? '\n' : '' }}</template></code></pre>
+          </div>
         </div>
       </div>
 
@@ -206,15 +214,29 @@ function lineClass(accent?: 'primary' | 'amber' | 'red' | 'muted') {
           <span class="font-medium text-default">Wire response</span>
           <span class="font-mono text-[11px] text-muted">JSON-RPC 2.0</span>
         </div>
-        <pre class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-6"><code><template
-          v-for="(line, i) in current.wireLines"
-          :key="i"
-        ><span :class="lineClass(line.accent)">{{ line.text }}</span>{{ i < current.wireLines.length - 1 ? '\n' : '' }}</template></code></pre>
+        <div class="grid">
+          <pre
+            v-for="(item, index) in cases"
+            :key="item.id"
+            class="col-start-1 row-start-1 m-0 whitespace-pre-wrap break-words font-mono text-xs leading-6"
+            :class="{ invisible: index !== activeIndex }"
+            :aria-hidden="index !== activeIndex"
+          ><code><template
+            v-for="(line, i) in item.wireLines"
+            :key="i"
+          ><span :class="lineClass(line.accent)">{{ line.text }}</span>{{ i < item.wireLines.length - 1 ? '\n' : '' }}</template></code></pre>
+        </div>
       </div>
     </div>
 
-    <figcaption class="border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
-      {{ current.note }}
+    <figcaption class="grid border-t border-default px-5 py-3 text-xs leading-relaxed text-muted">
+      <span
+        v-for="(item, index) in cases"
+        :key="item.id"
+        class="col-start-1 row-start-1"
+        :class="{ invisible: index !== activeIndex }"
+        :aria-hidden="index !== activeIndex"
+      >{{ item.note }}</span>
     </figcaption>
   </figure>
 </template>
