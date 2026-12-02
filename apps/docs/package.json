@@ -29,13 +29,15 @@
     "docus": "^5.15.0",
     "minimark": "^1.0.0",
     "motion-v": "^2.9.0",
-    "nuxt": "^4.6.4",
-    "shaders": "^4.0.6"
+    "nuxt": "^4.7.0",
+    "vgpu": "^0.3.0"
   },
   "devDependencies": {
     "@nuxt/eslint-config": "^1.17.0",
+    "@vgpu/wgsl": "^0.3.0",
+    "@webgpu/types": "^0.1.69",
     "eslint": "^10.14.0",
     "evalite": "1.0.0-beta.16",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   }
 }

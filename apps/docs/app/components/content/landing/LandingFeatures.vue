@@ -3,8 +3,8 @@
     :ui="{
       title: 'text-left',
       description: 'text-left',
-      root: 'bg-linear-to-b border-t border-default from-muted dark:from-muted/40 to-default',
-      features: 'xl:grid-cols-4 lg:gap-10',
+      root: 'border-t border-default bg-default',
+      container: 'py-16 sm:py-22 lg:py-26',
     }"
   >
     <template #title>
@@ -23,8 +23,8 @@
       />
     </template>
 
-    <template #features>
+    <ul class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-0 border-t border-l border-default">
       <slot name="features" />
-    </template>
+    </ul>
   </UPageSection>
 </template>

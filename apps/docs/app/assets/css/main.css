@@ -8,6 +8,20 @@
 
 .dark {
   --ui-bg: #060606;
+  color-scheme: dark;
+}
+
+/* Clip horizontal overflow without breaking position: sticky; keep sideways trackpad swipe navigation working.
+   Body only: on html it stops the scroll lock's body overflow reaching the viewport, scrolling the sticky header away. */
+body {
+  overflow-x: clip;
+}
+
+/* Disable vertical rubber-band bounce on mouse/trackpad-only devices while keeping pull-to-refresh on touchscreens. */
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  html {
+    overscroll-behavior-y: none;
+  }
 }
 
 .main-gradient {
@@ -15,10 +29,7 @@
 }
 
 .chroma-text {
-  /* Original Dia gradient kept for reference */
-  /* background-image: linear-gradient(90deg, #000000 0, #000000 33.33%, #c679c4 40%, #fa3d1d 45%, #ffb005 50%, #e1e1fe 55%, #0358f7 60%, transparent 66.67%, transparent); */
-
-  /* Nuxt-themed gradient */
+  /* Text starts on the transparent tail and is revealed by the emerald/cyan sweep as ChromaText animates to 0%. */
   background-image: linear-gradient(90deg, #000000 0, #000000 33.33%, #00DC82 45%, #36E4DA 55%, #00DC82 60%, transparent 66.67%, transparent);
   background-size: 300% 100%;
   background-position: 100% 0;
@@ -30,9 +41,33 @@
 }
 
 .dark .chroma-text {
-  /* Original Dia gradient kept for reference */
-  /* background-image: linear-gradient(90deg, #ffffff 0, #ffffff 33.33%, #c679c4 40%, #fa3d1d 45%, #ffb005 50%, #e1e1fe 55%, #0358f7 60%, transparent 66.67%, transparent); */
-
-  /* Nuxt-themed gradient */
   background-image: linear-gradient(90deg, #ffffff 0, #ffffff 33.33%, #00DC82 45%, #36E4DA 55%, #00DC82 60%, transparent 66.67%, transparent);
+}
+
+@keyframes lp-beacon {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.lp-beacon {
+  animation: lp-beacon 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chroma-text {
+    background-position: 0% 0 !important;
+    filter: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .lp-beacon {
+    animation: none !important;
+  }
 }
