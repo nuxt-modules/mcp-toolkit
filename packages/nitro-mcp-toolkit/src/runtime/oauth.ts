@@ -28,10 +28,10 @@ const CORS = {
  * @see https://datatracker.ietf.org/doc/html/rfc9728
  */
 export interface McpProtectedResourceMetadata {
-  resource: string
-  authorization_servers: string[]
-  bearer_methods_supported: ['header']
-  scopes_supported?: string[]
+  readonly resource: string
+  readonly authorization_servers: readonly string[]
+  readonly bearer_methods_supported: readonly ['header']
+  readonly scopes_supported?: readonly string[]
 }
 
 /**
@@ -156,8 +156,7 @@ export interface McpMetadataEvent {
 }
 
 /**
- * Key of what the handler needs to build OAuth challenges. Kept off the public
- * shape so a request-derived `resource` can be added without changing it.
+ * Key of what the handler needs to build OAuth challenges.
  *
  * @internal
  */
@@ -202,6 +201,12 @@ export interface McpOAuth {
    * definition requires; empty for `createMcpOAuth`, which sees no definitions.
    */
   scopes: Readonly<Record<string, readonly string[]>>
+  /**
+   * The RFC 9728 document `metadataHandler` serves: the resolved `resource`,
+   * the issuers in `authorization_servers` and the advertised
+   * `scopes_supported`, for an authorization server that must agree with them.
+   */
+  metadata: McpProtectedResourceMetadata
   /** @internal */
   readonly [oauthChallenge]: McpOAuthChallenge
   /** @internal */
@@ -426,12 +431,12 @@ export function buildMcpOAuth(
   for (const { name, scopes: needed = [] } of definitions)
     if (name) for (const scope of new Set(needed)) (required[scope] ??= []).push(name)
   const metadataUrl = protectedResourceMetadataUrl(resource)
-  const metadata: McpProtectedResourceMetadata = {
+  const metadata: McpProtectedResourceMetadata = Object.freeze({
     resource,
-    authorization_servers: issuers,
-    bearer_methods_supported: ['header'],
-    ...(scopes.length ? { scopes_supported: scopes } : {}),
-  }
+    authorization_servers: Object.freeze(issuers),
+    bearer_methods_supported: Object.freeze(['header'] as const),
+    ...(scopes.length ? { scopes_supported: Object.freeze([...scopes]) } : {}),
+  })
 
   const auth: McpAuthOptions = {
     schemes: ['bearer'],
@@ -462,6 +467,7 @@ export function buildMcpOAuth(
       ? authorizationServerHandlerFor(proxied)
       : async () => new Response(null, { status: 404 }),
     scopes: Object.freeze(required),
+    metadata,
     [oauthBuild]: (declaring) => buildMcpOAuth(options, declaring),
     [oauthChallenge]: { resourceMetadataUrl: metadataUrl.href, ...(scope ? { scope } : {}) },
   }

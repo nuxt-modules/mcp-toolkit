@@ -47,7 +47,7 @@ export default defineMcpTool({
 })
 ```
 
-The endpoint advertises the union of its definitions' `scopes` in metadata and the 401 challenge; `extraScopes` on `oauth` adds to it and `oauth.scopes` replaces it. `handler.oauth.scopes` maps each advertised or declared scope to the names of the definitions requiring it, for consent pages. `scopes` on a definition requires every named scope on each invocation. Scope claims come from verified `scope` or `scp`. Checks also protect resource-template enumeration and resource/prompt completion callbacks.
+The endpoint advertises the union of its definitions' `scopes` in metadata and the 401 challenge; `extraScopes` on `oauth` adds to it and `oauth.scopes` replaces it. `handler.oauth.scopes` maps each advertised or declared scope to the names of the definitions requiring it, for consent pages. `handler.oauth.metadata` is the protected-resource document it serves (`resource`, `authorization_servers`, `scopes_supported`); pass those to a same-app authorization server such as Better Auth instead of rebuilding them. `scopes` on a definition requires every named scope on each invocation. Scope claims come from verified `scope` or `scp`. Checks also protect resource-template enumeration and resource/prompt completion callbacks.
 
 Scoped definitions still appear in the authenticated catalog. Protect an endpoint separately when its metadata is sensitive. Authentication and authorization run for the current request; application queries must also enforce ownership and tenant boundaries.
 
