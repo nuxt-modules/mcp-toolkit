@@ -1,6 +1,6 @@
 import { configError } from './errors.ts'
 import type { H3Event } from 'h3/generic'
-import { isMcpOAuth, oauthBuild } from './oauth.ts'
+import { isMcpOAuth, oauthBuild, oauthServer } from './oauth.ts'
 import type { McpOAuth, McpOAuthOptions } from './oauth.ts'
 
 export type McpAuthScheme = 'bearer' | 'api-key'
@@ -38,7 +38,11 @@ export function assertMcpOAuth(oauth: McpOAuthOptions | McpOAuth): void {
         oauth.auth.enabled === false ||
         !oauth.auth.schemes?.includes('bearer') ||
         typeof oauth.metadataHandler !== 'function'
-      : !(typeof oauth.issuer === 'string' || Array.isArray(oauth.issuer)) ||
+      : !(
+          typeof oauth.issuer === 'string' ||
+          Array.isArray(oauth.issuer) ||
+          typeof oauth[oauthServer] === 'function'
+        ) ||
         (oauth.resource !== undefined && typeof oauth.resource !== 'string'))
   ) {
     throw configError(

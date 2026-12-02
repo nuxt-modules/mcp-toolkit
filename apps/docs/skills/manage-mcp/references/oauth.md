@@ -106,6 +106,17 @@ export default defineMcpServer({ oauth: workos({ issuer: 'https://acme.authkit.a
 
 WorkOS uses Connect access tokens with the MCP resource configured as a Resource Indicator. `WORKOS_AUTHKIT_ISSUER` can supply the issuer. AuthKit session tokens or tokens whose audience is only the environment client ID are refused.
 
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
+import { accounts } from '@nuxtjs/mcp-toolkit/oauth/accounts'
+
+export default defineMcpServer({
+  oauth: accounts({ login: '/login', user: async (event) => (await getUserSession(event)).user }),
+})
+```
+
+`accounts()` and `github()` make the endpoint its own authorization server, under `<route>/oauth/*`, with a consent page per client. `accounts()` reads the app's own session; `user` must return an object with `sub`, and `login` must send the user back to its `redirect` query. `github()` signs users in with a GitHub App with expiring user tokens (`NUXT_OAUTH_GITHUB_CLIENT_ID` and `_SECRET`); tools read the GitHub token with `upstreamToken(event)`. Both need `NUXT_MCP_OAUTH_SECRET` of at least 32 characters (`github()` derives one from its client secret otherwise). Nothing is stored, so `authorize` is what revokes a user.
+
 Connectors configure verification and discovery. Provider login and client registration still need provider-side setup and testing with the intended MCP clients.
 
 ## Support enterprise-managed authorization

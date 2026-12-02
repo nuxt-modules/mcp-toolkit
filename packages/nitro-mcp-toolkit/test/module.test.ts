@@ -52,12 +52,22 @@ describe('the mcp() module', () => {
     expect(nitro.options.handlers).toMatchObject([
       { route: '/mcp', handler: '#mcp/mcp/handler', lazy: true, middleware: false },
       { route: '/.well-known/oauth-protected-resource/mcp' },
+      { route: '/mcp/oauth/**', handler: '#mcp/mcp/oauth-server' },
+      {
+        route: '/.well-known/oauth-authorization-server/mcp',
+        handler: '#mcp/mcp/oauth-server-metadata',
+      },
       {
         route: '/.well-known/oauth-authorization-server',
         handler: '#mcp/oauth-authorization-server',
       },
       { route: '/admin/mcp', handler: '#mcp/admin-mcp/handler', lazy: true, middleware: false },
       { route: '/.well-known/oauth-protected-resource/admin/mcp' },
+      { route: '/admin/mcp/oauth/**', handler: '#mcp/admin-mcp/oauth-server' },
+      {
+        route: '/.well-known/oauth-authorization-server/admin/mcp',
+        handler: '#mcp/admin-mcp/oauth-server-metadata',
+      },
     ])
   })
 
@@ -389,6 +399,11 @@ describe('the mcp() module', () => {
         route: '/.well-known/oauth-protected-resource/oauth/mcp',
         handler: '#mcp/oauth-mcp/oauth-metadata',
       },
+      { route: '/oauth/mcp/oauth/**', handler: '#mcp/oauth-mcp/oauth-server' },
+      {
+        route: '/.well-known/oauth-authorization-server/oauth/mcp',
+        handler: '#mcp/oauth-mcp/oauth-server-metadata',
+      },
       {
         route: '/.well-known/oauth-authorization-server',
         handler: '#mcp/oauth-authorization-server',
@@ -442,6 +457,11 @@ describe('the mcp() module', () => {
         route: '/.well-known/oauth-protected-resource/admin/mcp',
         handler: '#mcp/admin-mcp/oauth-metadata',
       },
+      { route: '/admin/mcp/oauth/**', handler: '#mcp/admin-mcp/oauth-server' },
+      {
+        route: '/.well-known/oauth-authorization-server/admin/mcp',
+        handler: '#mcp/admin-mcp/oauth-server-metadata',
+      },
       {
         route: '/.well-known/oauth-authorization-server',
         handler: '#mcp/oauth-authorization-server',
@@ -491,6 +511,8 @@ describe('the mcp() module', () => {
     expect(app.options.handlers.map((handler) => handler.route)).toEqual([
       '/mcp',
       '/.well-known/oauth-protected-resource/mcp',
+      '/mcp/oauth/**',
+      '/.well-known/oauth-authorization-server/mcp',
     ])
 
     await app.close()
@@ -534,6 +556,11 @@ describe('the mcp() module', () => {
     expect(relaxed.options.handlers).toMatchObject([
       { route: '/side/mcp' },
       { route: '/.well-known/oauth-protected-resource/side/mcp' },
+      { route: '/side/mcp/oauth/**', handler: '#mcp/side-mcp/oauth-server' },
+      {
+        route: '/.well-known/oauth-authorization-server/side/mcp',
+        handler: '#mcp/side-mcp/oauth-server-metadata',
+      },
       {
         route: '/.well-known/oauth-authorization-server',
         handler: '#mcp/oauth-authorization-server',

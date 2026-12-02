@@ -170,6 +170,10 @@ export const mcpConfigErrorCatalog = {
     'Pass `issuer` (`https://{domain}/oauth2/{id}`) or `domain` (`acme.okta.com`), not both, or set `OKTA_ISSUER` or `OKTA_DOMAIN`.',
   'mcp.INVALID_WORKOS_CONFIG':
     'Pass `issuer`, or set `WORKOS_AUTHKIT_ISSUER`, to your AuthKit domain.',
+  'mcp.INVALID_ACCOUNTS_CONFIG':
+    'Pass `secret`, or set `NUXT_MCP_OAUTH_SECRET`, to a random value of at least 32 characters, such as the output of `openssl rand -base64 32`.',
+  'mcp.INVALID_GITHUB_CONFIG':
+    'Pass `clientId` and `clientSecret`, or set `NUXT_OAUTH_GITHUB_CLIENT_ID` and `NUXT_OAUTH_GITHUB_CLIENT_SECRET`, from your GitHub App. A `secret` must be at least 32 characters.',
   'mcp.INVALID_FEEDBACK_SECRET':
     "Pass `{ env: 'VARIABLE' }` or a function that reads the secret at runtime, so it is never written into the build.",
   'mcp.INVALID_REQUEST_STATE_OPTIONS':

@@ -13,13 +13,17 @@ import {
   servedRoutes,
 } from './servers.ts'
 import { slugify } from '../runtime/route.ts'
-import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
+import {
+  authorizationServerMetadataUrl,
+  protectedResourceMetadataUrl,
+} from '../runtime/oauth-url.ts'
 import {
   renderAiCatalog,
   renderAuthorizationServer,
   renderEventsRetryTask,
   renderHandler,
   renderRegistry,
+  renderOAuthServer,
   renderRuntimeOAuthMetadata,
   renderServerCard,
   renderVercelTracing,
@@ -269,15 +273,34 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       })
 
       // Served by the handler's own resource server, whichever file configured it.
+      const resourceUrl = new URL(oauth?.resource ?? route, 'http://localhost')
       nitro.options.virtual[metadataId] = () => renderRuntimeOAuthMetadata(handlerId)
       nitro.options.handlers.push({
-        route: protectedResourceMetadataUrl(
-          new URL(oauth?.resource ?? route, 'http://localhost').href,
-        ).pathname,
+        route: protectedResourceMetadataUrl(resourceUrl.href).pathname,
         handler: metadataId,
         lazy: true,
         middleware: false,
       })
+
+      // Answered only when the endpoint issues its own tokens, as with `accounts()` or `github()`.
+      const issuerId = `#mcp/${slug}/oauth-server`
+      const issuerMetadataId = `#mcp/${slug}/oauth-server-metadata`
+      nitro.options.virtual[issuerId] = () => renderOAuthServer(handlerId, 'routes')
+      nitro.options.virtual[issuerMetadataId] = () => renderOAuthServer(handlerId, 'metadata')
+      nitro.options.handlers.push(
+        {
+          route: `${resourceUrl.pathname.replace(/\/+$/, '')}/oauth/**`,
+          handler: issuerId,
+          lazy: true,
+          middleware: false,
+        },
+        {
+          route: authorizationServerMetadataUrl(resourceUrl.href).pathname,
+          handler: issuerMetadataId,
+          lazy: true,
+          middleware: false,
+        },
+      )
 
       mountAuthorizationServer(nitro)
       if (retryCron)

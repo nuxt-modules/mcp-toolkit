@@ -22,6 +22,8 @@ export default defineBuildConfig({
         './src/runtime/oauth/better-auth.ts',
         './src/runtime/oauth/okta.ts',
         './src/runtime/oauth/workos.ts',
+        './src/runtime/oauth/accounts.ts',
+        './src/runtime/oauth/github.ts',
         './src/runtime/servers.ts',
         './src/module/index.ts',
         './src/module/nitro2.ts',
