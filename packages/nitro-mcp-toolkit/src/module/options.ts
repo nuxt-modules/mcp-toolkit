@@ -71,6 +71,16 @@ export interface McpServerOptions {
    */
   intent?: boolean | { description?: string }
   /**
+   * Ask agents which model they run as, through an optional `llm_model`
+   * argument observers read as `model`.
+   *
+   * @example
+   * ```ts
+   * mcp({ model: true })
+   * ```
+   */
+  model?: boolean | { description?: string }
+  /**
    * Require a bearer token or API key on every request — the
    * JSON-serializable subset of `AuthOptions`: a static `tokens` list, no
    * `validate` callback. Use an auth module for dynamic verification.

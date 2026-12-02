@@ -25,8 +25,8 @@ import { engineBatchLimit, engineBodyLimit } from './cancellation.ts'
 import { onClose } from './stream.ts'
 import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
-import { addIntent } from './intent.ts'
-import type { McpIntentOptions } from './intent.ts'
+import { addAnalyticsArguments } from './intent.ts'
+import type { McpIntentOptions, McpModelOptions } from './intent.ts'
 import type { McpTracingOptions } from './tracing.ts'
 import type { ExtensionPlugin, PluginOptions } from 'h3-mcp'
 import type { Icon } from './spec.ts'
@@ -231,6 +231,20 @@ export interface McpHandlerOptions {
    * ```
    */
   intent?: boolean | McpIntentOptions
+  /**
+   * Ask agents which model they run as: every tool, the feedback tool
+   * included, advertises an optional `llm_model` argument, removed before
+   * validation and the handler, and handed to observers as `model`. A model
+   * the client sends in `_meta`, as Codex does, is read without this option
+   * and wins over the argument. Off by default, since the argument costs
+   * model context.
+   *
+   * @example
+   * ```ts
+   * createMcpHandler({ tools, model: true, observers: [posthog(client)] })
+   * ```
+   */
+  model?: boolean | McpModelOptions
 }
 
 /**
@@ -452,6 +466,7 @@ export function serveWithEngine<Plugins>(
     tracing: tracingOptions,
     feedback,
     intent,
+    model,
   } = options
   if (configuredOAuth !== undefined) assertMcpOAuth(configuredOAuth)
   const declaring = [...tools, ...resources, ...prompts]
@@ -573,7 +588,15 @@ export function serveWithEngine<Plugins>(
       })
   }
 
-  if (intent) addIntent(catalog.tools, intent === true ? {} : intent, feedbackFeature?.tool.name)
+  if (intent || model)
+    addAnalyticsArguments(
+      catalog.tools,
+      {
+        ...(intent ? { intent: intent === true ? {} : intent } : {}),
+        ...(model ? { model: model === true ? {} : model } : {}),
+      },
+      feedbackFeature?.tool.name,
+    )
   if (feedbackFeature?.hint) addFeedbackHints(feedbackFeature.tool.name, feedbackFeature.hint)
 
   // Wrapped after observers, so they record the result the tool itself returned.

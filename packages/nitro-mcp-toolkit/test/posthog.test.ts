@@ -329,6 +329,29 @@ describe('posthog()', () => {
     expect(byEvent(captured, '$mcp_initialize')).toEqual([])
   })
 
+  it('sends the model as $mcp_llm_model on tool calls and feedback', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { client, captured } = await serve({ model: true, feedback: feedback() })
+    await using _client = client
+
+    await client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_1', llm_model: 'claude-opus-4-8' },
+    })
+    await client.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'missing', summary: 'No bulk cancel.', llm_model: 'claude-opus-4-8' },
+    })
+    await vi.waitFor(() => expect(captured).toHaveLength(2))
+
+    for (const event of ['$mcp_tool_call', '$mcp_feedback'])
+      expect(byEvent(captured, event)[0]!.properties).toMatchObject({
+        $mcp_llm_model: 'claude-opus-4-8',
+        $mcp_llm_model_source: 'self_reported',
+      })
+    expect(JSON.stringify(captured)).not.toContain('"llm_model"')
+  })
+
   it('sends no arguments or results by default', async () => {
     const { client, captured } = await serve()
     await using _client = client

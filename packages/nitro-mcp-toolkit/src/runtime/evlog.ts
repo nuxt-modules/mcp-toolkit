@@ -212,8 +212,15 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
                 ? { protocol: { version: operation.protocolVersion } }
                 : {}),
               ...(operation.era ? { era: operation.era } : {}),
-              ...(operation.client
-                ? { client: { name: operation.client.name, version: operation.client.version } }
+              ...(operation.client || operation.model
+                ? {
+                    client: {
+                      ...(operation.client
+                        ? { name: operation.client.name, version: operation.client.version }
+                        : {}),
+                      ...(operation.model ? { model: operation.model.name } : {}),
+                    },
+                  }
                 : {}),
               operation: {
                 kind: operation.kind,

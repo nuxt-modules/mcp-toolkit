@@ -1,5 +1,5 @@
 import { asProtocolError } from './errors.ts'
-import { intentOf } from './intent.ts'
+import { intentOf, modelOf } from './intent.ts'
 import { isInputRequired, thrownErrors } from './results.ts'
 import { insufficientScope } from './scopes.ts'
 import type { H3Event } from 'h3'
@@ -13,6 +13,7 @@ import type { McpAuthScheme } from './auth.ts'
 import type { McpAuthFailure } from './oauth.ts'
 import type { McpRequestContext } from './context.ts'
 import type { McpCatalog, McpDefinition } from './definition.ts'
+import type { McpModel } from './intent.ts'
 
 type Awaitable<T> = T | Promise<T>
 
@@ -83,6 +84,12 @@ export interface McpOperationInfo {
    * characters, and still agent-written: treat it as untrusted.
    */
   intent?: string
+  /**
+   * The model behind a tool call, from the client's `_meta` or the
+   * `llm_model` argument the `model` option advertises. Unverified: fine for
+   * comparing tools by model, not for billing or security.
+   */
+  model?: McpModel
   requestId?: string | number
   sessionId?: string
   protocolVersion?: string
@@ -159,6 +166,8 @@ export interface McpFeedbackReport extends McpFeedback {
   sessionId?: string
   /** From the `traceparent` the client sent in `_meta`. */
   traceId?: string
+  /** The model the agent runs as, when the client or the agent reported it. */
+  model?: McpModel
   /** Whether `toolName` names a tool this endpoint serves. */
   tool?: { exists: boolean }
 }
@@ -299,7 +308,7 @@ function settledError(error: unknown): Settled {
 
 type Operation = Omit<
   McpOperationInfo,
-  'event' | 'arguments' | 'uri' | 'intent' | keyof ContextFields
+  'event' | 'arguments' | 'uri' | 'intent' | 'model' | keyof ContextFields
 >
 type ContextFields = Pick<
   McpOperationInfo,
@@ -315,10 +324,12 @@ async function observe<R>(
 ): Promise<R> {
   const mcp = event.context.mcp
   const intent = operation.kind === 'tool' ? intentOf(details.arguments) : undefined
+  const model = operation.kind === 'tool' ? modelOf(details.arguments, mcp?.meta) : undefined
   const info: McpOperationInfo = {
     ...operation,
     ...details,
     ...(intent ? { intent } : {}),
+    ...(model ? { model } : {}),
     requestId: mcp?.requestId,
     sessionId: mcp?.sessionId,
     protocolVersion: mcp?.protocolVersion,

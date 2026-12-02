@@ -1,5 +1,6 @@
 import { asProtocolError, configError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
+import { modelOf } from './intent.ts'
 import { scrub } from './scrub.ts'
 import { defineMcpTool } from './tool.ts'
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from './spec.ts'
@@ -339,6 +340,7 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
           if (value) scrubbed[key] = scrub(value)
         }
         const trace = traceId(mcp.trace?.traceparent)
+        const model = modelOf(feedback, mcp.meta)
         const report: McpFeedbackReport = {
           ...scrubbed,
           id: crypto.randomUUID(),
@@ -350,6 +352,7 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
           ...(subject ? { subject } : {}),
           ...(mcp.sessionId ? { sessionId: mcp.sessionId } : {}),
           ...(trace ? { traceId: trace } : {}),
+          ...(model ? { model } : {}),
           ...(feedback.toolName ? { tool: { exists: server.hasTool(feedback.toolName) } } : {}),
         }
 
