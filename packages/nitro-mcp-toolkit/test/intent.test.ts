@@ -142,6 +142,77 @@ describe('intent', () => {
   })
 })
 
+describe('model', () => {
+  it('advertises an optional llm_model argument beside context, and strips both before a strict schema', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { client: connecting, operations, received } = serve({ intent: true, model: true })
+    await using client = await connecting
+
+    const { tools } = await client.listTools()
+    const lookup = tools.find((tool) => tool.name === 'lookup')!
+    expect(Object.keys(lookup.inputSchema.properties ?? {})).toEqual(['id', 'context', 'llm_model'])
+    expect(lookup.inputSchema.required).toEqual(['id'])
+
+    await client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_1', context: 'Checking an order', llm_model: '  claude-opus-4-8 ' },
+    })
+    await client.callTool({ name: 'lookup', arguments: { id: 'o_2', llm_model: 'Unknown' } })
+
+    expect(received).toEqual([{ id: 'o_1' }, { id: 'o_2' }])
+    expect(operations[0]).toMatchObject({
+      intent: 'Checking an order',
+      model: { name: 'claude-opus-4-8', source: 'self_reported' },
+    })
+    expect(operations[1]).not.toHaveProperty('model')
+  })
+
+  it('prefers the model Codex sends in _meta, and reads it without the option', async () => {
+    for (const options of [{ model: true }, {}]) {
+      const { client: connecting, operations, received } = serve(options)
+      await using client = await connecting
+
+      await client.callTool({
+        name: 'lookup',
+        arguments: { id: 'o_1', ...('model' in options ? { llm_model: 'gpt-5.2' } : {}) },
+        _meta: { 'x-codex-turn-metadata': { model: 'gpt-5.3-codex' } },
+      })
+
+      expect(received).toEqual([{ id: 'o_1' }])
+      expect(operations[0]?.model).toEqual({ name: 'gpt-5.3-codex', source: 'client_metadata' })
+    }
+  })
+
+  it('adds llm_model, and not context, to the feedback tool, and puts the model on the report', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const reports: unknown[] = []
+    const { client: connecting } = serve({
+      intent: true,
+      model: true,
+      feedback: feedback(),
+      observers: [
+        defineMcpObserver({ name: 'reports', feedback: (report) => void reports.push(report) }),
+      ],
+    })
+    await using client = await connecting
+
+    const { tools } = await client.listTools()
+    const properties = tools.find((tool) => tool.name === 'send-feedback')?.inputSchema.properties
+    expect(properties).toHaveProperty('llm_model')
+    expect(properties).not.toHaveProperty('context')
+
+    await client.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'missing', summary: 'No bulk cancel tool.', llm_model: 'claude-opus-4-8' },
+    })
+
+    expect(reports).toEqual([
+      expect.objectContaining({ model: { name: 'claude-opus-4-8', source: 'self_reported' } }),
+    ])
+  })
+})
+
 describe('scrub', () => {
   it('redacts credentials and personal data, and keeps look-alikes', () => {
     expect(

@@ -99,17 +99,32 @@ describe('evlog()', () => {
     expect(event).not.toHaveProperty('gen_ai.tool.call.arguments')
   })
 
-  it('records the agent intent on the wide event', async () => {
-    const { client, operationEvent } = await standalone({ tools: [lookup], intent: true })
+  it('records the agent intent and model on the wide event', async () => {
+    const { client, operationEvent } = await standalone({
+      tools: [lookup],
+      intent: true,
+      model: true,
+    })
     await using _client = client
 
     await client.callTool({
       name: 'lookup',
-      arguments: { user: 'ada', password: 'p', note: 'n', context: 'Checking an account' },
+      arguments: {
+        user: 'ada',
+        password: 'p',
+        note: 'n',
+        context: 'Checking an account',
+        llm_model: 'gpt-5.2',
+      },
     })
 
     await expect.poll(operationEvent).toBeDefined()
-    expect(operationEvent()).toMatchObject({ mcp: { tool: { intent: 'Checking an account' } } })
+    expect(operationEvent()).toMatchObject({
+      mcp: {
+        tool: { intent: 'Checking an account' },
+        client: { name: 'nitro-mcp-toolkit-test-client', model: 'gpt-5.2' },
+      },
+    })
   })
 
   it('keeps the level of a tool that returns isError, and sets no error fields', async () => {

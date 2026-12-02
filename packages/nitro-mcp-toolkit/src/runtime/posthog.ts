@@ -1,6 +1,7 @@
 import { asProtocolError } from './errors.ts'
 import { scrub } from './scrub.ts'
 import type { H3Event } from 'h3'
+import type { McpModel } from './intent.ts'
 import type {
   McpFeedbackReport,
   McpMessage,
@@ -216,6 +217,10 @@ function withPayloads(
   return properties
 }
 
+function modelProperties(model: McpModel | undefined): Properties {
+  return model ? { $mcp_llm_model: model.name, $mcp_llm_model_source: model.source } : {}
+}
+
 function cut(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value
 }
@@ -378,6 +383,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...(operation.intent
         ? { $mcp_intent: operation.intent, $mcp_intent_source: 'context_parameter' }
         : {}),
+      ...modelProperties(operation.model),
       ...(failed ? { $mcp_error_type: errorType(end) } : {}),
       ...present('$mcp_error_message', message && cut(scrub(message), MAX_TEXT)),
       ...present('$mcp_error_status', status),
@@ -503,6 +509,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         ),
         $mcp_intent: cut(intent, MAX_TEXT),
         $mcp_intent_source: 'context_parameter',
+        ...modelProperties(report.model),
         ...who.person,
         ...who.set,
       },
