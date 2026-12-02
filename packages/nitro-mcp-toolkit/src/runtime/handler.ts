@@ -23,6 +23,7 @@ import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
 import { engineBatchLimit, engineBodyLimit } from './cancellation.ts'
 import { onClose } from './stream.ts'
+import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
 import { addIntent } from './intent.ts'
 import type { McpIntentOptions } from './intent.ts'
@@ -688,6 +689,9 @@ export function serveWithEngine<Plugins>(
     maxBatchSize: engineBatchLimit(limits),
   }
   const traced = tracing ? (event: H3Event) => tracing.serve(event, answer, engineLimits) : answer
+  const messaged = observers.some((observer) => observer.message)
+    ? (event: H3Event) => serveMessages(observers, event, traced, engineLimits)
+    : traced
 
   const run = observers.some((observer) => observer.request)
     ? async (event: H3Event): Promise<Response> => {
@@ -704,7 +708,7 @@ export function serveWithEngine<Plugins>(
           finish(scopes, { ...fields, durationMs: performance.now() - startedAt })
         let response: Response
         try {
-          response = await traced(event)
+          response = await messaged(event)
         } catch (error) {
           end({ status: 500, error })
           throw error
@@ -727,7 +731,7 @@ export function serveWithEngine<Plugins>(
           },
         )
       }
-    : traced
+    : messaged
 
   const fetch = (request: Request, context?: H3EventContext) => run(new H3Event(request, context))
   const serve = (event: H3Event | McpNodeEvent) =>

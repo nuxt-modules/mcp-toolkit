@@ -38,6 +38,31 @@ export interface McpRequestEnd {
   error?: unknown
 }
 
+/**
+ * A JSON-RPC request or notification the endpoint answered, on either
+ * revision. Requests the toolkit refused before the engine, and requests whose
+ * stream closed before their answer, are not reported.
+ */
+export interface McpMessage {
+  event: H3Event
+  method: string
+  /** Absent for a notification. */
+  id?: string | number
+  /** What the client sent. Untrusted: redact before logging. */
+  params?: Record<string, unknown>
+  /** The answer's `result`. Absent for a notification or an error. */
+  result?: unknown
+  /** The answer's JSON-RPC error. */
+  error?: { code: number; message: string; data?: unknown }
+  /** The HTTP status of the response that carried the answer. */
+  status: number
+  /** The legacy session the answer belongs to, including the one `initialize` opened. */
+  sessionId?: string
+  /** `performance.now()` when the request started. */
+  startedAt: number
+  durationMs: number
+}
+
 /** A definition handler about to run, after the engine validated its input. */
 export interface McpOperationInfo {
   kind: McpDefinition['kind']
@@ -157,6 +182,11 @@ export interface McpObserver {
   request?: (info: McpRequestInfo) => McpScope<McpRequestEnd> | void
   operation?: (info: McpOperationInfo) => McpScope<McpOperationEnd> | void
   auth?: (decision: McpAuthDecision) => void
+  /**
+   * The endpoint answered a JSON-RPC message. Defining it makes the endpoint
+   * read each POST body once more, within the engine's body limit.
+   */
+  message?: (message: McpMessage) => void
   /** An agent sent feedback, with `feedback` enabled on the endpoint. */
   feedback?: (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
 }
