@@ -1,4 +1,4 @@
-import { addServerHandler, addServerPlugin, addServerTemplate, createResolver, defineNuxtModule, getLayerDirectories, getNitroVersion, hasNuxtModule, resolveAlias, resolveServerVariant } from '@nuxt/kit'
+import { addServerHandler, addServerPlugin, addServerTemplate, addTypeTemplate, createResolver, defineNuxtModule, getLayerDirectories, getNitroVersion, hasNuxtModule, resolveAlias, resolveServerVariant } from '@nuxt/kit'
 import mcp from 'nitro-mcp-toolkit/module/nitro2'
 import mcp3 from 'nitro-mcp-toolkit/module'
 import { resolve as resolvePath } from 'pathe'
@@ -82,6 +82,17 @@ export default defineNuxtModule<ModuleOptions>({
         }
       }
     })
+
+    // Nitro writes these names beside its own types, where Nuxt's tsconfigs never look. The app
+    // needs them too: typed `$fetch` routes pull server route files into its program.
+    addTypeTemplate({
+      filename: 'types/mcp-servers.d.ts',
+      getContents: () => `declare module 'nitro-mcp-toolkit/servers' {
+  import type { McpHandler } from 'nitro-mcp-toolkit'
+${instances.map(instance => `  export const ${instance.exportName}: McpHandler`).join('\n')}
+}
+`,
+    }, { nitro: true, nuxt: true })
 
     // Nuxt types this config for Nitro 2; with Nitro 3 the same array holds Nitro 3 modules.
     nuxt.hook('nitro:config', (config: { modules?: unknown[] }) => {
