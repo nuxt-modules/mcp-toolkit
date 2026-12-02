@@ -136,7 +136,7 @@ export default defineMcpResource({
 
 Here `cache` is the shared engine's client cache-hint object. It uses milliseconds and does not memoize the handler. Public hints are appropriate only for content that can be reused across authorization contexts. Legacy clients may not understand these modern hints.
 
-To cache server work, use Nitro cached application functions with keys that include verified identity for private data. See [server caching](https://mcp-toolkit.nuxt.dev/1.x/advanced/caching).
+To cache server work, use Nitro cached application functions with keys that include verified identity for private data. See [server caching](https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/caching).
 
 ## Report read failures
 

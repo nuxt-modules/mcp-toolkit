@@ -126,4 +126,4 @@ Opaque tokens and runtime callbacks use `oauth: { issuer, verify }` in the serve
 
 Check unauthenticated rejection and the metadata URL, valid tokens, wrong audience/issuer, expired tokens, missing scopes, and separate users. Then test the real provider login and refresh flow with each intended client. Local JWT verification does not prove provider login or universal client compatibility.
 
-See [authentication examples](https://mcp-toolkit.nuxt.dev/1.x/authentication/overview) and [testing](https://mcp-toolkit.nuxt.dev/1.x/advanced/testing).
+See [authentication examples](https://mcp-toolkit.nuxt.dev/1.x/authentication/overview) and [testing](https://mcp-toolkit.nuxt.dev/1.x/advanced/tooling/testing).
