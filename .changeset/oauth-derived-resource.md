@@ -17,4 +17,4 @@ The provider adapters no longer require `resource`, and `betterAuth()` takes no 
 export default defineMcpServer({ oauth: betterAuth() })
 ```
 
-Breaking: `betterAuth()` now returns JWT options checked by the toolkit's own verifier (`at+jwt`, `exp`, `sub`, `azp`, audience, no `cnf`) instead of a `verify` callback that called `better-auth`, so `better-auth` is no longer a peer dependency and the adapter works in `nuxt.config.ts`. Its `issuer` and `jwks` are now optional. Any JWT whose `azp` claim is present but empty or not a string is refused.
+Breaking: `betterAuth()` now returns JWT options checked by the toolkit's own verifier (`at+jwt`, `exp`, `sub`, `azp`, audience, no `cnf`) instead of a `verify` callback that called `better-auth`, so `better-auth` is no longer a peer dependency. Its `issuer` and `jwks` are now optional. Any JWT whose `azp` claim is present but empty or not a string is refused.

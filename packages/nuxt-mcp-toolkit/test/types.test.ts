@@ -5,6 +5,7 @@ import type { McpEvent } from '@nuxtjs/mcp-toolkit/server'
 import { sdkEngine } from 'nitro-mcp-toolkit/engines/sdk'
 import type { McpFetchHandler } from 'nitro-mcp-toolkit/testing'
 import type { H3Event } from 'h3/generic'
+import type { ModuleOptions } from '../src/module'
 
 it('infers enum output through the Nuxt server export', () => {
   const tool = defineMcpTool({
@@ -73,4 +74,9 @@ it('accepts a composed Nuxt handler in the shared test client', () => {
 it('accepts another engine in the Nuxt createMcpHandler', () => {
   const handler = createMcpHandler({ name: 'sdk' }, { engine: sdkEngine })
   expectTypeOf(handler.definitions).toEqualTypeOf(createMcpHandler().definitions)
+})
+
+it('keeps oauth out of nuxt.config options', () => {
+  expectTypeOf<ModuleOptions>().not.toHaveProperty('oauth')
+  expectTypeOf<NonNullable<ModuleOptions['servers']>[string]>().not.toHaveProperty('oauth')
 })

@@ -52,7 +52,7 @@ Prompt strings become user messages. Return an explicit `messages` result for an
 
 Import a generated server from `nitro-mcp-toolkit/servers` and read its `definitions` array. Filter summaries with ordinary array operations. The `listMcp*` and `getMcp*` query helpers are removed. `X-MCP-Tools` still narrows a client's tool selection and never grants access.
 
-Configure JWT resource-server support through `mcp.oauth` or each named endpoint. The module mounts protected-resource metadata and verifies resource-bound access tokens. Provider login and token issuance remain with the authorization server. See [OAuth setup](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth).
+Configure OAuth in each server's `index.ts` with `defineMcpServer({ oauth })`; `mcp.oauth` in `nuxt.config.ts` is refused. The module mounts protected-resource metadata and verifies resource-bound access tokens. Provider login and token issuance remain with the authorization server. See [OAuth setup](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth).
 
 ## State and client compatibility
 

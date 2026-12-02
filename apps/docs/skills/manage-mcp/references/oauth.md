@@ -8,14 +8,13 @@ Configure the provider to issue access tokens for the MCP resource URL. Browser 
 
 ## Configure JWT verification
 
-Set the issuer, and the site's public URL in `NUXT_PUBLIC_SITE_URL`:
+Configure OAuth in the server's `index.ts`, and set the site's public URL in `NUXT_PUBLIC_SITE_URL`. `oauth` is not a `nuxt.config.ts` option; the module refuses it there.
 
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: {
-    oauth: { issuer: 'https://auth.example.com' },
-  },
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
+
+export default defineMcpServer({
+  oauth: { issuer: 'https://auth.example.com' },
 })
 ```
 
@@ -54,18 +53,14 @@ Scoped definitions still appear in the authenticated catalog. Protect an endpoin
 
 ## Configure OAuth per endpoint
 
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: {
-    servers: {
-      default: { dir: 'mcp' },
-      admin: {
-        dir: 'mcp-admin',
-        oauth: { issuer: 'https://auth.example.com' },
-      },
-    },
-  },
+Each server's `index.ts` configures its own OAuth. With `admin: { dir: 'mcp-admin' }` in `mcp.servers`:
+
+```ts [server/mcp-admin/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
+
+export default defineMcpServer({
+  oauth: { issuer: 'https://auth.example.com' },
+  authorize: ({ sub }) => isAdmin(sub),
 })
 ```
 
@@ -73,41 +68,40 @@ The admin resource has its own metadata path, `/.well-known/oauth-protected-reso
 
 ## Use provider connectors
 
-Connectors return the same serializable OAuth configuration. Set the provider's configuration before Nuxt evaluates `nuxt.config.ts`.
+Connectors return plain OAuth options for `defineMcpServer({ oauth })`.
 
-```ts [nuxt.config.ts]
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
+import { betterAuth } from '@nuxtjs/mcp-toolkit/oauth/better-auth'
+
+export default defineMcpServer({ oauth: betterAuth() })
+```
+
+Better Auth on the same site needs no options: the issuer is the site origin and the JWKS is `/api/auth/jwks`. Tokens must be `at+jwt` with `azp`, bound to the resource.
+
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
 import { clerk } from '@nuxtjs/mcp-toolkit/oauth/clerk'
 
-export default defineNuxtConfig({
-  modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: { oauth: clerk() },
-})
+export default defineMcpServer({ oauth: clerk() })
 ```
 
 Clerk reads `CLERK_PUBLISHABLE_KEY` or `NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Configure resource-bound access tokens with `aud` matching the MCP resource. A client `azp` allowlist does not replace that requirement.
 
-```ts [nuxt.config.ts]
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
 import { okta } from '@nuxtjs/mcp-toolkit/oauth/okta'
 
-export default defineNuxtConfig({
-  modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: {
-    oauth: okta({ domain: 'acme.okta.com' }),
-  },
-})
+export default defineMcpServer({ oauth: okta({ domain: 'acme.okta.com' }) })
 ```
 
 Okta uses a custom authorization server. Pass `issuer` instead of `domain` for a full custom-server URL. Org-server opaque tokens require a custom resource verifier.
 
-```ts [nuxt.config.ts]
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
 import { workos } from '@nuxtjs/mcp-toolkit/oauth/workos'
 
-export default defineNuxtConfig({
-  modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: {
-    oauth: workos({ issuer: 'https://acme.authkit.app' }),
-  },
-})
+export default defineMcpServer({ oauth: workos({ issuer: 'https://acme.authkit.app' }) })
 ```
 
 WorkOS uses Connect access tokens with the MCP resource configured as a Resource Indicator. `WORKOS_AUTHKIT_ISSUER` can supply the issuer. AuthKit session tokens or tokens whose audience is only the environment client ID are refused.
@@ -126,7 +120,7 @@ Advertising the extension is optional. On the h3-mcp engine, an `extensions.ts` 
 
 ## Use a live verifier when needed
 
-Opaque tokens and runtime callbacks use `oauth: { resource, issuer, verify }` in the server's `index.ts` or in a manually composed Nuxt route. The verifier must validate resource binding and populate verified claims when scopes or identity are needed. Mount the returned protected-resource metadata as well; manual route composition does not auto-mount it. See the [manual OAuth wiring example](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route).
+Opaque tokens and runtime callbacks use `oauth: { issuer, verify }` in the server's `index.ts`, or `oauth: { resource, issuer, verify }` in a manually composed Nuxt route. The verifier must validate resource binding and populate verified claims when scopes or identity are needed. Mount the returned protected-resource metadata as well; manual route composition does not auto-mount it. See the [manual OAuth wiring example](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route).
 
 ## Verify the deployed flow
 

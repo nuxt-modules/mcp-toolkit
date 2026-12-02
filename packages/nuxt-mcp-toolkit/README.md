@@ -116,15 +116,13 @@ Use JSON Schema examples when documenting expected input; Zod 4 emits them from 
 
 ## OAuth
 
-The module exposes the shared resource-server setup globally or per named endpoint:
+Configure OAuth in each server's `index.ts`; the module refuses `oauth` in `nuxt.config.ts`:
 
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: {
-    oauth: { issuer: 'https://auth.example.com' },
-  },
-})
+```ts [server/mcp/index.ts]
+import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'
+import { betterAuth } from '@nuxtjs/mcp-toolkit/oauth/better-auth'
+
+export default defineMcpServer({ oauth: betterAuth() })
 ```
 
 `resource` defaults to the endpoint route on `NUXT_PUBLIC_SITE_URL` (or Vercel's domain, or `localhost` in development), never on the request's `Host`. The module mounts protected-resource metadata and verifies JWT signature, issuer, resource audience, expiry, and subject. Claims are available on `event.context.oauth`. Put required `scopes` on definitions; the endpoint advertises them for you.
