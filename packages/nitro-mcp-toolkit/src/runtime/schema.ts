@@ -1,4 +1,5 @@
 import { toStandardJsonSchema } from '@valibot/to-json-schema'
+import { configError } from './errors.ts'
 import type { StandardJSONSchemaV1, StandardTypedV1 } from './spec.ts'
 import type { GenericSchema } from 'valibot'
 
@@ -29,6 +30,34 @@ export function resolveSchema(schema: StandardTypedV1 | undefined): StandardType
     },
   }
   return converted
+}
+
+type Converting = StandardTypedV1 & {
+  '~standard': {
+    jsonSchema?: {
+      input: (options: { target: string }) => Record<string, unknown>
+      output: (options: { target: string }) => Record<string, unknown>
+    }
+  }
+}
+
+/**
+ * A schema as JSON Schema, for an engine or extension that advertises it
+ * itself rather than handing the Standard Schema to h3-mcp.
+ *
+ * @internal
+ */
+export function jsonSchema(
+  schema: StandardTypedV1,
+  side: 'input' | 'output',
+): Record<string, unknown> {
+  const converter = (schema as Converting)['~standard'].jsonSchema
+  if (!converter)
+    throw configError(
+      'mcp.INVALID_SCHEMA',
+      'This schema needs a Standard JSON Schema library (Zod 4, ArkType, Valibot).',
+    )
+  return converter[side]({ target: 'draft-2020-12' })
 }
 
 type StandardResult = {

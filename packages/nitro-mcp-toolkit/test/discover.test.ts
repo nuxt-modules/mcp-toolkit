@@ -68,6 +68,7 @@ describe('directory overlays', () => {
       'tools/nested/shared.ts',
       'resources/nested/shared.ts',
       'prompts/nested/shared.ts',
+      'events/nested/shared.ts',
     ])
     for (const definition of definitions.filter((definition) => definition.name === 'shared')) {
       expect(definition.path).toBe(join(app, definition.file))
@@ -156,6 +157,12 @@ describe('discoverDefinitions', () => {
       },
       { dir: 'resources', file: 'resources/readme.ts', name: 'readme', title: 'Readme' },
       { dir: 'prompts', file: 'prompts/review.ts', name: 'review', title: 'Review' },
+      {
+        dir: 'events',
+        file: 'events/deploy-finished.ts',
+        name: 'deploy-finished',
+        title: 'Deploy Finished',
+      },
     ])
   })
 

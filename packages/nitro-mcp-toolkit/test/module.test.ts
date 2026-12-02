@@ -70,6 +70,7 @@ describe('the mcp() module', () => {
       import _2 from "<fixture>/server/mcp/tools/nested/deep.ts"
       import _3 from "<fixture>/server/mcp/resources/readme.ts"
       import _4 from "<fixture>/server/mcp/prompts/review.ts"
+      import _5 from "<fixture>/server/mcp/events/deploy-finished.ts"
 
       const fromFile = (definition, { name, title, ...source }) => ({
         ...definition,
@@ -91,6 +92,10 @@ describe('the mcp() module', () => {
       export const prompts = [
         fromFile(_4, {"name":"review","title":"Review","file":"prompts/review.ts"}),
       ]
+
+      export const events = [
+        fromFile(_5, {"file":"events/deploy-finished.ts"}),
+      ]
       "
     `)
   })
@@ -110,7 +115,7 @@ describe('the mcp() module', () => {
       import { useNitroHooks } from 'nitro/app'
       import { createMcpHandler, mcpHooksObserver } from 'nitro-mcp-toolkit'
       import plugins from "<fixture>/server/mcp-admin/extensions.ts"
-      import { prompts, resources, tools } from "#mcp/admin-mcp/registry"
+      import { events, prompts, resources, tools } from "#mcp/admin-mcp/registry"
 
       const handler = createMcpHandler({
         name: "admin-fixture",
@@ -120,6 +125,7 @@ describe('the mcp() module', () => {
         tools,
         resources,
         prompts,
+        events,
       }, { extensionPlugins: plugins })
 
       export default handler
@@ -176,7 +182,46 @@ describe('the mcp() module', () => {
     await Promise.all([vercel.close(), untraced.close(), standard.close()])
   })
 
-  it("keeps the module's tracing route when an index file sets its own tracing", async () => {
+  it('retries failed event deliveries from a scheduled task when webhook delivery is on', async () => {
+    const app = (...modules: ReturnType<typeof mcp>[]) =>
+      createNitro({ rootDir: fixtureDir, dev: false, preset: 'standard', modules })
+
+    const served = await app(
+      mcp({ eventsOptions: { webhook: true } }),
+      mcp({
+        route: '/admin/mcp',
+        dir: 'server/mcp-admin',
+        eventsOptions: { webhook: { ttlMs: 60_000, retryCron: '*/5 * * * *' } },
+      }),
+    )
+    expect(served.options.experimental.tasks).toBe(true)
+    expect(served.options.scheduledTasks).toEqual({
+      '* * * * *': ['mcp:events-retry:/mcp'],
+      '*/5 * * * *': ['mcp:events-retry:/admin/mcp'],
+    })
+    expect(served.options.tasks['mcp:events-retry:/admin/mcp']).toMatchObject({
+      handler: '#mcp/admin-mcp/events-retry',
+    })
+    const task = await render(served, '#mcp/admin-mcp/events-retry')
+    expect(task).toContain("import { defineTask } from 'nitro/task'")
+    expect(task).toContain('import handler from "#mcp/admin-mcp/handler"')
+    expect(task).toContain('await handler.retryEvents()')
+    // The cron is the module's: the handler gets only what it reads.
+    const handler = await render(served, '#mcp/admin-mcp/handler')
+    expect(handler).toContain('"webhook":{"prefix":"admin-mcp","ttlMs":60000}')
+    expect(handler).not.toContain('retryCron')
+
+    const manual = await app(mcp({ eventsOptions: { webhook: { retryCron: false } } }))
+    const without = await app(mcp())
+    for (const nitro of [manual, without]) {
+      expect(nitro.options.scheduledTasks).toEqual({})
+      expect(Object.keys(nitro.options.tasks)).toEqual([])
+    }
+
+    await Promise.all([served.close(), manual.close(), without.close()])
+  })
+
+  it("keeps the module's tracing route and key prefix when an index file sets its own options", async () => {
     const root = await tempApp('nitro-mcp-tracing-index-')
     await mkdir(join(root, 'server/mcp'), { recursive: true })
     await writeFile(
@@ -190,9 +235,12 @@ describe('the mcp() module', () => {
       modules: [mcp({ route: '/shop/mcp' })],
     })
 
-    expect(await render(app, '#mcp/shop-mcp/handler')).toContain(
+    const code = await render(app, '#mcp/shop-mcp/handler')
+    expect(code).toContain(
       '  tracing: server.tracing === false ? false : { ...{"route":"shop/mcp"}, ...server.tracing },',
     )
+    // An index file's webhook storage keys stay this endpoint's.
+    expect(code).toContain('webhook: { prefix: "shop-mcp", ...(')
 
     await app.close()
     await rm(root, { recursive: true, force: true })
@@ -352,7 +400,7 @@ describe('the mcp() module', () => {
       import { useNitroHooks } from 'nitro/app'
       import { createMcpHandler, mcpHooksObserver } from 'nitro-mcp-toolkit'
       import plugins from "<fixture>/server/mcp-admin/extensions.ts"
-      import { prompts, resources, tools } from "#mcp/oauth-mcp/registry"
+      import { events, prompts, resources, tools } from "#mcp/oauth-mcp/registry"
 
       const handler = createMcpHandler({
         name: "oauth-fixture",
@@ -363,6 +411,7 @@ describe('the mcp() module', () => {
         tools,
         resources,
         prompts,
+        events,
       }, { extensionPlugins: plugins })
 
       export default handler
@@ -510,7 +559,7 @@ describe('a static build', () => {
 })
 
 describe('an empty definitions directory', () => {
-  it('still generates the three arrays', async () => {
+  it('still generates an array per kind', async () => {
     const nitro = await createNitro({
       rootDir: fixtureDir,
       dev: false,
@@ -526,6 +575,8 @@ describe('an empty definitions directory', () => {
       export const resources = []
 
       export const prompts = []
+
+      export const events = []
       "
     `)
 
@@ -588,7 +639,7 @@ describe('the report of what each endpoint serves', () => {
 
     expect(info()).toMatchInlineSnapshot(`
       [
-        "[mcp] /mcp serves 3 tools, 1 resource, 1 prompt from server/mcp",
+        "[mcp] /mcp serves 3 tools, 1 resource, 1 prompt, 1 event from server/mcp",
         "[mcp] /admin/mcp serves 1 tool from server/mcp-admin, with extensions.ts",
       ]
     `)
@@ -612,7 +663,7 @@ describe('the report of what each endpoint serves', () => {
     await empty.hooks.callHook('compiled', empty)
 
     expect(warnings()).toEqual([
-      '[mcp] /empty has no definitions: nothing under server/nothing-here/{tools,resources,prompts}. ' +
+      '[mcp] /empty has no definitions: nothing under server/nothing-here/{tools,resources,prompts,events}. ' +
         'The route is still mounted, and serves a server with nothing on it.',
     ])
 

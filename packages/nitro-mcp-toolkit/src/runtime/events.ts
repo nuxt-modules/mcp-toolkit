@@ -1,0 +1,673 @@
+import { configError, McpError } from './errors.ts'
+import { defineMcpExtension } from './extension.ts'
+import { describeIssues, jsonSchema, validate } from './schema.ts'
+import {
+  VERIFIED_FOR_MS,
+  canonicalJson,
+  RETRY_SCHEDULE_MS,
+  attemptDelivery,
+  memoryStorage,
+  randomId,
+  refuseCallbackUrl,
+  secretBytes,
+  sha256,
+  verifyCallback,
+} from './webhook.ts'
+import type { H3Event } from 'h3'
+import type { McpExtension } from './extension.ts'
+import type {
+  McpCatalogEvent,
+  McpEventCheckResult,
+  McpEventOccurrence,
+  McpEventPosition,
+} from './definition.ts'
+import type {
+  McpEventDelivery,
+  McpSchemaShape,
+  McpWebhookOptions,
+  McpWebhookSubscription,
+} from './webhook.ts'
+
+/** The extension identifier SEP-3415 assigns to MCP Events. */
+export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events'
+
+const INVALID_PARAMS = -32602
+const NOT_FOUND = -32023
+const FORBIDDEN = -32024
+const UNSUPPORTED = -32026
+const CALLBACK_ENDPOINT_ERROR = -32027
+const DEFAULT_TTL_MS = 86_400_000
+const MAX_TTL_MS = 604_800_000
+const DEFAULT_MAX_EVENTS = 100
+const MAX_EVENTS = 1000
+/** The most occurrences a subscribe replays from its cursor. */
+const MAX_REPLAY = 1000
+
+type Params = Record<string, unknown>
+type EventsMethod = (params: Params, event: H3Event) => Promise<Record<string, unknown>>
+
+/** Options for MCP Events on one endpoint. @experimental */
+export interface McpEventsOptions {
+  /**
+   * Speak the dialect ChatGPT reads as well: advertise a top-level
+   * `capabilities.events`, send each webhook delivery with `webhook-id` set to
+   * the `eventId`, and number errors as the design sketch does (`-32011` to
+   * `-32015` rather than SEP-3415's `-32023` to `-32027`).
+   * @default true
+   */
+  chatgpt?: boolean
+  /**
+   * Serve webhook delivery: `events/subscribe`, `events/unsubscribe`, and a
+   * signed POST to each subscriber when an event type is emitted. Requires an
+   * authenticated caller.
+   */
+  webhook?: boolean | McpWebhookOptions
+}
+
+/** ChatGPT follows the pre-SEP design sketch, which numbers the same errors -32011 to -32015. */
+function sketchCode(code: number): number {
+  return code <= NOT_FOUND && code >= CALLBACK_ENDPOINT_ERROR ? code + 12 : code
+}
+
+function sketchError(error: unknown): never {
+  if (error instanceof McpError && sketchCode(error.code) !== error.code)
+    throw new McpError({
+      code: sketchCode(error.code),
+      status: error.status,
+      message: error.message,
+      ...(error.data ? { data: error.data } : {}),
+    })
+  throw error
+}
+
+function invalidParams(message: string): McpError {
+  return new McpError({ code: INVALID_PARAMS, message })
+}
+
+function optionalInteger(params: Params, key: string): number | undefined {
+  const value = params[key]
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0)
+    throw invalidParams(`${key} must be a non-negative integer.`)
+  return value
+}
+
+/** @internal */
+export function createEventsBinding(
+  events: readonly McpCatalogEvent[],
+  options: McpEventsOptions = {},
+  report: (delivery: McpEventDelivery) => void = () => {},
+): { extension: McpExtension; retry: () => Promise<void> } {
+  const chatgpt = options.chatgpt ?? true
+  const webhook = options.webhook === true ? {} : options.webhook || undefined
+  const undeliverable = webhook ? [] : events.filter((type) => !type.poll)
+  if (undeliverable.length)
+    throw configError(
+      'mcp.EVENT_NOT_DELIVERABLE',
+      `The event types ${undeliverable.map((type) => JSON.stringify(type.name)).join(', ')} have no check function, and the endpoint does not serve webhook delivery.`,
+    )
+  const byName = new Map(events.map((type) => [type.name, type]))
+  // Converted once, so a schema that cannot be advertised fails at startup.
+  const listed = events.map((type) => ({
+    name: type.name,
+    ...(type.title ? { title: type.title } : {}),
+    ...(type.description ? { description: type.description } : {}),
+    delivery: [...(type.poll ? ['poll'] : []), ...(webhook ? ['webhook'] : [])],
+    inputSchema: type.inputSchema ? jsonSchema(type.inputSchema, 'input') : { type: 'object' },
+    payloadSchema: jsonSchema(type.payloadSchema, 'output'),
+    ...(type._meta ? { _meta: type._meta } : {}),
+  }))
+
+  function typeOf(params: Params): McpCatalogEvent {
+    if (typeof params.name !== 'string') throw invalidParams('name must be a string.')
+    const type = byName.get(params.name)
+    if (!type)
+      throw new McpError({
+        code: NOT_FOUND,
+        status: 404,
+        message: `Unknown event ${JSON.stringify(params.name)}.`,
+        data: { kind: 'event' },
+      })
+    return type
+  }
+
+  async function argumentsOf(type: McpCatalogEvent, params: Params): Promise<unknown> {
+    if (!type.inputSchema) return undefined
+    const { value, issues } = await validate(type.inputSchema, params.arguments ?? {})
+    if (issues) throw invalidParams(`Invalid arguments: ${describeIssues(issues)}`)
+    return value
+  }
+
+  /** Read a page from `check`, refusing occurrences a client could not rely on. */
+  async function read(
+    type: McpCatalogEvent,
+    args: unknown,
+    position: McpEventPosition,
+    event: H3Event,
+  ): Promise<McpEventCheckResult> {
+    const checked = await type.poll!(args, position, event)
+    // A read that starts from now returns only the position to resume from.
+    const occurrences = position.cursor === null ? [] : checked.events
+    for (const occurrence of occurrences) {
+      if (typeof occurrence.eventId !== 'string' || occurrence.eventId === '')
+        throw new McpError({
+          message: `The event ${JSON.stringify(type.name)} returned an occurrence without an eventId.`,
+        })
+      const { issues } = await validate(type.payloadSchema, occurrence.data)
+      if (issues)
+        throw new McpError({
+          message: `The event ${JSON.stringify(type.name)} returned data that does not match its payloadSchema: ${describeIssues(issues)}.`,
+        })
+    }
+    return { ...checked, events: occurrences }
+  }
+
+  function positionOf(params: Params) {
+    const cursor = params.cursor ?? null
+    if (cursor !== null && typeof cursor !== 'string')
+      throw invalidParams('cursor must be a string or null.')
+    const maxAgeMs = optionalInteger(params, 'maxAgeMs')
+    return { cursor, ...(maxAgeMs !== undefined ? { maxAgeMs } : {}) }
+  }
+
+  async function poll(params: Params, event: H3Event) {
+    const type = typeOf(params)
+    if (!type.poll)
+      throw new McpError({
+        code: UNSUPPORTED,
+        message: `The event ${JSON.stringify(type.name)} is delivered by webhook only.`,
+        data: { feature: 'deliveryMode', value: 'poll' },
+      })
+    const args = await argumentsOf(type, params)
+    const maxEvents = Math.min(
+      optionalInteger(params, 'maxEvents') ?? DEFAULT_MAX_EVENTS,
+      MAX_EVENTS,
+    )
+    const checked = await read(type, args, { ...positionOf(params), maxEvents }, event)
+
+    const now = new Date().toISOString()
+    return {
+      resultType: 'complete',
+      events: checked.events.map(({ eventId, timestamp, data, _meta }) => ({
+        eventId,
+        name: type.name,
+        timestamp: timestamp ?? now,
+        data,
+        ...(_meta ? { _meta } : {}),
+      })),
+      cursor: checked.cursor,
+      // An event type that cannot replay has no position to have skipped past.
+      truncated: checked.cursor !== null && checked.truncated === true,
+      hasMore: checked.hasMore === true,
+      nextPollMs: type.pollIntervalMs,
+    }
+  }
+
+  const methods: Record<string, EventsMethod> = {
+    'events/list': async () => ({ resultType: 'complete', events: listed }),
+    'events/poll': poll,
+  }
+  const served = webhook
+    ? webhookMethods(events, webhook, chatgpt, report, {
+        typeOf,
+        argumentsOf,
+        positionOf,
+        read,
+        shapes: new Map(
+          listed.map((type) => [
+            type.name,
+            { input: shapeOf(type.inputSchema), payload: shapeOf(type.payloadSchema) },
+          ]),
+        ),
+      })
+    : undefined
+  if (served) Object.assign(methods, served.methods)
+  return {
+    // Served by every engine as a toolkit extension, on the 2026-07-28 revision only.
+    extension: defineMcpExtension({
+      id: EVENTS_EXTENSION,
+      methods: Object.fromEntries(
+        Object.entries(methods).map(([name, run]) => [
+          name,
+          chatgpt
+            ? (params, event) => run(params ?? {}, event).catch(sketchError)
+            : (params, event) => run(params ?? {}, event),
+        ]),
+      ),
+    }),
+    retry: served?.retry ?? (async () => {}),
+  }
+}
+
+/** A delivery waiting for its next attempt, kept in the events storage. */
+interface PendingDelivery {
+  /** A `terminated` envelope outlives its subscription, so it carries where to send it. */
+  kind: 'occurrence' | 'terminated'
+  subscriptionKey: string
+  target?: Target
+  eventId?: string
+  webhookId: string
+  /** Serialized once, so every attempt signs the same bytes. */
+  body: string
+  attempts: number
+  /** Unix milliseconds. */
+  nextAt: number
+}
+
+type Target = Pick<McpWebhookSubscription, 'id' | 'name' | 'url' | 'secret'>
+
+interface EventsCore {
+  typeOf: (params: Params) => McpCatalogEvent
+  argumentsOf: (type: McpCatalogEvent, params: Params) => Promise<unknown>
+  positionOf: (params: Params) => Pick<McpEventPosition, 'cursor' | 'maxAgeMs'>
+  read: (
+    type: McpCatalogEvent,
+    args: unknown,
+    position: McpEventPosition,
+    event: H3Event,
+  ) => Promise<McpEventCheckResult>
+  /** The shape each event type's schemas have now. */
+  shapes: Map<string, McpWebhookSubscription['shapes']>
+}
+
+function subscriptionKey(name: string, id = ''): string {
+  return `subscriptions:${encodeURIComponent(name)}:${id}`
+}
+
+function shapeOf(schema: unknown): McpSchemaShape {
+  const record = isRecord(schema) ? schema : {}
+  const properties = isRecord(record.properties) ? record.properties : {}
+  return {
+    required: Array.isArray(record.required)
+      ? record.required.filter((name): name is string => typeof name === 'string')
+      : [],
+    types: Object.fromEntries(
+      Object.entries(properties).map(([name, property]) => [
+        name,
+        canonicalJson(isRecord(property) ? (property.type ?? null) : null),
+      ]),
+    ),
+  }
+}
+
+/**
+ * Whether `to` requires a property `from` did not, or gives a property
+ * both have another type.
+ */
+function breaks(from: McpSchemaShape, to: McpSchemaShape): boolean {
+  return (
+    to.required.some((name) => !from.required.includes(name)) ||
+    Object.entries(to.types).some(([name, type]) => name in from.types && from.types[name] !== type)
+  )
+}
+
+function changedSchema(
+  before: McpWebhookSubscription['shapes'],
+  now: McpWebhookSubscription['shapes'],
+): 'inputSchema' | 'payloadSchema' | undefined {
+  // An argument the subscription never sent is now required.
+  if (breaks(before.input, now.input)) return 'inputSchema'
+  // A field the subscriber relied on is no longer guaranteed.
+  if (breaks(now.payload, before.payload)) return 'payloadSchema'
+  return undefined
+}
+
+function webhookMethods(
+  events: readonly McpCatalogEvent[],
+  webhook: McpWebhookOptions,
+  chatgpt: boolean,
+  report: (delivery: McpEventDelivery) => void,
+  { typeOf, argumentsOf, positionOf, read, shapes }: EventsCore,
+): { methods: Record<string, EventsMethod>; retry: () => Promise<void> } {
+  const storage = webhook.storage ?? memoryStorage()
+  const send = webhook.fetch ?? globalThis.fetch
+  const maxTtlMs = webhook.maxTtlMs ?? MAX_TTL_MS
+  const defaultTtlMs = Math.min(webhook.ttlMs ?? DEFAULT_TTL_MS, maxTtlMs)
+  const prefix = webhook.prefix ? `${webhook.prefix}:` : ''
+  const at = (key: string) => prefix + key
+  const byName = new Map(events.map((type) => [type.name, type]))
+  const principalOf =
+    webhook.principal ??
+    ((event: H3Event) => {
+      const sub = event.context.oauth?.sub
+      return typeof sub === 'string' && sub ? sub : undefined
+    })
+
+  async function principal(event: H3Event): Promise<string> {
+    const found = await principalOf(event)
+    if (!found)
+      throw new McpError({
+        code: FORBIDDEN,
+        status: 403,
+        message: 'Webhook subscriptions require an authenticated caller.',
+      })
+    return found
+  }
+
+  async function identify(params: Params, event: H3Event) {
+    const type = typeOf(params)
+    const args = await argumentsOf(type, params)
+    const delivery = params.delivery
+    if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery))
+      throw invalidParams('delivery must be an object.')
+    const { mode, url, secret } = delivery as Params
+    if (mode !== undefined && mode !== 'webhook')
+      throw new McpError({
+        code: UNSUPPORTED,
+        message: 'events/subscribe serves webhook delivery only.',
+        data: { feature: 'deliveryMode', value: mode },
+      })
+    const refused = refuseCallbackUrl(url)
+    if (refused) throw invalidParams(refused)
+    const who = await principal(event)
+    const id = `sub_${(await sha256(canonicalJson([who, url, type.name, args ?? null]))).slice(0, 32)}`
+    return { type, args, url: url as string, secret, principal: who, id }
+  }
+
+  async function pendingFor(id: string): Promise<boolean> {
+    return (await storage.getKeys(at(`pending:${id}:`))).length > 0
+  }
+
+  /**
+   * Attempt one delivery. A failure a retry could fix is kept under `pending:`
+   * until `retry` sends it again on the schedule; anything else is dropped.
+   * Resolves to whether it is still pending.
+   */
+  async function attempt(target: Target, pending: PendingDelivery): Promise<boolean> {
+    const startedAt = performance.now()
+    const id = encodeURIComponent(pending.webhookId)
+    const key = at(
+      pending.kind === 'terminated' ? `pending:terminated:${id}` : `pending:${target.id}:${id}`,
+    )
+    const result = await attemptDelivery(send, target, pending.body, pending.webhookId)
+    const attempts = pending.attempts + 1
+    const delay = RETRY_SCHEDULE_MS[attempts - 1]
+    const retrying = !result.final && delay !== undefined
+    if (retrying) await storage.setItem(key, { ...pending, attempts, nextAt: Date.now() + delay })
+    else if (pending.attempts > 0) await storage.removeItem(key)
+    report({
+      kind: pending.kind,
+      name: target.name,
+      ...(pending.eventId !== undefined ? { eventId: pending.eventId } : {}),
+      subscriptionId: target.id,
+      outcome: !result.reason ? 'delivered' : retrying ? 'retrying' : 'failed',
+      ...(result.status !== undefined ? { status: result.status } : {}),
+      ...(result.reason ? { reason: result.reason } : {}),
+      attempts,
+      durationMs: performance.now() - startedAt,
+    })
+    return retrying
+  }
+
+  /**
+   * Deliver one occurrence. `position` is where `check` stands after it; the
+   * subscription's cursor only reaches it once nothing older is pending, so
+   * the cursor a subscriber persists never skips an undelivered occurrence.
+   */
+  async function deliver(
+    key: string,
+    subscription: McpWebhookSubscription,
+    occurrence: McpEventOccurrence,
+    position: string | undefined,
+  ) {
+    const advance = position !== undefined && !(await pendingFor(subscription.id))
+    const pending = await attempt(subscription, {
+      kind: 'occurrence',
+      subscriptionKey: key,
+      eventId: occurrence.eventId,
+      webhookId: webhookId(occurrence),
+      body: JSON.stringify(
+        body(subscription.name, occurrence, advance ? position : subscription.cursor),
+      ),
+      attempts: 0,
+      nextAt: Date.now(),
+    })
+    if (position === undefined) return
+    subscription.latest = position
+    if (advance && !pending) subscription.cursor = position
+    if (await storage.getItem(key)) await storage.setItem(key, subscription)
+  }
+
+  /** Once its last pending delivery settles, a subscription's cursor catches up. */
+  async function catchUp(key: string, subscription: McpWebhookSubscription) {
+    if (subscription.latest === subscription.cursor || (await pendingFor(subscription.id))) return
+    await storage.setItem(key, { ...subscription, cursor: subscription.latest })
+  }
+
+  /** Delete a subscription, then tell its callback with a signed `terminated` envelope. */
+  async function terminate(
+    key: string,
+    subscription: McpWebhookSubscription,
+    error: { code: number; message: string; data: Record<string, unknown> },
+  ) {
+    await storage.removeItem(key)
+    for (const pendingKey of await storage.getKeys(at(`pending:${subscription.id}:`)))
+      await storage.removeItem(pendingKey)
+    const { id, name, url, secret } = subscription
+    const target = { id, name, url, secret }
+    await attempt(target, {
+      kind: 'terminated',
+      subscriptionKey: key,
+      target,
+      webhookId: `msg_terminated_${randomId()}`,
+      body: JSON.stringify({
+        type: 'terminated',
+        error: { ...error, code: chatgpt ? sketchCode(error.code) : error.code },
+      }),
+      attempts: 0,
+      nextAt: Date.now(),
+    })
+  }
+
+  async function stored(key: string) {
+    return (await storage.getItem(key)) as McpWebhookSubscription | null
+  }
+
+  // Each endpoint delivers what is emitted to the subscriptions in its own storage.
+  for (const type of events) {
+    type.onEmit(async (occurrences) => {
+      const now = Date.now()
+      const keys = await storage.getKeys(at(subscriptionKey(type.name)))
+      await Promise.all(
+        keys.map(async (key) => {
+          const subscription = await stored(key)
+          if (!subscription) return
+          if (subscription.expiresAt <= now) return storage.removeItem(key)
+          for (const occurrence of occurrences) {
+            if (type.match && !(await type.match(subscription.arguments, occurrence))) continue
+            // Only an event type that can replay has positions to persist.
+            await deliver(key, subscription, occurrence, type.poll ? occurrence.cursor : undefined)
+          }
+        }),
+      )
+    })
+    type.onTerminate(async ({ principal: who, match }) => {
+      for (const key of await storage.getKeys(at(subscriptionKey(type.name)))) {
+        const subscription = await stored(key)
+        if (!subscription || subscription.principal !== who) continue
+        if (match && !(await match(subscription.arguments))) continue
+        await terminate(key, subscription, {
+          code: FORBIDDEN,
+          message: `Access to ${JSON.stringify(type.name)} was revoked.`,
+          data: { reason: 'access_revoked' },
+        })
+      }
+    })
+  }
+
+  async function retry() {
+    const now = Date.now()
+    for (const key of await storage.getKeys(at('pending:'))) {
+      const pending = (await storage.getItem(key)) as PendingDelivery | null
+      if (!pending || pending.nextAt > now) continue
+      if (pending.target) {
+        await attempt(pending.target, pending)
+        continue
+      }
+      const subscription = await stored(pending.subscriptionKey)
+      // An unsubscribed or expired subscription takes its pending deliveries with it.
+      if (!subscription || subscription.expiresAt <= now) await storage.removeItem(key)
+      else if (!(await attempt(subscription, pending)))
+        await catchUp(pending.subscriptionKey, subscription)
+    }
+
+    // End subscriptions whose contract no longer holds on this endpoint.
+    for (const key of await storage.getKeys(at('subscriptions:'))) {
+      const subscription = await stored(key)
+      if (!subscription) continue
+      if (subscription.expiresAt <= now) {
+        await storage.removeItem(key)
+        continue
+      }
+      const current = shapes.get(subscription.name)
+      if (!current) {
+        await terminate(key, subscription, {
+          code: NOT_FOUND,
+          message: `The event ${JSON.stringify(subscription.name)} is no longer served.`,
+          data: { kind: 'event' },
+        })
+        continue
+      }
+      const feature = changedSchema(subscription.shapes, current)
+      if (feature)
+        await terminate(key, subscription, {
+          code: UNSUPPORTED,
+          message: `The ${feature} of ${JSON.stringify(subscription.name)} changed incompatibly.`,
+          data: { feature, reason: 'schema_changed' },
+        })
+    }
+  }
+
+  function body(
+    name: string,
+    { eventId, timestamp, data, _meta }: McpEventOccurrence,
+    cursor: string | null,
+  ) {
+    return {
+      eventId,
+      name,
+      timestamp: timestamp ?? new Date().toISOString(),
+      data,
+      cursor,
+      ...(_meta ? { _meta } : {}),
+    }
+  }
+
+  function webhookId(occurrence: McpEventOccurrence): string {
+    return chatgpt ? occurrence.eventId : `msg_${randomId()}`
+  }
+
+  return {
+    retry,
+    methods: {
+      async 'events/subscribe'(params, event) {
+        const { type, args, url, secret, principal: who, id } = await identify(params, event)
+        if (!secretBytes(secret))
+          throw invalidParams(
+            'delivery.secret must be whsec_ followed by the base64 of 24 to 64 random bytes.',
+          )
+        const ttl = params.ttlMs
+        if (ttl !== undefined && ttl !== null && (typeof ttl !== 'number' || ttl < 0))
+          throw invalidParams('ttlMs must be a non-negative number or null.')
+        const position = positionOf(params)
+        await type.authorize(args, event)
+
+        const key = at(subscriptionKey(type.name, id))
+        const existing = await stored(key)
+        // Refreshing a live subscription keeps its position: the supplied cursor is a no-op.
+        const live = existing && existing.expiresAt > Date.now() ? existing : undefined
+        const subscription: McpWebhookSubscription = {
+          id,
+          principal: who,
+          name: type.name,
+          arguments: args ?? null,
+          url,
+          secret: secret as string,
+          expiresAt:
+            Date.now() +
+            (ttl === undefined ? defaultTtlMs : ttl === null ? maxTtlMs : Math.min(ttl, maxTtlMs)),
+          cursor: live?.cursor ?? null,
+          latest: live?.latest ?? null,
+          shapes: live?.shapes ?? shapes.get(type.name)!,
+        }
+
+        const verifiedKey = at(`verified:${await sha256(canonicalJson([who, url]))}`)
+        const verifiedUntil = (await storage.getItem(verifiedKey)) as number | null
+        if (!verifiedUntil || verifiedUntil <= Date.now()) {
+          const failure = await verifyCallback(send, subscription)
+          if (failure)
+            throw new McpError({
+              code: CALLBACK_ENDPOINT_ERROR,
+              message: `The callback URL did not accept verification (${failure}).`,
+              data: { reason: failure },
+            })
+          await storage.setItem(verifiedKey, Date.now() + VERIFIED_FOR_MS)
+        }
+
+        // A new or lapsed subscription to an event type with `check` starts at the
+        // supplied cursor, or at the current position for `null`.
+        let replay: McpEventOccurrence[] = []
+        let truncated = false
+        if (!live && type.poll) {
+          const checked = await read(type, args, { ...position, maxEvents: MAX_REPLAY }, event)
+          replay = checked.events
+          // Occurrences past the replay ceiling are skipped as well.
+          truncated =
+            checked.cursor !== null && (checked.truncated === true || checked.hasMore === true)
+          subscription.cursor = replay.length ? position.cursor : checked.cursor
+          subscription.latest = checked.cursor
+        }
+
+        await storage.setItem(key, subscription)
+        for (const [index, occurrence] of replay.entries())
+          await deliver(
+            key,
+            subscription,
+            occurrence,
+            index === replay.length - 1 ? (subscription.latest ?? undefined) : undefined,
+          )
+        return {
+          resultType: 'complete',
+          id,
+          refreshBefore: new Date(subscription.expiresAt).toISOString(),
+          cursor: subscription.cursor,
+          truncated,
+        }
+      },
+      async 'events/unsubscribe'(params, event) {
+        const { type, id } = await identify(params, event)
+        const key = at(subscriptionKey(type.name, id))
+        if (!(await storage.getItem(key)))
+          throw new McpError({
+            code: NOT_FOUND,
+            status: 404,
+            message: 'No subscription matches this event, these arguments and this URL.',
+            data: { kind: 'subscription' },
+          })
+        await storage.removeItem(key)
+        return { resultType: 'complete' }
+      },
+    },
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/**
+ * Add the top-level `capabilities.events` ChatGPT reads to a buffered
+ * `server/discover` result. Neither engine has a hook for a top-level
+ * capability, so the toolkit adds it to the response.
+ *
+ * @internal
+ */
+export async function withSketchCapability(response: Response): Promise<Response> {
+  if (!response.headers.get('content-type')?.includes('application/json')) return response
+  const body: unknown = await response.json()
+  if (isRecord(body) && isRecord(body.result) && isRecord(body.result.capabilities))
+    body.result.capabilities.events = {}
+  const headers = new Headers(response.headers)
+  headers.delete('content-length')
+  return new Response(JSON.stringify(body), { status: response.status, headers })
+}

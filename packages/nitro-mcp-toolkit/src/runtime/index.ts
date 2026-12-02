@@ -38,6 +38,16 @@ export { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 export { defineMcpResource } from './resource.ts'
 export { audioResult, imageResult, toolResult } from './results.ts'
 export { defineMcpTool } from './tool.ts'
+export { defineMcpEvent } from './event.ts'
+export type { McpEventDefinition } from './event.ts'
+export { EVENTS_EXTENSION } from './events.ts'
+export type { McpEventsOptions } from './events.ts'
+export type {
+  McpEventDelivery,
+  McpEventDeliveryFailure,
+  McpEventsStorage,
+  McpWebhookOptions,
+} from './webhook.ts'
 export { defineMcpObserver } from './observe.ts'
 export { mcpHooksObserver } from './hooks.ts'
 export type { McpHooks } from './hooks.ts'
@@ -107,6 +117,7 @@ export type {
 } from './resource.ts'
 export type {
   McpCatalog,
+  McpCatalogEvent,
   McpCatalogPrompt,
   McpCatalogResource,
   McpCatalogResourceTemplate,
@@ -114,6 +125,11 @@ export type {
   McpDefinition,
   McpDefinitionSource,
   McpDefinitionSummary,
+  McpEventCheckResult,
+  McpEventOccurrence,
+  McpEventPosition,
+  McpEventRevocation,
+  McpEventType,
   McpIdentity,
   McpPrompt,
   McpResource,

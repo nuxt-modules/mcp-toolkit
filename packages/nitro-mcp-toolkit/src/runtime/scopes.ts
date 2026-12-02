@@ -84,7 +84,8 @@ const NAMED_BY: Record<string, 'name' | 'uri'> = {
   'resources/read': 'uri',
 }
 
-const METHOD_OF: Record<McpDefinition['kind'], string> = {
+// Event methods answer with JSON, never a stream, so the definition's own refusal reaches the client.
+const METHOD_OF: Record<Exclude<McpDefinition['kind'], 'event'>, string> = {
   tool: 'tools/call',
   prompt: 'prompts/get',
   resource: 'resources/read',
@@ -101,7 +102,7 @@ export function scopedCalls(
 ): Map<string, McpScopedCall> {
   const calls = new Map<string, McpScopedCall>()
   for (const { definition, identity } of registrations) {
-    if (!definition.scopes?.length) continue
+    if (!definition.scopes?.length || definition.kind === 'event') continue
     const key =
       'uri' in definition && typeof definition.uri === 'string'
         ? catalog.resources.some((resource) => resource.uri === definition.uri)

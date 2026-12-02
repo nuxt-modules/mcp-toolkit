@@ -17,6 +17,7 @@ import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
 import {
   renderAiCatalog,
   renderAuthorizationServer,
+  renderEventsRetryTask,
   renderHandler,
   renderRegistry,
   renderRuntimeOAuthMetadata,
@@ -41,6 +42,29 @@ function traceOnVercel(nitro: McpNitro): void {
   nitro.logger.info(
     'MCP spans go to Vercel tracing. Add a sampling rule under Settings > Tracing to see them in MCP observability.',
   )
+}
+
+/** Retry the endpoint's failed webhook deliveries from a Nitro scheduled task. */
+function retryEventsOnSchedule(
+  nitro: McpNitro,
+  taskId: string,
+  handlerId: string,
+  route: string,
+  cron: string,
+  nitro2: boolean | undefined,
+) {
+  const name = `mcp:events-retry:${route}`
+  nitro.options.experimental.tasks = true
+  nitro.options.virtual[taskId] = () => renderEventsRetryTask(handlerId, name, Boolean(nitro2))
+  nitro.options.tasks[name] = {
+    handler: taskId,
+    description: `Retry failed MCP event webhook deliveries of ${route}`,
+  }
+  const scheduled = nitro.options.scheduledTasks[cron]
+  nitro.options.scheduledTasks[cron] = [
+    ...(scheduled === undefined ? [] : typeof scheduled === 'string' ? [scheduled] : scheduled),
+    name,
+  ]
 }
 
 /**
@@ -121,12 +145,26 @@ function readPackage(rootDir: string): { name?: unknown; version?: unknown } {
 export function createModule(options: McpModuleOptions, nitro2 = false) {
   const resolved = resolveModuleOptions(options)
   const { route, dir, auth, oauth, include, engine, evlog, feedback, discovery } = resolved
+  const slug = slugify(route)
+  // `retryCron` schedules the module's task; the handler never sees it.
+  const webhook = resolved.server.eventsOptions?.webhook
+  const { retryCron = webhook ? '* * * * *' : false, ...handlerWebhook } =
+    typeof webhook === 'object' ? webhook : {}
+  // Each endpoint keeps its own keys, so endpoints can share one storage mount.
+  const served = webhook
+    ? {
+        ...resolved.server,
+        eventsOptions: {
+          ...resolved.server.eventsOptions,
+          webhook: { prefix: slug, ...handlerWebhook },
+        },
+      }
+    : resolved.server
   // Each endpoint reports under its own route, such as `admin/mcp`.
   const server =
-    resolved.server.tracing === false
-      ? resolved.server
-      : { ...resolved.server, tracing: { route: route.slice(1), ...resolved.server.tracing } }
-  const slug = slugify(route)
+    served.tracing === false
+      ? served
+      : { ...served, tracing: { route: route.slice(1), ...served.tracing } }
 
   const handlerId = `#mcp/${slug}/handler`
 
@@ -192,6 +230,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
               ? {
                   configPath,
                   route,
+                  slug,
                   oauthMetadataPath: protectedResourceMetadataUrl(`http://localhost${route}`)
                     .pathname,
                 }
@@ -237,6 +276,15 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       })
 
       mountAuthorizationServer(nitro)
+      if (retryCron)
+        retryEventsOnSchedule(
+          nitro,
+          `#mcp/${slug}/events-retry`,
+          handlerId,
+          route,
+          retryCron,
+          nitro2,
+        )
       if (discovery) publishForDiscovery(nitro, route, slug, handlerId)
       if (server.tracing !== false) traceOnVercel(nitro)
       reportDefinitions(nitro, route, definitionsDir, include, discovery)

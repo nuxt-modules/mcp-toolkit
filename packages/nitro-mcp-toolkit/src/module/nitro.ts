@@ -17,6 +17,9 @@ export interface McpNitro {
     typescript: object
     static: boolean
     runtimeConfig: Record<string, unknown>
+    experimental: { tasks?: boolean }
+    tasks: Record<string, { handler?: string; description?: string }>
+    scheduledTasks: Record<string, string | string[]>
   }
   logger: {
     info: (...args: unknown[]) => void

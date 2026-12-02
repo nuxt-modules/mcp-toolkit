@@ -25,6 +25,8 @@ import { engineBatchLimit, engineBodyLimit } from './cancellation.ts'
 import { onClose } from './stream.ts'
 import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
+import { createEventsBinding, withSketchCapability } from './events.ts'
+import type { McpEventsOptions } from './events.ts'
 import { addAnalyticsArguments } from './intent.ts'
 import type { McpIntentOptions, McpModelOptions } from './intent.ts'
 import type { McpTracingOptions } from './tracing.ts'
@@ -53,6 +55,7 @@ import type {
   McpCatalog,
   McpCatalogTool,
   McpDefinitionSummary,
+  McpEventType,
   McpPrompt,
   McpResource,
   McpTool,
@@ -167,6 +170,15 @@ export interface McpHandlerOptions {
    * @experimental The extension contract may change in any release.
    */
   extensions?: readonly McpExtension[]
+  /**
+   * Event types clients subscribe to, served as the MCP Events extension
+   * (SEP-3415) on the 2026-07-28 revision.
+   *
+   * @experimental MCP Events is a Beta extension; this option may change in any release.
+   */
+  events?: readonly McpEventType[]
+  /** @experimental See `events`. */
+  eventsOptions?: McpEventsOptions
   /**
    * Which browser origins may reach the endpoint, beyond the pages the app
    * serves to itself over loopback, which are accepted by default. Requests
@@ -373,6 +385,14 @@ export interface McpHandler {
   /** Push list-changed and resource-updated events to subscribed clients. */
   notify: McpNotifier
   /**
+   * Send again the webhook deliveries of emitted MCP events whose retry is due.
+   * The module runs it from a Nitro scheduled task; call it from your own
+   * scheduler otherwise. Does nothing without webhook delivery.
+   *
+   * @experimental MCP Events is a Beta extension.
+   */
+  retryEvents: () => Promise<void>
+  /**
    * What this endpoint advertises to clients during initialization, after
    * defaults and the server file are applied.
    *
@@ -458,6 +478,8 @@ export function serveWithEngine<Plugins>(
     resources = [],
     prompts = [],
     extensions = [],
+    events = [],
+    eventsOptions,
     origin,
     auth: configuredAuth,
     oauth: configuredOAuth,
@@ -549,7 +571,13 @@ export function serveWithEngine<Plugins>(
         }
       : authorized
 
-  const catalog: McpCatalog = { tools: [], resources: [], resourceTemplates: [], prompts: [] }
+  const catalog: McpCatalog = {
+    tools: [],
+    resources: [],
+    resourceTemplates: [],
+    prompts: [],
+    events: [],
+  }
   const feedbackFeature = feedback?.build({
     name,
     hasTool: (toolName) => catalog.tools.some((tool) => tool.name === toolName),
@@ -567,6 +595,7 @@ export function serveWithEngine<Plugins>(
     ...(feedbackFeature ? [feedbackFeature.tool] : []),
     ...resources,
     ...prompts,
+    ...events,
   ])
   // Definitions capture the notifier before the engine that sends it exists.
   let served: McpEngineHandler | undefined
@@ -655,6 +684,15 @@ export function serveWithEngine<Plugins>(
     return previousSelection
   }
 
+  const eventsServed = catalog.events.length
+    ? createEventsBinding(catalog.events, eventsOptions, (delivery) => {
+        for (const observer of observers)
+          if (observer.delivery) void safely(observer, () => observer.delivery!(delivery))
+      })
+    : undefined
+  const installed = eventsServed ? [...extensions, eventsServed.extension] : extensions
+  const sketchCapability = eventsServed !== undefined && (eventsOptions?.chatgpt ?? true)
+
   const spec: McpEngineSpec = {
     server: { name, version, title, description, icons, websiteUrl, instructions, logging },
     era,
@@ -663,7 +701,7 @@ export function serveWithEngine<Plugins>(
     origin: resolveOrigin(origin),
     ...(auth !== undefined ? { auth } : {}),
     catalog,
-    extensions,
+    extensions: installed,
     selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools,
   }
   assertSupported(engine, {
@@ -672,12 +710,12 @@ export function serveWithEngine<Plugins>(
     sessions: session === true || (typeof session === 'object' && session.enabled !== false),
     legacyOnly: era === 'legacy',
   })
-  for (const extension of extensions) extension.setup?.()
+  for (const extension of installed) extension.setup?.()
   const handler = engine.create(spec, plugins)
   served = handler
 
   const execute = async (event: H3Event): Promise<Response> => {
-    if (extensions.length) servedExtensions.set(event, extensions)
+    if (installed.length) servedExtensions.set(event, installed)
     const { unknownNames } = selectTools(event.req.headers.get('x-mcp-tools'))
     if (unknownNames.length) {
       // Origin and auth must run first: a 400 on the name would otherwise
@@ -688,7 +726,10 @@ export function serveWithEngine<Plugins>(
       return unknownToolsResponse(unknownNames)
     }
 
-    return handler.handle(event)
+    const response = await handler.handle(event)
+    return sketchCapability && event.req.headers.get('mcp-method') === 'server/discover'
+      ? withSketchCapability(response)
+      : response
   }
 
   const answer = async (event: H3Event): Promise<Response> => {
@@ -765,6 +806,7 @@ export function serveWithEngine<Plugins>(
     fetch,
     definitions: Object.freeze(summarize(registrations)),
     notify,
+    retryEvents: eventsServed?.retry ?? (async () => {}),
     server: Object.freeze<McpServerInfo>({
       name,
       version,

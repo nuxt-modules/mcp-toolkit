@@ -14,6 +14,7 @@ import type { McpAuthFailure } from './oauth.ts'
 import type { McpRequestContext } from './context.ts'
 import type { McpCatalog, McpDefinition } from './definition.ts'
 import type { McpModel } from './intent.ts'
+import type { McpEventDelivery } from './webhook.ts'
 
 type Awaitable<T> = T | Promise<T>
 
@@ -67,7 +68,13 @@ export interface McpMessage {
 /** A definition handler about to run, after the engine validated its input. */
 export interface McpOperationInfo {
   kind: McpDefinition['kind']
-  method: 'tools/call' | 'resources/read' | 'resources/list' | 'prompts/get' | 'completion/complete'
+  method:
+    | 'tools/call'
+    | 'resources/read'
+    | 'resources/list'
+    | 'prompts/get'
+    | 'completion/complete'
+    | 'events/poll'
   name: string
   /** The definition's description, as advertised. */
   description?: string
@@ -198,6 +205,8 @@ export interface McpObserver {
   message?: (message: McpMessage) => void
   /** An agent sent feedback, with `feedback` enabled on the endpoint. */
   feedback?: (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
+  /** A webhook delivery of an emitted event succeeded or exhausted its retries. */
+  delivery?: (delivery: McpEventDelivery) => void | Promise<void>
 }
 
 /**
@@ -396,6 +405,7 @@ export function catalogMark(catalog: McpCatalog) {
     resources: catalog.resources.length,
     resourceTemplates: catalog.resourceTemplates.length,
     prompts: catalog.prompts.length,
+    events: catalog.events.length,
   }
 }
 
@@ -466,6 +476,18 @@ export function observeAdded(
           observe(observers, completing, event, { arguments: context }, async () =>
             complete(context, event),
           )),
+    }
+  }
+
+  for (let index = mark.events; index < catalog.events.length; index++) {
+    const type = catalog.events[index]!
+    const polling: Operation = { ...base, kind: 'event', method: 'events/poll' }
+    const { poll } = type
+    if (!poll) continue
+    catalog.events[index] = {
+      ...type,
+      poll: (args, position, event) =>
+        observe(observers, polling, event, { arguments: args }, () => poll(args, position, event)),
     }
   }
 

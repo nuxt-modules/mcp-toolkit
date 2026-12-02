@@ -10,13 +10,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+// An Events subscriber's webhook signing secret, which observers must never see.
+function withoutSecret(method: string, params: Record<string, unknown>): Record<string, unknown> {
+  const { delivery } = params
+  if (!method.startsWith('events/') || !isRecord(delivery) || !('secret' in delivery)) return params
+  return { ...params, delivery: { ...delivery, secret: '[REDACTED]' } }
+}
+
 function readRequest(value: unknown): Request | undefined {
   if (!isRecord(value) || typeof value.method !== 'string') return undefined
   const { id } = value
   return {
     method: value.method,
     ...(typeof id === 'string' || typeof id === 'number' ? { id } : {}),
-    ...(isRecord(value.params) ? { params: value.params } : {}),
+    ...(isRecord(value.params) ? { params: withoutSecret(value.method, value.params) } : {}),
   }
 }
 

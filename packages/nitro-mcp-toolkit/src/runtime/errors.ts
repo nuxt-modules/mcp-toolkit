@@ -174,6 +174,8 @@ export const mcpConfigErrorCatalog = {
     "Pass `{ env: 'VARIABLE' }` or a function that reads the secret at runtime, so it is never written into the build.",
   'mcp.INVALID_REQUEST_STATE_OPTIONS':
     'Pass `defineRequestState` a key of at least 32 bytes and a positive `ttlMs`, on a runtime with the Web Crypto API.',
+  'mcp.EVENT_NOT_DELIVERABLE':
+    'Give each listed event type a `check` function, or set `eventsOptions.webhook` so emitted occurrences reach webhook subscribers.',
 } satisfies Record<string, string>
 
 export type McpConfigErrorId = keyof typeof mcpConfigErrorCatalog
