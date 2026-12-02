@@ -78,6 +78,7 @@ export type {
   McpServerInfo,
   McpSessionOptions,
 } from './handler.ts'
+export type { McpIntentOptions } from './intent.ts'
 export type { McpExtensionPlugin } from './plugins.ts'
 export type { McpTracer, McpTracingOptions } from './tracing.ts'
 export type {

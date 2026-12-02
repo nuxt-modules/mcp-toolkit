@@ -1,5 +1,6 @@
 import { asProtocolError, configError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
+import { scrub } from './scrub.ts'
 import { defineMcpTool } from './tool.ts'
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from './spec.ts'
 import type { McpEvent } from './context.ts'
@@ -172,20 +173,6 @@ const DESCRIPTION =
 
 const ACKNOWLEDGEMENT =
   "Feedback recorded for this server's maintainers. It does not change the available tools: continue the user's task with them."
-
-const SCRUB: [RegExp, string][] = [
-  [/\bBearer\s+[\w\-.~+/]+=*/gi, 'Bearer [REDACTED]'],
-  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
-  [/\bgithub_pat_\w{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
-  [/\bsk-[\w-]{20,}\b/g, '[REDACTED_KEY]'],
-  [/\bxox[abposr]-[\w-]{10,}\b/g, '[REDACTED_SLACK_TOKEN]'],
-  [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
-  [/\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
-]
-
-function scrub(value: string): string {
-  return SCRUB.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), value)
-}
 
 function traceId(traceparent: string | undefined): string | undefined {
   const match = traceparent && /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/.exec(traceparent)

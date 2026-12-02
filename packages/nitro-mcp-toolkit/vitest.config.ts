@@ -12,6 +12,7 @@ const engineTests = [
   'evlog',
   'feedback',
   'grouping',
+  'intent',
   'listing',
   'meta',
   'notify',

@@ -245,6 +245,16 @@ describe('built-in tracing', () => {
     expect(await spans()).toEqual([])
   })
 
+  it('records the agent intent without capturing arguments', async () => {
+    await using client = await serve({ tools: [add], intent: true })
+
+    await client.callTool({ name: 'add', arguments: { a: 1, b: 2, context: 'Adding totals' } })
+
+    const call = await span('tools/call add')
+    expect(call.attributes['mcp.tool.intent']).toBe('Adding totals')
+    expect(call.attributes).not.toHaveProperty('gen_ai.tool.call.arguments')
+  })
+
   it('captures arguments and results only when asked, through the redaction function', async () => {
     await using client = await serve({
       tools: [

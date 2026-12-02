@@ -222,6 +222,7 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
                 ...(operation.group ? { group: operation.group } : {}),
                 ...(operation.tags?.length ? { tags: operation.tags } : {}),
               },
+              ...(operation.intent ? { tool: { intent: operation.intent } } : {}),
             },
             ...(operation.requestId !== undefined
               ? { jsonrpc: { request: { id: String(operation.requestId) } } }
