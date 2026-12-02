@@ -1,6 +1,8 @@
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { join } from 'pathe'
 import { describe, expect, it, vi } from 'vitest'
-import { setup, url, getServerLogs } from '@nuxt/test-utils/e2e'
+import { setup, url, getServerLogs, useTestContext } from '@nuxt/test-utils/e2e'
 import { createMcpTestClient, textOf } from 'nitro-mcp-toolkit/testing'
 import { MODERN_PROTOCOL_VERSION } from 'nitro-mcp-toolkit'
 
@@ -34,6 +36,18 @@ describe('Nuxt with the shared Nitro engine', async () => {
       }),
     })
   }
+
+  it('types every endpoint on nitro-mcp-toolkit/servers for server code', async () => {
+    const types = join(useTestContext().nuxt!.options.buildDir, 'types')
+    expect(await readFile(join(types, 'nitro-nuxt.d.ts'), 'utf8')).toContain('<reference path="mcp-servers.d.ts" />')
+    expect(await readFile(join(types, 'mcp-servers.d.ts'), 'utf8')).toBe(`declare module 'nitro-mcp-toolkit/servers' {
+  import type { McpHandler } from 'nitro-mcp-toolkit'
+  export const mcp: McpHandler
+  export const adminMcp: McpHandler
+  export const runtimeMcp: McpHandler
+}
+`)
+  })
 
   it('publishes every server for discovery except one that opts out', async () => {
     const catalog = await fetch(url('/.well-known/ai-catalog.json'))

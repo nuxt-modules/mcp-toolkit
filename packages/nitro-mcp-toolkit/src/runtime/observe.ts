@@ -1,4 +1,5 @@
 import { asProtocolError } from './errors.ts'
+import { intentOf } from './intent.ts'
 import { isInputRequired, thrownErrors } from './results.ts'
 import { insufficientScope } from './scopes.ts'
 import type { H3Event } from 'h3'
@@ -20,6 +21,8 @@ export interface McpRequestInfo {
   event: H3Event
   /** The server name the endpoint advertises. */
   server: string
+  /** The server version the endpoint advertises. */
+  version: string
   /** The JSON-RPC method, read from `Mcp-Method` on 2026-07-28 requests. Absent on 2025 requests. */
   method?: string
   /** `performance.now()` when the request started. */
@@ -40,6 +43,8 @@ export interface McpOperationInfo {
   kind: McpDefinition['kind']
   method: 'tools/call' | 'resources/read' | 'resources/list' | 'prompts/get' | 'completion/complete'
   name: string
+  /** The definition's description, as advertised. */
+  description?: string
   /** The URI read, for resources. */
   uri?: string
   group?: string
@@ -47,6 +52,12 @@ export interface McpOperationInfo {
   annotations?: ToolAnnotations
   /** Validated arguments, by reference. Untrusted user data: redact before logging. */
   arguments?: unknown
+  /**
+   * Why the agent called the tool, from the `context` argument the `intent`
+   * option advertises. Scrubbed of credentials and personal data, at most 2048
+   * characters, and still agent-written: treat it as untrusted.
+   */
+  intent?: string
   requestId?: string | number
   sessionId?: string
   protocolVersion?: string
@@ -256,7 +267,10 @@ function settledError(error: unknown): Settled {
   }
 }
 
-type Operation = Omit<McpOperationInfo, 'event' | 'arguments' | 'uri' | keyof ContextFields>
+type Operation = Omit<
+  McpOperationInfo,
+  'event' | 'arguments' | 'uri' | 'intent' | keyof ContextFields
+>
 type ContextFields = Pick<
   McpOperationInfo,
   'requestId' | 'sessionId' | 'protocolVersion' | 'era' | 'client' | 'trace' | 'signal'
@@ -270,9 +284,11 @@ async function observe<R>(
   call: () => Promise<R>,
 ): Promise<R> {
   const mcp = event.context.mcp
+  const intent = operation.kind === 'tool' ? intentOf(details.arguments) : undefined
   const info: McpOperationInfo = {
     ...operation,
     ...details,
+    ...(intent ? { intent } : {}),
     requestId: mcp?.requestId,
     sessionId: mcp?.sessionId,
     protocolVersion: mcp?.protocolVersion,
@@ -362,6 +378,7 @@ export function observeAdded(
       ...base,
       kind: 'tool',
       method: 'tools/call',
+      description: tool.description,
       annotations: tool.annotations,
     }
     const { call } = tool
@@ -374,7 +391,12 @@ export function observeAdded(
 
   for (let index = mark.resources; index < catalog.resources.length; index++) {
     const resource = catalog.resources[index]!
-    const operation: Operation = { ...base, kind: 'resource', method: 'resources/read' }
+    const operation: Operation = {
+      ...base,
+      kind: 'resource',
+      method: 'resources/read',
+      description: resource.description,
+    }
     const { read } = resource
     catalog.resources[index] = {
       ...resource,
@@ -386,9 +408,10 @@ export function observeAdded(
   for (let index = mark.resourceTemplates; index < catalog.resourceTemplates.length; index++) {
     const template = catalog.resourceTemplates[index]!
     const { read, list, complete } = template
-    const reading: Operation = { ...base, kind: 'resource', method: 'resources/read' }
-    const listing: Operation = { ...base, kind: 'resource', method: 'resources/list' }
-    const completing: Operation = { ...base, kind: 'resource', method: 'completion/complete' }
+    const shared = { ...base, description: template.description }
+    const reading: Operation = { ...shared, kind: 'resource', method: 'resources/read' }
+    const listing: Operation = { ...shared, kind: 'resource', method: 'resources/list' }
+    const completing: Operation = { ...shared, kind: 'resource', method: 'completion/complete' }
     catalog.resourceTemplates[index] = {
       ...template,
       read: (uri, variables, event) =>
@@ -407,8 +430,9 @@ export function observeAdded(
 
   for (let index = mark.prompts; index < catalog.prompts.length; index++) {
     const prompt = catalog.prompts[index]!
-    const getting: Operation = { ...base, kind: 'prompt', method: 'prompts/get' }
-    const completing: Operation = { ...base, kind: 'prompt', method: 'completion/complete' }
+    const shared = { ...base, description: prompt.description }
+    const getting: Operation = { ...shared, kind: 'prompt', method: 'prompts/get' }
+    const completing: Operation = { ...shared, kind: 'prompt', method: 'completion/complete' }
     const { get, arguments: args } = prompt
     catalog.prompts[index] = {
       ...prompt,

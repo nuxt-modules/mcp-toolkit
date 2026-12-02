@@ -191,6 +191,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'observers'
     | 'tracing'
     | 'feedback'
+    | 'intent'
   >()
 })
 

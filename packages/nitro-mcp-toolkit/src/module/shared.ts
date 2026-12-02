@@ -5,7 +5,13 @@ import { discoverDefinitions, discoverExtensions, discoverServerConfig } from '.
 import { resolveModuleOptions } from './options.ts'
 import { reportDefinitions } from './report.ts'
 import { serverNameFromPackage } from './naming.ts'
-import { discoverableRoutes, registerServer, servedHandlers, servedRoutes } from './servers.ts'
+import {
+  discoverableRoutes,
+  exportName,
+  registerServer,
+  servedHandlers,
+  servedRoutes,
+} from './servers.ts'
 import { slugify } from '../runtime/route.ts'
 import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
 import {
@@ -127,6 +133,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
   return {
     name: `mcp:${slug}`,
     handlerId,
+    exportName: exportName(slug),
     setup(nitro: McpNitro, host: McpNitroHost) {
       const registryId = `#mcp/${slug}/registry`
       const metadataId = `#mcp/${slug}/oauth-metadata`

@@ -1,0 +1,87 @@
+const CREDENTIAL_KEY =
+  /\b((?:authorization|set-cookie|cookie|x-api-key|password|passwd|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)"?\s*[:=]\s*"?)(?:Bearer\s+)?[^\s",;&]+/gi
+
+// Name segments that mark a URL query or fragment value as a credential.
+const CREDENTIAL_PARAMS = new Set([
+  'auth',
+  'authorization',
+  'token',
+  'secret',
+  'password',
+  'passwd',
+  'key',
+  'apikey',
+  'signature',
+  'sig',
+  'jwt',
+  'session',
+  'code',
+  'credential',
+  'policy',
+  'awsaccesskeyid',
+  'googleaccessid',
+])
+
+function luhn(digits: string): boolean {
+  let sum = 0
+  for (let index = 0; index < digits.length; index++) {
+    let digit = Number(digits[digits.length - 1 - index])
+    if (index % 2) digit = digit * 2 > 9 ? digit * 2 - 9 : digit * 2
+    sum += digit
+  }
+  return sum % 10 === 0
+}
+
+// Credentials before personal data: a URL's `user:password@host` would
+// otherwise read as an email address.
+const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)][] = [
+  [/\bBearer\s+[\w\-.~+/]+=*/gi, 'Bearer [REDACTED]'],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
+  [/\bgithub_pat_\w{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
+  [/\bsk-[\w-]{20,}\b/g, '[REDACTED_KEY]'],
+  [/\bxox[abposr]-[\w-]{10,}\b/g, '[REDACTED_SLACK_TOKEN]'],
+  [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
+  [/\bph[a-z]_[\w-]{20,}/g, '[REDACTED_KEY]'],
+  [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    '[REDACTED_KEY]',
+  ],
+  [CREDENTIAL_KEY, '$1[REDACTED]'],
+  [/(\b[a-z][\w+.-]*:\/\/)[^\s/?#@:]+:[^\s/?#@]+@/gi, '$1[REDACTED]@'],
+  [
+    /([?&#;])([^\s=&#;?]+)=([^\s&#;]*)/g,
+    (match, separator, name) =>
+      name
+        .toLowerCase()
+        .split(/[-_./]/)
+        .some((segment) => CREDENTIAL_PARAMS.has(segment))
+        ? `${separator}${name}=[REDACTED]`
+        : match,
+  ],
+  [/\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
+  [/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]'],
+  [
+    /\b(?:\d[ -]?){12,18}\d\b/g,
+    (match) => (luhn(match.replace(/\D/g, '')) ? '[REDACTED_CARD]' : match),
+  ],
+  [/(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g, '[REDACTED_PHONE]'],
+  [/\+\d{8,15}\b/g, '[REDACTED_PHONE]'],
+  [/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, '[REDACTED_IP]'],
+]
+
+/**
+ * Replace credentials and personal data in agent-written text: tokens and
+ * keys, credential `key=value` pairs and URL parameters, URL user info,
+ * emails, phone numbers, IPv4 addresses, card numbers and US SSNs.
+ *
+ * @internal
+ */
+export function scrub(value: string): string {
+  let text = value
+  for (const [pattern, replacement] of SCRUB)
+    text =
+      typeof replacement === 'string'
+        ? text.replace(pattern, replacement)
+        : text.replace(pattern, replacement)
+  return text
+}

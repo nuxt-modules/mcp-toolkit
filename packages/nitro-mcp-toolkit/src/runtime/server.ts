@@ -22,6 +22,7 @@ export type McpServerConfig = Pick<
   | 'observers'
   | 'tracing'
   | 'feedback'
+  | 'intent'
 > & { oauth?: McpOAuthOptions | McpOAuth }
 
 export function defineMcpServer(config: McpServerConfig): McpServerConfig {

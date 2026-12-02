@@ -513,6 +513,7 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
           args,
         )
       if (info.uri && options.captureArguments) span.setAttribute('mcp.resource.uri', info.uri)
+      if (info.intent) span.setAttribute('mcp.tool.intent', info.intent)
       const { active } = message
       const manager = trace.api.context
       return {

@@ -21,7 +21,11 @@ declare module 'nitropack/types' {
  * A Nitro 2 module serving one MCP endpoint. `handlerId` is the generated
  * module a route or a plugin imports to reach that endpoint's handler.
  */
-export type McpNitroModule = NitroModule & { handlerId: string }
+export type McpNitroModule = NitroModule & {
+  handlerId: string
+  /** The name this endpoint's handler has on `nitro-mcp-toolkit/servers`. */
+  exportName: string
+}
 
 /** Serve file-discovered MCP definitions in Nitro 2 while preserving its H3 v1 host. */
 export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
@@ -41,6 +45,7 @@ export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
   return {
     name: module.name,
     handlerId: module.handlerId,
+    exportName: module.exportName,
     setup(nitro) {
       nitro.options.alias.h3 ??= normalize(
         createRequire(require.resolve('nitropack/package.json')).resolve('h3'),

@@ -24,6 +24,8 @@ import { buildDefinition } from './definition.ts'
 import { engineBatchLimit, engineBodyLimit } from './cancellation.ts'
 import { onClose } from './stream.ts'
 import { createTracing } from './tracing.ts'
+import { addIntent } from './intent.ts'
+import type { McpIntentOptions } from './intent.ts'
 import type { McpTracingOptions } from './tracing.ts'
 import type { ExtensionPlugin, PluginOptions } from 'h3-mcp'
 import type { Icon } from './spec.ts'
@@ -216,6 +218,18 @@ export interface McpHandlerOptions {
    * ```
    */
   feedback?: McpFeedbackFeature
+  /**
+   * Ask agents why they call each tool: every tool advertises an optional
+   * `context` argument, which is removed before validation and the handler,
+   * scrubbed of credentials and personal data, and handed to observers as
+   * `intent`. Off by default, since the argument costs model context.
+   *
+   * @example
+   * ```ts
+   * createMcpHandler({ tools, intent: true, observers: [evlog()] })
+   * ```
+   */
+  intent?: boolean | McpIntentOptions
 }
 
 /**
@@ -436,6 +450,7 @@ export function serveWithEngine<Plugins>(
     observers: configuredObservers = [],
     tracing: tracingOptions,
     feedback,
+    intent,
   } = options
   if (configuredOAuth !== undefined) assertMcpOAuth(configuredOAuth)
   const declaring = [...tools, ...resources, ...prompts]
@@ -557,6 +572,7 @@ export function serveWithEngine<Plugins>(
       })
   }
 
+  if (intent) addIntent(catalog.tools, intent === true ? {} : intent, feedbackFeature?.tool.name)
   if (feedbackFeature?.hint) addFeedbackHints(feedbackFeature.tool.name, feedbackFeature.hint)
 
   // Wrapped after observers, so they record the result the tool itself returned.
@@ -679,6 +695,7 @@ export function serveWithEngine<Plugins>(
         const info: McpRequestInfo = {
           event,
           server: name,
+          version,
           method: event.req.headers.get('mcp-method') ?? undefined,
           startedAt,
         }
