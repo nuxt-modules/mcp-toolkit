@@ -8,14 +8,25 @@ import { build as build3, createNitro as nitro3 } from 'nitro/builder'
 import { build as build2, createNitro as nitro2 } from 'nitropack/core'
 import mcp3 from '../src/module/index.ts'
 import mcp2 from '../src/module/nitro2.ts'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
 const toolkit = normalize(fileURLToPath(new URL('../src/runtime/index.ts', import.meta.url)))
 const resource = 'http://localhost/runtime/mcp'
 
-it.each([2, 3])(
-  'serves runtime OAuth discovery and authorization in built Nitro %s',
-  async (version) => {
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+it.each([
+  [2, 'inline'],
+  [3, 'inline'],
+  [2, 'prepared'],
+  [3, 'prepared'],
+] as const)(
+  'serves runtime OAuth discovery and authorization in built Nitro %s, %s in the index',
+  async (version, style) => {
+    // Read when the built handler starts; the resource defaults to the route on this origin.
+    vi.stubEnv('NITRO_PUBLIC_SITE_URL', 'http://localhost')
     const issuer = createServer((request, response) => {
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify({ issuer: 'http://127.0.0.1', path: request.url }))
@@ -31,15 +42,16 @@ it.each([2, 3])(
       join(root, 'server/mcp/index.ts'),
       `
 import { defineMcpServer, createMcpOAuth } from ${JSON.stringify(toolkit)}
+const options = {
+  ${style === 'prepared' ? `resource: ${JSON.stringify(resource)}, ` : ''}issuer: ${JSON.stringify(issuerUrl)},
+  verify(token, event) {
+    if (!['member', 'outsider'].includes(token)) return false
+    event.context.oauth = { sub: token, scope: 'read' }
+    return true
+  },
+}
 export default defineMcpServer({
-  oauth: createMcpOAuth({
-    resource: ${JSON.stringify(resource)}, issuer: ${JSON.stringify(issuerUrl)},
-    verify(token, event) {
-      if (!['member', 'outsider'].includes(token)) return false
-      event.context.oauth = { sub: token, scope: 'read' }
-      return true
-    },
-  }),
+  oauth: ${style === 'prepared' ? 'createMcpOAuth(options)' : 'options'},
   authorize: identity => identity.sub === 'member',
 })
 `,
@@ -100,7 +112,9 @@ export default defineMcpTool({ scopes: ['read'], handler: event => event.context
     const server = await start()
     try {
       const metadata = await server.fetch(
-        new Request('http://localhost/.well-known/oauth-protected-resource/runtime/mcp'),
+        new Request('http://localhost/.well-known/oauth-protected-resource/runtime/mcp', {
+          headers: { host: 'attacker.example', 'x-forwarded-host': 'attacker.example' },
+        }),
       )
       expect(await metadata.json()).toMatchObject({
         resource,

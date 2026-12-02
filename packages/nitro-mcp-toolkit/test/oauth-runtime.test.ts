@@ -141,7 +141,7 @@ describe('runtime OAuth server configuration', () => {
       null,
       false,
       {},
-      { issuer: 'https://auth.example.com' },
+      { resource: 'https://api.example.com/mcp' },
       { ...prepared, auth: { ...prepared.auth, enabled: false } },
     ]) {
       for (const factory of [defineMcpServer, createMcpHandler]) {
@@ -150,6 +150,12 @@ describe('runtime OAuth server configuration', () => {
         )
       }
     }
+  })
+
+  it('leaves the resource of index options to mcp(), and requires it in a route file', () => {
+    const oauth = { issuer: 'https://auth.example.com' }
+    expect(defineMcpServer({ oauth }).oauth).toBe(oauth)
+    expect(() => createMcpHandler({ oauth })).toThrow(/`resource` is required outside `mcp\(\)`/)
   })
 })
 

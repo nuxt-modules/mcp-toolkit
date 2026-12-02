@@ -1,8 +1,9 @@
 import { createServer } from 'node:http'
 import { H3Event } from 'h3'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createMcpOAuth } from '../src/runtime/oauth.ts'
+import type { McpOAuth } from '../src/runtime/oauth.ts'
 import { betterAuth } from '../src/runtime/oauth/better-auth.ts'
 
 const RESOURCE = 'https://api.example.com/mcp'
@@ -53,72 +54,58 @@ describe('betterAuth', () => {
   afterAll(async () => close?.())
 
   function setup() {
-    return betterAuth({ resource: RESOURCE, issuer: ISSUER, jwks })
+    return createMcpOAuth(betterAuth({ resource: RESOURCE, issuer: ISSUER, jwks }))
   }
 
   function event() {
     return new H3Event(new Request(RESOURCE))
   }
 
-  it('returns prepared resource-server options with explicit provider URLs and advertised scopes', async () => {
-    const options = betterAuth({
-      resource: RESOURCE,
-      issuer: ISSUER,
-      jwks,
-      scopes: ['mcp:read'],
-    })
+  function validate(oauth: McpOAuth, token: string, request: H3Event) {
+    return oauth.auth.validate!({ scheme: 'bearer', token }, request)
+  }
 
-    expect(options).toMatchObject({
-      resource: RESOURCE,
-      issuer: ISSUER,
-      scopes: ['mcp:read'],
-      extraScopes: ['offline_access'],
-      verify: expect.any(Function),
-    })
-    expect(options.jwt).toBeUndefined()
-    const oauth = createMcpOAuth(options)
-    expect(await oauth.metadataHandler(new H3Event(new Request(RESOURCE))).json()).toMatchObject({
-      scopes_supported: ['mcp:read'],
-    })
-    expect(oauth.auth.schemes).toEqual(['bearer'])
-    expect(oauth.authorizationServerHandler).toBeTypeOf('function')
-  })
-
-  it('uses the official verifier through the prepared bearer auth gate', async () => {
-    const options = createMcpOAuth(setup())
-    const request = event()
-    expect(await options.auth.validate?.({ scheme: 'bearer', token: await sign() }, request)).toBe(
-      true,
-    )
-    expect(request.context.oauth?.sub).toBe('alice')
-    expect(
-      await options.auth.validate?.({ scheme: 'bearer', token: await sign({}, 'JWT') }, request),
-    ).toBe(false)
-    expect(request.context.oauth).toBeUndefined()
+  it('defaults to the provider on this site, with its keys under /api/auth', async () => {
+    vi.stubEnv('NUXT_PUBLIC_SITE_URL', 'https://app.example.com')
+    try {
+      const options = betterAuth({ resource: '/mcp', scopes: ['mcp:read'] })
+      expect(options).toEqual({
+        resource: '/mcp',
+        issuer: '/',
+        jwt: { jwks: '/api/auth/jwks', typ: 'at+jwt', requiredClaims: ['azp'] },
+        scopes: ['mcp:read'],
+        extraScopes: ['offline_access'],
+      })
+      const oauth = createMcpOAuth(options)
+      expect(await oauth.metadataHandler(event()).json()).toEqual({
+        resource: 'https://app.example.com/mcp',
+        authorization_servers: ['https://app.example.com'],
+        bearer_methods_supported: ['header'],
+        scopes_supported: ['mcp:read'],
+      })
+      expect(betterAuth({ basePath: '/auth/' }).jwt).toMatchObject({ jwks: '/auth/jwks' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('verifies the resource audience advertised for a URL with a trailing slash', async () => {
-    const options = createMcpOAuth(betterAuth({ resource: `${RESOURCE}/`, issuer: ISSUER, jwks }))
-    expect(await options.metadataHandler(new H3Event(new Request(RESOURCE))).json()).toMatchObject({
-      resource: RESOURCE,
-    })
+    const oauth = createMcpOAuth(betterAuth({ resource: `${RESOURCE}/`, issuer: ISSUER, jwks }))
+    expect(await oauth.metadataHandler(event()).json()).toMatchObject({ resource: RESOURCE })
     const request = event()
-    expect(await options.auth.validate?.({ scheme: 'bearer', token: await sign() }, request)).toBe(
-      true,
-    )
+    expect(await validate(oauth, await sign(), request)).toBe(true)
     expect(request.context.oauth?.aud).toBe(RESOURCE)
   })
 
-  it('verifies a signed access token with the official verifier and publishes its claims', async () => {
+  it('verifies a signed access token and publishes its claims', async () => {
     const request = event()
-    expect(await setup().verify?.(await sign(), request)).toBe(true)
+    expect(await validate(setup(), await sign(), request)).toBe(true)
     expect(request.context.oauth).toMatchObject({
       sub: 'alice',
       iss: ISSUER,
       aud: RESOURCE,
       scope: 'mcp:read',
       azp: 'mcp-client',
-      client_id: 'mcp-client',
     })
   })
 
@@ -126,7 +113,7 @@ describe('betterAuth', () => {
     'rejects a session JWT with typ %j even with matching issuer and audience',
     async (typ) => {
       const request = event()
-      expect(await setup().verify?.(await sign({}, typ), request)).toBe(false)
+      expect(await validate(setup(), await sign({}, typ), request)).toBe(false)
       expect(request.context.oauth).toBeUndefined()
     },
   )
@@ -148,7 +135,7 @@ describe('betterAuth', () => {
     { nbf: 9_999_999_999 },
   ])('rejects invalid access-token claims %j', async (claims) => {
     const request = event()
-    expect(await setup().verify?.(await sign(claims), request)).toBe(false)
+    expect(await validate(setup(), await sign(claims), request)).toBe(false)
     expect(request.context.oauth).toBeUndefined()
   })
 
@@ -160,13 +147,13 @@ describe('betterAuth', () => {
     'invalid-confirmation',
   ])('rejects proof-bound or malformed confirmation claims %j', async (cnf) => {
     const request = event()
-    expect(await setup().verify?.(await sign({ cnf }), request)).toBe(false)
+    expect(await validate(setup(), await sign({ cnf }), request)).toBe(false)
     expect(request.context.oauth).toBeUndefined()
   })
 
   it('rejects an opaque Better Auth session token without consulting a session database', async () => {
     const request = event()
-    expect(await setup().verify?.('opaque-session-token', request)).toBe(false)
+    expect(await validate(setup(), 'opaque-session-token', request)).toBe(false)
     expect(request.context.oauth).toBeUndefined()
   })
 
@@ -180,7 +167,7 @@ describe('betterAuth', () => {
       .setProtectedHeader({ alg: 'ES256', kid: 'better-auth-test', typ: 'at+jwt' })
       .sign(privateKey)
     const request = event()
-    expect(await setup().verify?.(forged, request)).toBe(false)
+    expect(await validate(setup(), forged, request)).toBe(false)
     expect(request.context.oauth).toBeUndefined()
   })
 
@@ -191,9 +178,10 @@ describe('betterAuth', () => {
     const rejected = event()
     expect(
       await Promise.all([
-        options.verify?.(await sign({ sub: 'alice' }), alice),
-        options.verify?.(await sign({ sub: 'bob' }), bob),
-        options.verify?.(
+        validate(options, await sign({ sub: 'alice' }), alice),
+        validate(options, await sign({ sub: 'bob' }), bob),
+        validate(
+          options,
           await sign({ sub: 'mallory', aud: 'https://other.example.com' }),
           rejected,
         ),
@@ -208,27 +196,31 @@ describe('betterAuth', () => {
   it('clears stale claims when subsequent verification fails', async () => {
     const options = setup()
     const request = event()
-    expect(await options.verify?.(await sign(), request)).toBe(true)
-    expect(await options.verify?.(await sign({ cnf: { jkt: 'proof-key' } }), request)).toBe(false)
+    expect(await validate(options, await sign(), request)).toBe(true)
+    expect(await validate(options, await sign({ cnf: { jkt: 'proof-key' } }), request)).toBe(false)
     expect(request.context.oauth).toBeUndefined()
   })
 
-  it('propagates verifier infrastructure failures without exposing an identity', async () => {
-    const options = betterAuth({ resource: RESOURCE, issuer: ISSUER, jwks: `${jwks}/unavailable` })
+  it('answers 503 when the key set cannot be read, without exposing an identity', async () => {
+    const options = createMcpOAuth(
+      betterAuth({ resource: RESOURCE, issuer: ISSUER, jwks: `${jwks}/unavailable` }),
+    )
     const request = event()
     request.context.oauth = { sub: 'stale-user' }
-    await expect(options.verify?.(await sign(), request)).rejects.toThrow(/Jwks failed/)
+    await expect(validate(options, await sign(), request)).rejects.toMatchObject({ status: 503 })
     expect(request.context.oauth).toBeUndefined()
   })
 
   it.each(['resource', 'issuer', 'jwks'])('rejects insecure %s configuration', (field) => {
     expect(() =>
-      betterAuth({
-        resource: RESOURCE,
-        issuer: ISSUER,
-        jwks,
-        [field]: 'http://public.example.com',
-      }),
+      createMcpOAuth(
+        betterAuth({
+          resource: RESOURCE,
+          issuer: ISSUER,
+          jwks,
+          [field]: 'http://public.example.com',
+        }),
+      ),
     ).toThrow(/must be HTTPS/)
   })
 })

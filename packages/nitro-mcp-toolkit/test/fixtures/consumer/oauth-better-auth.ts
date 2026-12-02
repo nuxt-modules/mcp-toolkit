@@ -97,7 +97,7 @@ try {
     assert.equal(textOf(await client.callTool({ name: 'account' })), 'member')
   }
   console.log(
-    'Packed Better Auth subpath, prepared OAuth and authorization passed on both protocol eras.',
+    'Packed Better Auth subpath, without better-auth installed, passed on both protocol eras.',
   )
 } finally {
   jwks.closeAllConnections()

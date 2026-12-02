@@ -1,14 +1,25 @@
-import { isAPIError } from 'better-auth/api'
-import { verifyBearerToken } from 'better-auth/oauth2'
-import { assertAbsoluteHttpUrl, normalizeResource } from '../oauth-url.ts'
-import type { McpOAuthOptions, McpOAuthServiceToken } from '../oauth.ts'
+import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
 
 export interface BetterAuthOAuthOptions {
-  resource: string
-  /** The OAuth provider's exact issuer, including its auth base path. */
-  issuer: string
-  /** The provider's JWKS endpoint, including its auth base path. */
-  jwks: string
+  /** This MCP endpoint. Defaults to the route of the `mcp()` serving it. */
+  resource?: string
+  /**
+   * The `iss` Better Auth's JWT plugin writes. Defaults to this site's origin,
+   * which is also Better Auth's default.
+   */
+  issuer?: string
+  /**
+   * Better Auth's base path, where it serves its JWKS.
+   *
+   * @default '/api/auth'
+   */
+  basePath?: string
+  /**
+   * The provider's JWKS endpoint.
+   *
+   * @default `${basePath}/jwks` on this site
+   */
+  jwks?: string
   /** Replaces the advertised scopes, which default to those the definitions declare. */
   scopes?: string[]
   /**
@@ -17,55 +28,25 @@ export interface BetterAuthOAuthOptions {
    * @default ['offline_access']
    */
   extraScopes?: string[]
-  /** Static bearer tokens for callers that cannot sign in. See `McpOAuthOptions.serviceTokens`. */
+  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
   serviceTokens?: McpOAuthServiceToken[]
 }
 
-/** Better Auth OAuth provider JWT access tokens; session and proof-bound tokens are rejected. */
-export function betterAuth(options: BetterAuthOAuthOptions): McpOAuthOptions {
-  const resource = normalizeResource(options.resource)
-  assertAbsoluteHttpUrl(options.issuer, '`betterAuth.issuer`')
-  assertAbsoluteHttpUrl(options.jwks, '`betterAuth.jwks`', true)
-
-  const { issuer, jwks } = options
+/**
+ * Better Auth OAuth provider JWT access tokens (`at+jwt`, with `azp`) from
+ * this site. Session and proof-bound tokens are rejected.
+ */
+export function betterAuth(
+  options: BetterAuthOAuthOptions = {},
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'> {
+  const basePath = (options.basePath ?? '/api/auth').replace(/\/+$/, '')
 
   return {
-    resource,
-    issuer,
+    ...(options.resource ? { resource: options.resource } : {}),
+    issuer: options.issuer ?? '/',
+    jwt: { jwks: options.jwks ?? `${basePath}/jwks`, typ: 'at+jwt', requiredClaims: ['azp'] },
     ...(options.scopes ? { scopes: options.scopes } : {}),
     extraScopes: options.extraScopes ?? ['offline_access'],
     ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
-    verify: async (token, event) => {
-      delete event.context.oauth
-
-      try {
-        const claims = await verifyBearerToken(token, {
-          jwksUrl: jwks,
-          verifyOptions: {
-            issuer,
-            audience: resource,
-            typ: 'at+jwt',
-            requiredClaims: ['exp', 'azp', 'sub'],
-          },
-        })
-
-        // The official bearer verifier rejects cnf.jkt; other confirmation methods need proof too.
-        if (
-          claims.cnf !== undefined ||
-          typeof claims.azp !== 'string' ||
-          claims.azp === '' ||
-          typeof claims.sub !== 'string' ||
-          claims.sub === ''
-        ) {
-          return false
-        }
-
-        event.context.oauth = { ...claims }
-        return true
-      } catch (error) {
-        if (isAPIError(error) && error.statusCode === 401) return false
-        throw error
-      }
-    },
   }
 }

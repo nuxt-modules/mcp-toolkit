@@ -162,6 +162,8 @@ export const mcpConfigErrorCatalog = {
     "Set the index file's OAuth `resource` to the endpoint's own URL, so its metadata is served where `mcp()` mounts it.",
   'mcp.INVALID_OAUTH_URL':
     'Use an absolute `https://` URL with no credentials, query or fragment. Plain `http://` is accepted only on a loopback host.',
+  'mcp.UNKNOWN_SITE_ORIGIN':
+    'Set `NUXT_PUBLIC_SITE_URL` (Nuxt) or `NITRO_PUBLIC_SITE_URL` (Nitro) to the public URL of the site, or pass an absolute `resource`.',
   'mcp.INVALID_CLERK_CONFIG':
     'Pass `publishableKey`, or set `CLERK_PUBLISHABLE_KEY`, to the `pk_test_…` or `pk_live_…` key from the Clerk dashboard.',
   'mcp.INVALID_OKTA_CONFIG':

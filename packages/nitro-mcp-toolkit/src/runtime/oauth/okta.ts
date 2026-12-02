@@ -6,12 +6,13 @@ const DEFAULT_AUTH_SERVER = 'default'
 
 export interface OktaOAuthOptions {
   /**
-   * This MCP endpoint as a resource identifier. Also the default access-token
-   * `aud` — set `audience` if the Okta API uses a different identifier.
+   * This MCP endpoint as a resource identifier: a path on the site's origin,
+   * or a URL. Defaults to the route of the `mcp()` serving it. Also the
+   * default access-token `aud`; set `audience` if the Okta API uses another.
    *
-   * @example 'https://api.example.com/mcp'
+   * @example '/mcp'
    */
-  resource: string
+  resource?: string
   /**
    * Okta hostname, not a URL. Builds `https://{domain}/oauth2/{authorizationServerId}`.
    *
@@ -90,7 +91,7 @@ export function okta(
   }
 
   return {
-    resource: options.resource,
+    ...(options.resource ? { resource: options.resource } : {}),
     issuer: normalized,
     jwt: {
       jwks: `${normalized}/v1/keys`,

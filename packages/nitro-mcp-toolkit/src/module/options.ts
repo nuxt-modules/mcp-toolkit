@@ -85,8 +85,8 @@ export interface McpServerOptions {
  */
 export type McpModuleOAuthOptions = McpOAuthSetup
 
-/** What generated code passes to `createMcpHandler` as `oauth`. */
-export type ResolvedMcpOAuthOptions = McpOAuthSetup
+/** What generated code passes to `createMcpHandler` as `oauth`: `resource` defaults to the route. */
+export type ResolvedMcpOAuthOptions = McpOAuthSetup & { resource: string }
 
 export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
   /**
@@ -214,7 +214,10 @@ function normalizeRoute(route: string): string {
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
 }
 
-export function resolveOAuthOptions(oauth: McpModuleOAuthOptions): ResolvedMcpOAuthOptions {
+export function resolveOAuthOptions(
+  oauth: McpModuleOAuthOptions,
+  route: string,
+): ResolvedMcpOAuthOptions {
   if (!oauth.issuer || (Array.isArray(oauth.issuer) && oauth.issuer.length === 0)) {
     throw configError(
       'mcp.INVALID_OAUTH',
@@ -228,7 +231,7 @@ export function resolveOAuthOptions(oauth: McpModuleOAuthOptions): ResolvedMcpOA
         `\`oauth.${key}\` runs at request time and cannot go in module options. Configure OAuth in the MCP directory index file instead.`,
       )
   }
-  return oauth
+  return { ...oauth, resource: oauth.resource ?? route }
 }
 
 export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMcpModuleOptions {
@@ -260,16 +263,18 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
     throw configError('mcp.INVALID_ENGINE', "`engine` must be 'h3-mcp' or 'sdk'.")
   }
 
+  const normalizedRoute = normalizeRoute(route)
+
   return {
     ...(engine === 'sdk' ? { engine } : {}),
     ...(evlog === undefined ? {} : { evlog: evlog === true ? {} : evlog }),
     ...(feedback ? { feedback: feedback === true ? {} : feedback } : {}),
-    route: normalizeRoute(route),
+    route: normalizedRoute,
     dir,
     discovery,
     server: { ...server, ...(auth && typeof auth !== 'string' ? { auth } : {}) },
     ...(typeof auth === 'string' ? { auth } : {}),
     ...(include ? { include } : {}),
-    ...(oauth ? { oauth: resolveOAuthOptions(oauth) } : {}),
+    ...(oauth ? { oauth: resolveOAuthOptions(oauth, normalizedRoute) } : {}),
   }
 }
