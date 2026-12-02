@@ -130,13 +130,14 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           </span>
         </div>
 
-        <div class="lg:min-h-[380px] bg-muted/10">
+        <div class="grid lg:min-h-[380px] bg-muted/10">
           <div
             id="landing-code-panel-tools"
             role="tabpanel"
             aria-labelledby="landing-code-tab-tools"
-            :hidden="activeTab !== 0"
-            class="*:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
+            :class="{ invisible: activeTab !== 0 }"
+            :aria-hidden="activeTab !== 0"
+            class="col-start-1 row-start-1 *:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
           >
             <slot name="tools" />
           </div>
@@ -144,8 +145,9 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
             id="landing-code-panel-resources"
             role="tabpanel"
             aria-labelledby="landing-code-tab-resources"
-            :hidden="activeTab !== 1"
-            class="*:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
+            :class="{ invisible: activeTab !== 1 }"
+            :aria-hidden="activeTab !== 1"
+            class="col-start-1 row-start-1 *:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
           >
             <slot name="resources" />
           </div>
@@ -153,8 +155,9 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
             id="landing-code-panel-prompts"
             role="tabpanel"
             aria-labelledby="landing-code-tab-prompts"
-            :hidden="activeTab !== 2"
-            class="*:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
+            :class="{ invisible: activeTab !== 2 }"
+            :aria-hidden="activeTab !== 2"
+            class="col-start-1 row-start-1 *:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
           >
             <slot name="prompts" />
           </div>
@@ -162,8 +165,9 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
             id="landing-code-panel-servers"
             role="tabpanel"
             aria-labelledby="landing-code-tab-servers"
-            :hidden="activeTab !== 3"
-            class="*:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
+            :class="{ invisible: activeTab !== 3 }"
+            :aria-hidden="activeTab !== 3"
+            class="col-start-1 row-start-1 *:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
           >
             <slot name="servers" />
           </div>

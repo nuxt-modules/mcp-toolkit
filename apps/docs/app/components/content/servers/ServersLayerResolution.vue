@@ -183,9 +183,14 @@ function fileStatus(rootId: string, file: string): 'winner' | 'shadowed' | 'idle
           </div>
         </div>
 
-        <div class="border-t border-default pt-3 text-xs text-muted">
-          <span class="font-mono text-highlighted">{{ activeEntry.file }}:</span>
-          {{ activeEntry.note }}
+        <div class="grid border-t border-default pt-3 text-xs text-muted">
+          <span
+            v-for="entry in entries"
+            :key="entry.file"
+            class="col-start-1 row-start-1"
+            :class="{ invisible: entry.file !== selectedFile }"
+            :aria-hidden="entry.file !== selectedFile"
+          ><span class="font-mono text-highlighted">{{ entry.file }}:</span> {{ entry.note }}</span>
         </div>
       </div>
     </div>
