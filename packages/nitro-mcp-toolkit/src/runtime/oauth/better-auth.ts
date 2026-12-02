@@ -22,11 +22,7 @@ export interface BetterAuthOAuthOptions {
   jwks?: string
   /** Replaces the advertised scopes, which default to those the definitions declare. */
   scopes?: string[]
-  /**
-   * Advertised beside the scopes the definitions declare.
-   *
-   * @default ['offline_access']
-   */
+  /** Advertised beside the scopes the definitions declare. */
   extraScopes?: string[]
   /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
   serviceTokens?: McpOAuthServiceToken[]
@@ -46,7 +42,7 @@ export function betterAuth(
     issuer: options.issuer ?? '/',
     jwt: { jwks: options.jwks ?? `${basePath}/jwks`, typ: 'at+jwt', requiredClaims: ['azp'] },
     ...(options.scopes ? { scopes: options.scopes } : {}),
-    extraScopes: options.extraScopes ?? ['offline_access'],
+    ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
     ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
   }
 }

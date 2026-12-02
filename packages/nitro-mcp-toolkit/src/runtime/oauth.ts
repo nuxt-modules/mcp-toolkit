@@ -105,7 +105,10 @@ export interface McpOAuthOptions {
    * `extraScopes`; setting it replaces that list.
    */
   scopes?: string[]
-  /** Advertised beside the scopes definitions declare, such as `offline_access`. */
+  /**
+   * Advertised beside the scopes definitions declare. Leave out `offline_access`:
+   * MCP clients ask for it when the authorization server's metadata lists it.
+   */
   extraScopes?: string[]
   /**
    * JWT verification. On by default unless only `verify` is given; `{}`
