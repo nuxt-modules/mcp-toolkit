@@ -22,9 +22,7 @@ export default defineNuxtConfig({
   mcp: {
     oauth: {
       resource: 'https://example.com/mcp',
-      authorizationServers: ['https://auth.example.com'],
-      jwt: { jwks: 'https://auth.example.com/.well-known/jwks.json' },
-      scopesSupported: ['profile:read'],
+      issuer: 'https://auth.example.com',
     },
   },
 })

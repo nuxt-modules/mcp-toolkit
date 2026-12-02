@@ -80,28 +80,13 @@ export interface McpServerOptions {
 
 /**
  * JWT resource-server config for `mcp()`. JSON-serializable, so it can cross
- * into generated code. Configure runtime verifiers in the MCP directory index.
- *
- * Connectors (`nitro-mcp-toolkit/oauth/clerk`, `/okta`, `/workos`) return this
- * shape — pass their result as `oauth`.
+ * into generated code. Configure `verify` and `serviceTokens` in the MCP
+ * directory index instead.
  */
 export type McpModuleOAuthOptions = McpOAuthSetup
 
-/** What generated code passes to `createMcpOAuth`. */
-export interface ResolvedMcpOAuthOptions {
-  resource: string
-  authorizationServers: string[]
-  jwt: {
-    jwks: string
-    issuer?: string | string[]
-    audience?: string | string[] | false
-    authorizedParties?: string[]
-    typ?: string
-    requiredClaims?: string[]
-  }
-  scopesSupported?: string[]
-  authorizationServer?: string
-}
+/** What generated code passes to `createMcpHandler` as `oauth`. */
+export type ResolvedMcpOAuthOptions = McpOAuthSetup
 
 export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
   /**
@@ -230,27 +215,20 @@ function normalizeRoute(route: string): string {
 }
 
 export function resolveOAuthOptions(oauth: McpModuleOAuthOptions): ResolvedMcpOAuthOptions {
-  if (oauth.authorizationServers.length === 0) {
+  if (!oauth.issuer || (Array.isArray(oauth.issuer) && oauth.issuer.length === 0)) {
     throw configError(
       'mcp.INVALID_OAUTH',
-      '`oauth.authorizationServers` needs at least one issuer.',
+      '`oauth.issuer` needs at least one authorization server.',
     )
   }
-
-  if (!oauth.jwt?.jwks) {
-    throw configError(
-      'mcp.INVALID_OAUTH',
-      '`oauth` on `mcp()` needs `jwt`. Configure opaque tokens with `createMcpOAuth({ verify })` in the MCP directory index file.',
-    )
+  for (const key of ['verify', 'serviceTokens'] as const) {
+    if (key in oauth)
+      throw configError(
+        'mcp.INVALID_OAUTH',
+        `\`oauth.${key}\` runs at request time and cannot go in module options. Configure OAuth in the MCP directory index file instead.`,
+      )
   }
-
-  return {
-    resource: oauth.resource,
-    authorizationServers: oauth.authorizationServers,
-    jwt: oauth.jwt,
-    ...(oauth.scopesSupported ? { scopesSupported: oauth.scopesSupported } : {}),
-    ...(oauth.authorizationServer ? { authorizationServer: oauth.authorizationServer } : {}),
-  }
+  return oauth
 }
 
 export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMcpModuleOptions {

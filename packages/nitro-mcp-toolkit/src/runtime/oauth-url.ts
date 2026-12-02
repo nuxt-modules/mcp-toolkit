@@ -61,5 +61,5 @@ export function protectedResourceMetadataUrl(resource: string): URL {
  * (Okta custom authorization servers, Auth0 with a custom domain path, …).
  */
 export function authorizationServerMetadataUrl(issuer: string): URL {
-  return wellKnown('oauth-authorization-server', issuer, '`authorizationServer`')
+  return wellKnown('oauth-authorization-server', issuer, '`issuer`')
 }

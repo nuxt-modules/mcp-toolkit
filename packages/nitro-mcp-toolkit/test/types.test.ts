@@ -4,6 +4,8 @@ import { normalize } from 'pathe'
 import ts from 'typescript'
 import { z } from 'zod'
 import {
+  createMcpHandler,
+  createMcpOAuth,
   defineMcpExtensions,
   defineMcpPrompt,
   defineMcpResource,
@@ -203,8 +205,17 @@ it('keeps engine registration off the definition shape', () => {
 // absolute URL is public.
 it('exposes only request-independent OAuth fields', () => {
   expectTypeOf<Extract<keyof McpOAuth, string>>().toEqualTypeOf<
-    'metadataPath' | 'auth' | 'metadataHandler' | 'authorizationServerHandler'
+    'metadataPath' | 'auth' | 'metadataHandler' | 'authorizationServerHandler' | 'scopes'
   >()
+})
+
+it('types a handler created with oauth as having it', () => {
+  const oauth = createMcpOAuth({
+    resource: 'https://example.com/mcp',
+    issuer: 'https://auth.example.com',
+  })
+  expectTypeOf(createMcpHandler({ oauth }).oauth).toEqualTypeOf<McpOAuth>()
+  expectTypeOf(createMcpHandler({}).oauth).toEqualTypeOf<McpOAuth | undefined>()
 })
 
 describe('scope typing', () => {

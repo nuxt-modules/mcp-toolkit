@@ -5,6 +5,7 @@ import {
   authorizationServerMetadataUrl,
   createMcpHandler,
   createMcpOAuth,
+  defineMcpPrompt,
   defineMcpTool,
   protectedResourceMetadataUrl,
 } from '../src/runtime/index.ts'
@@ -75,30 +76,21 @@ describe('authorizationServerMetadataUrl', () => {
 })
 
 describe('createMcpOAuth', () => {
-  it('throws without jwt or verify', () => {
-    expect(() =>
-      createMcpOAuth({
-        resource: 'https://api.example.com/mcp',
-        authorizationServers: ['https://auth.example.com'],
-      }),
-    ).toThrow(/needs `jwt` or `verify`/)
-  })
-
   it('throws without an authorization server', () => {
     expect(() =>
       createMcpOAuth({
         resource: 'https://api.example.com/mcp',
-        authorizationServers: [],
+        issuer: [],
         verify: () => true,
       }),
-    ).toThrow(/at least one issuer/)
+    ).toThrow(/at least one authorization server/)
   })
 
   it('requires a resource verifier when audience validation is disabled', () => {
     expect(() =>
       createMcpOAuth({
         resource: 'https://api.example.com/mcp',
-        authorizationServers: ['https://auth.example.com'],
+        issuer: ['https://auth.example.com'],
         jwt: { jwks: 'https://auth.example.com/jwks', audience: false },
       }),
     ).toThrow(/resource verifier/)
@@ -107,8 +99,8 @@ describe('createMcpOAuth', () => {
   it('builds metadata and a bearer auth gate', () => {
     const oauth = createMcpOAuth({
       resource: 'https://api.example.com/mcp',
-      authorizationServers: ['https://auth.example.com'],
-      scopesSupported: ['mcp:read'],
+      issuer: ['https://auth.example.com'],
+      scopes: ['mcp:read'],
       verify: () => true,
     })
 
@@ -122,7 +114,7 @@ describe('createMcpOAuth', () => {
   it('answers RFC 9728 metadata with CORS, including OPTIONS', async () => {
     const oauth = createMcpOAuth({
       resource: 'https://api.example.com/mcp',
-      authorizationServers: ['https://auth.example.com'],
+      issuer: ['https://auth.example.com'],
       verify: () => true,
     })
     const event = {
@@ -150,7 +142,7 @@ describe('createMcpOAuth', () => {
   it('challenges with resource_metadata and refuses a bad token', async () => {
     const oauth = createMcpOAuth({
       resource: 'http://localhost:3030/mcp',
-      authorizationServers: ['https://auth.example.com'],
+      issuer: ['https://auth.example.com'],
       verify: (token) => token === 'good',
     })
     const handler = createMcpHandler({ auth: oauth.auth })
@@ -168,7 +160,7 @@ describe('createMcpOAuth', () => {
   it('lets a verified bearer through, and tools see what verify stashed', async () => {
     const oauth = createMcpOAuth({
       resource: 'http://localhost:3030/mcp',
-      authorizationServers: ['https://auth.example.com'],
+      issuer: ['https://auth.example.com'],
       verify: (token, event) => {
         if (token !== 'good') return false
         event.context.oauth = { sub: 'ada' }
@@ -196,28 +188,27 @@ const ISSUER = 'http://127.0.0.1:9999'
 describe('the RFC 8414 proxy', () => {
   const options = {
     resource: 'https://example.com/mcp',
-    authorizationServers: ['https://example.com'],
     verify: () => true,
   }
 
   it('proxies an issuer on another origin', () => {
     expect(
-      createMcpOAuth({ ...options, authorizationServer: 'https://auth.example.com' })
-        .authorizationServerHandler,
+      createMcpOAuth({ ...options, issuer: 'https://auth.example.com' }).authorizationServerHandler,
     ).toBeTypeOf('function')
   })
 
   // The site-root route on the resource origin would fetch itself.
-  it('does not proxy an issuer whose metadata is the resource origin root', () => {
-    expect(
-      createMcpOAuth({ ...options, authorizationServer: 'https://example.com' })
-        .authorizationServerHandler,
-    ).toBeUndefined()
+  it('does not proxy an issuer whose metadata is the resource origin root', async () => {
+    const oauth = createMcpOAuth({ ...options, issuer: 'https://example.com' })
+    const response = await oauth.authorizationServerHandler({
+      req: new Request('https://example.com'),
+    })
+    expect(response.status).toBe(404)
   })
 
   it('proxies an issuer with a path on the resource origin', () => {
     expect(
-      createMcpOAuth({ ...options, authorizationServer: 'https://example.com/api/auth' })
+      createMcpOAuth({ ...options, issuer: 'https://example.com/api/auth' })
         .authorizationServerHandler,
     ).toBeTypeOf('function')
   })
@@ -266,7 +257,7 @@ describe('createMcpOAuth jwt', () => {
   function handler(audience?: string | false, authorizedParties?: string[]) {
     const oauth = createMcpOAuth({
       resource: RESOURCE,
-      authorizationServers: [ISSUER],
+      issuer: [ISSUER],
       ...(audience === false ? { verify: () => true } : {}),
       jwt: {
         jwks: jwksUrl,
@@ -337,7 +328,7 @@ describe('createMcpOAuth jwt', () => {
     const { port } = down.address() as AddressInfo
     const oauth = createMcpOAuth({
       resource: RESOURCE,
-      authorizationServers: [ISSUER],
+      issuer: [ISSUER],
       jwt: { jwks: `http://127.0.0.1:${port}/jwks` },
     })
     try {
@@ -394,7 +385,7 @@ describe('createMcpOAuth jwt', () => {
       const reasons: unknown[] = []
       const oauth = createMcpOAuth({
         resource: RESOURCE,
-        authorizationServers: [ISSUER],
+        issuer: [ISSUER],
         jwt: { jwks: jwksUrl },
       })
       const response = await createMcpHandler({
@@ -442,24 +433,21 @@ describe('createMcpOAuth jwt', () => {
   it.each([
     clerk({ resource: RESOURCE, publishableKey: `pk_test_${btoa('acme.clerk.accounts.dev$')}` }),
     workos({ resource: RESOURCE, issuer: 'https://acme.authkit.app' }),
-  ])(
-    'checks the connector resource audience against signed tokens ($authorizationServers)',
-    async (setup) => {
-      const oauth = createMcpOAuth({
-        ...setup,
-        resource: `${RESOURCE}/`,
-        jwt: { ...setup.jwt, jwks: jwksUrl },
-      })
-      const endpoint = createMcpHandler({ auth: oauth.auth })
-      const issuer = setup.authorizationServers[0]!
-      const valid = await sign({}, RESOURCE, issuer)
-      expect((await endpoint.fetch(ping(RESOURCE, valid))).status).toBe(200)
-      for (const audience of ['https://other.example.com/mcp', false] as const) {
-        const token = await sign({ azp: 'another-client', org_id: 'another-org' }, audience, issuer)
-        expect((await endpoint.fetch(ping(RESOURCE, token))).status).toBe(401)
-      }
-    },
-  )
+  ])('checks the connector resource audience against signed tokens ($issuer)', async (setup) => {
+    const oauth = createMcpOAuth({
+      ...setup,
+      resource: `${RESOURCE}/`,
+      jwt: { ...setup.jwt, jwks: jwksUrl },
+    })
+    const endpoint = createMcpHandler({ auth: oauth.auth })
+    const issuer = String(setup.issuer)
+    const valid = await sign({}, RESOURCE, issuer)
+    expect((await endpoint.fetch(ping(RESOURCE, valid))).status).toBe(200)
+    for (const audience of ['https://other.example.com/mcp', false] as const) {
+      const token = await sign({ azp: 'another-client', org_id: 'another-org' }, audience, issuer)
+      expect((await endpoint.fetch(ping(RESOURCE, token))).status).toBe(401)
+    }
+  })
 
   it('rejects proof-bound tokens presented without a proof', async () => {
     expect(
@@ -470,7 +458,7 @@ describe('createMcpOAuth jwt', () => {
   it('enforces the configured access-token profile', async () => {
     const oauth = createMcpOAuth({
       resource: RESOURCE,
-      authorizationServers: [ISSUER],
+      issuer: [ISSUER],
       jwt: { jwks: jwksUrl, typ: 'at+jwt', requiredClaims: ['azp'] },
     })
     const endpoint = createMcpHandler({ oauth })
@@ -494,5 +482,169 @@ describe('createMcpOAuth jwt', () => {
   it('refuses a token that is not a JWT', async () => {
     const response = await handler().fetch(ping(RESOURCE, 'nope'))
     expect(response.status).toBe(401)
+  })
+})
+
+describe('oauth options on createMcpHandler', () => {
+  const scoped = (name: string, scopes: string[]) =>
+    defineMcpTool({ name, scopes, handler: () => name })
+
+  function serve(oauth: Parameters<typeof createMcpOAuth>[0]) {
+    return createMcpHandler({
+      oauth,
+      tools: [
+        scoped('read', ['projects:read']),
+        scoped('write', ['projects:read', 'projects:write']),
+      ],
+    })
+  }
+
+  async function advertised(handler: ReturnType<typeof serve>) {
+    const metadata = await handler.oauth!.metadataHandler({ req: new Request(RESOURCE) }).json()
+    const challenge = (await handler.fetch(ping())).headers.get('www-authenticate')
+    return { metadata, challenge }
+  }
+
+  const base = { resource: RESOURCE, issuer: 'https://auth.example.com', verify: () => false }
+
+  it('advertises the scopes the definitions declare', async () => {
+    const { metadata, challenge } = await advertised(serve(base))
+    expect(metadata).toMatchObject({ scopes_supported: ['projects:read', 'projects:write'] })
+    expect(challenge).toContain('scope="projects:read projects:write"')
+  })
+
+  it('adds extraScopes to the declared scopes', async () => {
+    const { metadata, challenge } = await advertised(
+      serve({ ...base, extraScopes: ['offline_access'] }),
+    )
+    expect(metadata).toMatchObject({
+      scopes_supported: ['projects:read', 'projects:write', 'offline_access'],
+    })
+    expect(challenge).toContain('scope="projects:read projects:write offline_access"')
+  })
+
+  it('replaces the declared scopes with scopes', async () => {
+    const { metadata, challenge } = await advertised(serve({ ...base, scopes: ['projects:read'] }))
+    expect(metadata).toMatchObject({ scopes_supported: ['projects:read'] })
+    expect(challenge).toContain('scope="projects:read"')
+  })
+
+  it('maps each scope to the definitions that require it', () => {
+    const handler = createMcpHandler({
+      oauth: { ...base, extraScopes: ['offline_access'] },
+      tools: [
+        scoped('read', ['projects:read']),
+        scoped('write', ['projects:read', 'projects:write']),
+      ],
+      prompts: [
+        defineMcpPrompt({ name: 'audit', scopes: ['projects:audit'], handler: () => 'audit' }),
+      ],
+    })
+    expect(handler.oauth?.scopes).toEqual({
+      'projects:read': ['read', 'write'],
+      'projects:write': ['write'],
+      'projects:audit': ['audit'],
+      offline_access: [],
+    })
+  })
+
+  it('keeps declared scopes in the map when scopes narrows what is advertised', () => {
+    expect(serve({ ...base, scopes: ['projects:read'] }).oauth?.scopes).toEqual({
+      'projects:read': ['read', 'write'],
+      'projects:write': ['write'],
+    })
+  })
+
+  it('accepts service tokens on an adapter result', async () => {
+    const handler = createMcpHandler({
+      oauth: workos({
+        resource: RESOURCE,
+        issuer: 'https://auth.example.com',
+        serviceTokens: [
+          { token: 'svc-token', claims: { sub: 'service:report', scope: 'projects:read' } },
+        ],
+      }),
+      tools: [
+        defineMcpTool({
+          name: 'who',
+          scopes: ['projects:read'],
+          handler: (event) => String(event.context.oauth?.sub),
+        }),
+      ],
+    })
+    await using client = await createMcpTestClient(handler, {
+      headers: { authorization: 'Bearer svc-token' },
+    })
+    expect(textOf(await client.callTool({ name: 'who' }))).toBe('service:report')
+    expect((await handler.fetch(ping(RESOURCE, 'other'))).status).toBe(401)
+  })
+})
+
+describe('JWKS discovery', () => {
+  let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey']
+  let origin: string
+  let documents: Record<string, (origin: string) => unknown>
+  let close: () => Promise<void>
+
+  beforeAll(async () => {
+    const pair = await generateKeyPair('RS256')
+    privateKey = pair.privateKey
+    const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }
+    const server = createServer((req, res) => {
+      const body = req.url === '/keys' ? { keys: [jwk] } : documents[req.url ?? '']?.(origin)
+      res.statusCode = body ? 200 : 404
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify(body ?? {}))
+    })
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve())
+    })
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    close = () => new Promise((resolve) => server.close(() => resolve()))
+  })
+
+  afterAll(() => close())
+
+  async function status(issuer = origin) {
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setSubject('ada')
+      .setIssuer(origin)
+      .setAudience(RESOURCE)
+      .setExpirationTime('5m')
+      .sign(privateKey)
+    const handler = createMcpHandler({ oauth: { resource: RESOURCE, issuer } })
+    return (await handler.fetch(ping(RESOURCE, token))).status
+  }
+
+  const rfc8414 = '/.well-known/oauth-authorization-server'
+  const oidc = '/.well-known/openid-configuration'
+
+  it('reads jwks_uri from RFC 8414 metadata', async () => {
+    documents = { [rfc8414]: (issuer) => ({ issuer, jwks_uri: `${issuer}/keys` }) }
+    expect(await status()).toBe(200)
+  })
+
+  it('falls back to OpenID discovery', async () => {
+    documents = { [oidc]: (issuer) => ({ issuer, jwks_uri: `${issuer}/keys` }) }
+    expect(await status()).toBe(200)
+  })
+
+  it('answers 503 when the metadata names another issuer', async () => {
+    documents = {
+      [rfc8414]: () => ({ issuer: 'https://evil.example.com', jwks_uri: `${origin}/keys` }),
+    }
+    expect(await status()).toBe(503)
+  })
+
+  it('answers 503 when no metadata is published', async () => {
+    documents = {}
+    expect(await status()).toBe(503)
+  })
+
+  it('refuses several issuers without jwt.jwks', () => {
+    expect(() =>
+      createMcpOAuth({ resource: RESOURCE, issuer: [origin, 'https://auth.example.com'] }),
+    ).toThrow(/Several issuers need an explicit `jwt.jwks`/)
   })
 })

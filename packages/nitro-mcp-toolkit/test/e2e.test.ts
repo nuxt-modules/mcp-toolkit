@@ -36,7 +36,10 @@ describe('inside a built Nitro app', () => {
   afterAll(async () => {
     await client.close()
     await nitro.close()
-    await rm(new URL('./fixtures/basic/.output', import.meta.url), { recursive: true, force: true })
+    await rm(new URL('./fixtures/basic/.output', import.meta.url), {
+      recursive: true,
+      force: true,
+    })
   })
 
   it('serves the tool the route registered, with the Nitro event in scope', async () => {

@@ -157,7 +157,7 @@ export const mcpConfigErrorCatalog = {
   'mcp.AUTHORIZE_WITHOUT_OAUTH':
     'Configure `oauth`, or check the caller in `auth.validate` instead of `authorize`.',
   'mcp.INVALID_OAUTH':
-    'Create OAuth with `createMcpOAuth()` or a provider adapter (`clerk`, `okta`, `workos`), with at least one authorization server and either `jwt` or `verify`.',
+    'Pass `oauth` options with `resource` and at least one `issuer`, or a provider adapter (`betterAuth`, `clerk`, `okta`, `workos`). Keep `verify` and `serviceTokens` in the server index, not in module options.',
   'mcp.OAUTH_RESOURCE_MISMATCH':
     "Set the index file's OAuth `resource` to the endpoint's own URL, so its metadata is served where `mcp()` mounts it.",
   'mcp.INVALID_OAUTH_URL':

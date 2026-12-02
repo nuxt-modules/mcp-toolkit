@@ -2,7 +2,8 @@ import { H3Event } from 'h3'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { clerk } from '../src/runtime/oauth/clerk.ts'
 import type { ClerkOAuthClient } from '../src/runtime/oauth/clerk.ts'
-import type { McpOAuth, McpOAuthOptions, McpOAuthSetup } from '../src/runtime/oauth.ts'
+import { createMcpOAuth } from '../src/runtime/oauth.ts'
+import type { McpOAuthOptions, McpOAuthSetup } from '../src/runtime/oauth.ts'
 
 const RESOURCE = 'https://api.example.com/mcp'
 const ISSUER = 'https://acme.clerk.accounts.dev'
@@ -38,32 +39,23 @@ function fixture(overrides = {}) {
 describe('Clerk runtime OAuth', () => {
   it('preserves JWT settings for serializable build-config selection', () => {
     const options = clerk({ resource: RESOURCE, publishableKey: KEY })
-    expectTypeOf(options).toEqualTypeOf<McpOAuthSetup & McpOAuth>()
-    const config: McpOAuthSetup = {
-      resource: options.resource,
-      authorizationServers: options.authorizationServers,
-      scopesSupported: options.scopesSupported,
-      authorizationServer: options.authorizationServer,
-      jwt: options.jwt,
-    }
-    expect(JSON.parse(JSON.stringify(config))).toEqual(config)
+    expectTypeOf(options).toEqualTypeOf<McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'>>()
+    expect(JSON.parse(JSON.stringify(options))).toEqual(options)
     expect(options).not.toHaveProperty('verify')
-    expect(options.jwt.jwks).toBe(`${ISSUER}/.well-known/jwks.json`)
-    expect(options.auth.validate).toBeTypeOf('function')
+    expect(options.jwt?.jwks).toBe(`${ISSUER}/.well-known/jwks.json`)
   })
 
   it('returns runtime options without a second JWT verifier', () => {
     const { options } = fixture()
-    expectTypeOf(options).toEqualTypeOf<McpOAuthOptions & McpOAuth>()
+    expectTypeOf(options).toEqualTypeOf<McpOAuthOptions>()
     expect(options).not.toHaveProperty('jwt')
-    expect(options.authorizationServers).toEqual([ISSUER])
-    expect(options.authorizationServer).toBe(ISSUER)
-    expect(options.scopesSupported).toEqual(['openid', 'profile', 'email'])
+    expect(options.issuer).toBe(ISSUER)
+    expect(options.extraScopes).toEqual(['openid', 'profile', 'email'])
   })
 
   it('passes the advertised audience to the SDK for a resource with a trailing slash', async () => {
     const { client, event } = fixture()
-    const options = clerk({ resource: `${RESOURCE}/`, publishableKey: KEY, client })
+    const options = createMcpOAuth(clerk({ resource: `${RESOURCE}/`, publishableKey: KEY, client }))
     expect(await options.metadataHandler(new H3Event(new Request(RESOURCE))).json()).toMatchObject({
       resource: RESOURCE,
     })
@@ -208,7 +200,7 @@ describe('Clerk runtime OAuth', () => {
     const { client } = fixture()
     vi.stubEnv('CLERK_PUBLISHABLE_KEY', KEY)
     try {
-      expect(clerk({ resource: RESOURCE, client }).authorizationServers).toEqual([ISSUER])
+      expect(clerk({ resource: RESOURCE, client }).issuer).toBe(ISSUER)
     } finally {
       vi.unstubAllEnvs()
     }
@@ -216,7 +208,7 @@ describe('Clerk runtime OAuth', () => {
 
   it('provides prepared OAuth authentication and preserves granted scope ownership', async () => {
     const { options, event, client } = fixture()
-    const oauth = options
+    const oauth = createMcpOAuth(options)
     if (typeof oauth.auth.validate !== 'function') throw new Error('Missing OAuth validator')
     expect(await oauth.auth.validate({ scheme: 'bearer', token: OPAQUE }, event)).toBe(true)
     expect(event.context.oauth?.sub).toBe('user_alice')

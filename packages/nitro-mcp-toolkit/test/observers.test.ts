@@ -277,7 +277,7 @@ describe('observers', () => {
       observers: [observer],
       oauth: createMcpOAuth({
         resource: 'http://localhost/mcp',
-        authorizationServers: ['https://auth.example.com'],
+        issuer: ['https://auth.example.com'],
         verify: (token, event) => {
           event.context.oauth = { scope: 'todos:read' }
           return token === TOKEN
@@ -299,7 +299,7 @@ describe('observers', () => {
       observers: [observer],
       oauth: createMcpOAuth({
         resource: 'http://localhost/mcp',
-        authorizationServers: ['https://auth.example.com'],
+        issuer: ['https://auth.example.com'],
         verify: (token, event) => {
           if (token !== TOKEN) return false
           event.context.oauth = { sub: 'user_1' }

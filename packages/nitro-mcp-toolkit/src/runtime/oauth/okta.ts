@@ -1,7 +1,6 @@
 import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
-import { createMcpOAuth } from '../oauth.ts'
-import type { McpOAuth, McpOAuthSetup } from '../oauth.ts'
+import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
 
 const DEFAULT_AUTH_SERVER = 'default'
 
@@ -33,7 +32,12 @@ export interface OktaOAuthOptions {
   authorizationServerId?: string
   /** Access-token `aud`. Defaults to `resource`. */
   audience?: string | string[]
-  scopesSupported?: string[]
+  /** Replaces the advertised scopes, which default to those the definitions declare. */
+  scopes?: string[]
+  /** Advertised beside the scopes the definitions declare. */
+  extraScopes?: string[]
+  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
+  serviceTokens?: McpOAuthServiceToken[]
 }
 
 function issuerFromDomain(domain: string, authorizationServerId: string): string {
@@ -54,7 +58,9 @@ function issuerFromDomain(domain: string, authorizationServerId: string): string
  * the path-style well-known URL. Org authorization servers issue opaque
  * tokens — those still need `createMcpOAuth({ verify })`.
  */
-export function okta(options: OktaOAuthOptions): McpOAuthSetup & McpOAuth {
+export function okta(
+  options: OktaOAuthOptions,
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'> {
   if (options.issuer && options.domain) {
     throw configError('mcp.INVALID_OKTA_CONFIG', '`okta` takes `issuer` or `domain`, not both.')
   }
@@ -83,16 +89,15 @@ export function okta(options: OktaOAuthOptions): McpOAuthSetup & McpOAuth {
     )
   }
 
-  const setup: McpOAuthSetup = {
+  return {
     resource: options.resource,
-    authorizationServers: [normalized],
+    issuer: normalized,
     jwt: {
       jwks: `${normalized}/v1/keys`,
-      issuer: normalized,
       ...(options.audience !== undefined ? { audience: options.audience } : {}),
     },
-    ...(options.scopesSupported ? { scopesSupported: options.scopesSupported } : {}),
-    authorizationServer: normalized,
+    ...(options.scopes ? { scopes: options.scopes } : {}),
+    ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
+    ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
   }
-  return Object.assign(setup, createMcpOAuth(setup))
 }

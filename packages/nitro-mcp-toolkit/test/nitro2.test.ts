@@ -174,7 +174,7 @@ export default defineNitroPlugin(app => {
           route: '/oauth/mcp',
           oauth: {
             resource: 'http://localhost/oauth/mcp',
-            authorizationServers: ['https://issuer.example.com'],
+            issuer: ['https://issuer.example.com'],
             jwt: { jwks: 'https://issuer.example.com/jwks' },
           },
         }),

@@ -13,7 +13,39 @@ import { createMcpTestClient, textOf } from 'nitro-mcp-toolkit/testing'
 
 interface BundleEntry {
   type: string
+  fileName: string
+  isEntry?: boolean
+  isDynamicEntry?: boolean
+  facadeModuleId?: string | null
+  imports?: string[]
   modules?: Record<string, { renderedLength: number }>
+}
+
+// Modules in chunks that load without verifying a token: entries, other lazy chunks, and their static imports.
+function eagerModules(bundle: Record<string, BundleEntry>): Set<string> {
+  const chunks = Object.values(bundle).filter((entry) => entry.type === 'chunk')
+  const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]))
+  const pending = chunks.filter(
+    (chunk) =>
+      chunk.isEntry ||
+      (chunk.isDynamicEntry && !/oauth-jwt\.(ts|mjs)$/.test(chunk.facadeModuleId ?? '')),
+  )
+  const seen = new Set<BundleEntry>()
+  for (let chunk = pending.pop(); chunk; chunk = pending.pop()) {
+    if (seen.has(chunk)) continue
+    seen.add(chunk)
+    for (const file of chunk.imports ?? []) {
+      const imported = byFile.get(file)
+      if (imported) pending.push(imported)
+    }
+  }
+  return new Set(
+    [...seen].flatMap((chunk) =>
+      Object.entries(chunk.modules ?? {})
+        .filter(([, module]) => module.renderedLength > 0)
+        .map(([id]) => normalize(id)),
+    ),
+  )
 }
 
 interface ServerEntry {
@@ -63,6 +95,7 @@ export default defineMcpTool({
 `,
       )
       const rendered = new Map<string, number>()
+      let eager = new Set<string>()
       const rollupConfig = {
         plugins: [
           {
@@ -73,6 +106,7 @@ export default defineMcpTool({
                   rendered.set(normalize(id), module.renderedLength)
                 }
               }
+              eager = eagerModules(bundle)
             },
           },
         ],
@@ -82,7 +116,7 @@ export default defineMcpTool({
           ? {
               oauth: {
                 resource,
-                authorizationServers: [issuer],
+                issuer: [issuer],
                 jwt: { jwks: `http://127.0.0.1:${address.port}/jwks` },
               },
             }
@@ -107,7 +141,7 @@ import { createMcpOAuth, defineMcpServer } from 'nitro-mcp-toolkit'
 export default defineMcpServer({
   oauth: createMcpOAuth({
     resource: ${JSON.stringify(resource)},
-    authorizationServers: [${JSON.stringify(issuer)}],
+    issuer: [${JSON.stringify(issuer)}],
     jwt: { jwks: ${JSON.stringify(`http://127.0.0.1:${address.port}/jwks`)} },
   }),
   authorize: identity => identity.sub === 'reader',
@@ -173,6 +207,7 @@ export default { fetch(request) {
             resource,
             authorization_servers: [issuer],
             bearer_methods_supported: ['header'],
+            scopes_supported: ['account:read'],
           })
         }
         const token = oauth ? await sign() : 'fixture-token'
@@ -228,10 +263,10 @@ export default { fetch(request) {
           ),
           'jose must be bundled so unused exports can be removed',
         )
-        assert.equal(
-          joseBytes > 0,
-          oauth,
-          'JWT verification must be present only when OAuth uses it',
+        assert(!oauth || joseBytes > 0, 'OAuth must bundle JWT verification')
+        assert(
+          ![...eager].some((id) => id.includes('/jose/')),
+          'JWT verification must load only when a token is verified',
         )
         assert(
           ![...rendered].some(

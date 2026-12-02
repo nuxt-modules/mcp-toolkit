@@ -12,8 +12,6 @@ import {
   renderAiCatalog,
   renderAuthorizationServer,
   renderHandler,
-  renderOAuth,
-  renderOAuthMetadata,
   renderRegistry,
   renderRuntimeOAuthMetadata,
   renderServerCard,
@@ -131,7 +129,6 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
     handlerId,
     setup(nitro: McpNitro, host: McpNitroHost) {
       const registryId = `#mcp/${slug}/registry`
-      const oauthId = `#mcp/${slug}/oauth`
       const metadataId = `#mcp/${slug}/oauth-metadata`
 
       if (handlerId in nitro.options.virtual) {
@@ -193,7 +190,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
               : {}),
             ...(include?.plugins?.length ? { extraPlugins: include.plugins } : {}),
             ...(nitro2 ? { nitro2: true } : {}),
-            ...(oauth ? { oauthId } : {}),
+            ...(oauth ? { oauth } : {}),
             ...(pluginsPath ? { pluginsPath } : {}),
             ...(engine ? { engine } : {}),
             ...(observeEvlog ? { evlog: observeEvlog } : {}),
@@ -220,29 +217,14 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         middleware: false,
       })
 
-      if (oauth) {
-        const metadataPath = protectedResourceMetadataUrl(oauth.resource).pathname
-
-        nitro.options.virtual[oauthId] = () => renderOAuth(oauth)
-        nitro.options.virtual[metadataId] = () => renderOAuthMetadata(oauthId)
-        nitro.options.handlers.push({
-          route: metadataPath,
-          handler: metadataId,
-          lazy: true,
-          middleware: false,
-        })
-      }
-
-      if (!oauth) {
-        const metadataPath = protectedResourceMetadataUrl(`http://localhost${route}`).pathname
-        nitro.options.virtual[metadataId] = () => renderRuntimeOAuthMetadata(handlerId)
-        nitro.options.handlers.push({
-          route: metadataPath,
-          handler: metadataId,
-          lazy: true,
-          middleware: false,
-        })
-      }
+      // Served by the handler's own resource server, whichever file configured it.
+      nitro.options.virtual[metadataId] = () => renderRuntimeOAuthMetadata(handlerId)
+      nitro.options.handlers.push({
+        route: protectedResourceMetadataUrl(oauth?.resource ?? `http://localhost${route}`).pathname,
+        handler: metadataId,
+        lazy: true,
+        middleware: false,
+      })
 
       mountAuthorizationServer(nitro)
       if (discovery) publishForDiscovery(nitro, route, slug, handlerId)

@@ -1,9 +1,8 @@
 import { configError } from '../errors.ts'
 import { decodeJwt } from 'jose'
 import { envValue } from './env.ts'
-import { createMcpOAuth } from '../oauth.ts'
 import { normalizeResource } from '../oauth-url.ts'
-import type { McpOAuth, McpOAuthOptions, McpOAuthSetup } from '../oauth.ts'
+import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
 
 const KEY_PREFIX = /^pk_(test|live)_/
 const CLERK_SCOPES = ['openid', 'profile', 'email']
@@ -27,7 +26,16 @@ export interface ClerkOAuthOptions {
    * tokens are refused when this is set because Clerk does not expose their `azp`.
    */
   authorizedParties?: string[]
-  scopesSupported?: string[]
+  /** Replaces the advertised scopes, which default to those the definitions declare. */
+  scopes?: string[]
+  /**
+   * Advertised beside the scopes the definitions declare.
+   *
+   * @default ['openid', 'profile', 'email']
+   */
+  extraScopes?: string[]
+  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
+  serviceTokens?: McpOAuthServiceToken[]
 }
 
 /** Structural subset of the Clerk backend client's public request API. */
@@ -92,11 +100,11 @@ function frontendApiFromPublishableKey(key: string): string {
  * RFC 8414 is proxied from the Frontend API so older
  * MCP clients that look on the resource origin still discover it.
  */
-export function clerk(options: ClerkRuntimeOAuthOptions): McpOAuthOptions & McpOAuth
-export function clerk(options: ClerkOAuthOptions): McpOAuthSetup & McpOAuth
+export function clerk(options: ClerkRuntimeOAuthOptions): McpOAuthOptions
 export function clerk(
-  options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions,
-): (McpOAuthSetup | McpOAuthOptions) & McpOAuth {
+  options: ClerkOAuthOptions,
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'>
+export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): McpOAuthOptions {
   const key = options.publishableKey ?? envValue(CLERK_ENV)
 
   if (!key) {
@@ -107,16 +115,20 @@ export function clerk(
   }
 
   const issuer = `https://${frontendApiFromPublishableKey(key)}`
+  const shared = {
+    issuer,
+    ...(options.scopes ? { scopes: options.scopes } : {}),
+    extraScopes: options.extraScopes ?? CLERK_SCOPES,
+    ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
+  }
 
   if ('client' in options) {
     const { client, authorizedParties } = options
     const resource = normalizeResource(options.resource)
 
-    const config: McpOAuthOptions = {
+    return {
       resource,
-      authorizationServers: [issuer],
-      scopesSupported: options.scopesSupported ?? CLERK_SCOPES,
-      authorizationServer: issuer,
+      ...shared,
       verify: async (token, event) => {
         if (event.req.headers.has('dpop')) return false
 
@@ -168,19 +180,14 @@ export function clerk(
         return true
       },
     }
-    return Object.assign(config, createMcpOAuth(config))
   }
 
-  const config: McpOAuthSetup = {
+  return {
     resource: options.resource,
-    authorizationServers: [issuer],
+    ...shared,
     jwt: {
       jwks: `${issuer}/.well-known/jwks.json`,
-      issuer,
       ...(options.authorizedParties ? { authorizedParties: options.authorizedParties } : {}),
     },
-    scopesSupported: options.scopesSupported ?? CLERK_SCOPES,
-    authorizationServer: issuer,
   }
-  return Object.assign(config, createMcpOAuth(config))
 }

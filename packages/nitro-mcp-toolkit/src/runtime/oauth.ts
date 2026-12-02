@@ -1,6 +1,5 @@
 import { configError } from './errors.ts'
 import { HTTPError } from 'h3'
-import { createRemoteJWKSet, errors, jwtVerify } from 'jose'
 import {
   assertAbsoluteHttpUrl,
   authorizationServerMetadataUrl,
@@ -8,8 +7,8 @@ import {
   protectedResourceMetadataUrl,
 } from './oauth-url.ts'
 import type { H3Event } from 'h3/generic'
-import type { JWTPayload } from 'jose'
 import type { McpAuthOptions } from './auth.ts'
+import type { McpDefinition } from './definition.ts'
 
 export { authorizationServerMetadataUrl, protectedResourceMetadataUrl } from './oauth-url.ts'
 
@@ -59,13 +58,13 @@ export interface McpOAuthClaims {
 export interface McpOAuthJwtOptions {
   /**
    * JWKS URL of the authorization server. HTTPS, except loopback HTTP in
-   * development.
+   * development. Defaults to the `jwks_uri` the issuer publishes in its RFC
+   * 8414 or OpenID metadata, read on the first request; that metadata must
+   * name the same issuer.
    *
    * @example 'https://auth.example.com/.well-known/jwks.json'
    */
-  jwks: string
-  /** Defaults to `authorizationServers`. */
-  issuer?: string | string[]
+  jwks?: string
   /**
    * Defaults to `resource`. `false` requires a custom `verify` callback that
    * validates resource binding; `azp` alone is not a resource audience.
@@ -86,10 +85,26 @@ export interface McpOAuthOptions {
    * @example 'https://api.example.com/mcp'
    */
   resource: string
-  /** Issuers that mint tokens for `resource`. At least one. */
-  authorizationServers: string[]
-  /** Advertised as `scopes_supported` in resource metadata. */
-  scopesSupported?: string[]
+  /**
+   * The authorization server that issues tokens for `resource`: advertised in
+   * the resource metadata, required as the token's `iss`, and proxied at the
+   * site-root RFC 8414 route for older clients. A list accepts several.
+   *
+   * @example 'https://auth.example.com'
+   */
+  issuer: string | string[]
+  /**
+   * Scopes advertised in the resource metadata and the `401` challenge.
+   * Defaults to every scope the endpoint's definitions declare, plus
+   * `extraScopes`; setting it replaces that list.
+   */
+  scopes?: string[]
+  /** Advertised beside the scopes definitions declare, such as `offline_access`. */
+  extraScopes?: string[]
+  /**
+   * JWT verification. On by default unless only `verify` is given; `{}`
+   * verifies against the issuer's published key set.
+   */
   jwt?: McpOAuthJwtOptions
   /**
    * Return `true` when the bearer token is valid for this resource. Runs after
@@ -113,13 +128,6 @@ export interface McpOAuthOptions {
    * ```
    */
   serviceTokens?: McpOAuthServiceToken[]
-  /**
-   * When set, `authorizationServerHandler` proxies this issuer's RFC 8414
-   * document. Old MCP clients look for it on the resource origin rather than
-   * the issuer. Ignored when that document is the resource origin's own root
-   * route, which the app then serves itself.
-   */
-  authorizationServer?: string
 }
 
 export interface McpOAuthServiceToken {
@@ -128,11 +136,12 @@ export interface McpOAuthServiceToken {
 }
 
 /**
- * JWT resource-server config with `jwt` required. Connectors return this;
- * `mcp({ oauth })` accepts it. Opaque tokens still use `createMcpOAuth({ verify })`.
+ * The JSON-serializable subset of `McpOAuthOptions`, which `mcp({ oauth })`
+ * accepts. JWT connectors return it. Opaque tokens need `verify` in the
+ * server index instead.
  */
-export type McpOAuthSetup = Omit<McpOAuthOptions, 'jwt' | 'verify'> & {
-  jwt: Omit<McpOAuthJwtOptions, 'audience'> & { audience?: string | string[] }
+export type McpOAuthSetup = Omit<McpOAuthOptions, 'jwt' | 'verify' | 'serviceTokens'> & {
+  jwt?: Omit<McpOAuthJwtOptions, 'audience'> & { audience?: string | string[] }
 }
 
 /** What the metadata handlers read from a request event. */
@@ -148,11 +157,24 @@ export interface McpMetadataEvent {
  */
 export const oauthChallenge: unique symbol = Symbol.for('nitro-mcp-toolkit.oauth-challenge')
 
+/**
+ * Key of the rebuild `createMcpHandler` calls on a prepared server, so it
+ * advertises the scopes the handler's definitions declare.
+ *
+ * @internal
+ */
+export const oauthBuild: unique symbol = Symbol.for('nitro-mcp-toolkit.oauth-build')
+
+/** @internal */
+export type McpOAuthBuild = (
+  definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
+) => McpOAuth
+
 /** @internal */
 export interface McpOAuthChallenge {
   /** Absolute URL carried on every `401` `WWW-Authenticate`. */
   resourceMetadataUrl: string
-  /** Scopes named in the `401` challenge (`scopesSupported`), when any are advertised. */
+  /** Scopes named in the `401` challenge, when any are advertised. */
   scope?: string
 }
 
@@ -164,12 +186,20 @@ export interface McpOAuth {
   /** Serves the RFC 9728 protected resource metadata, with CORS. Nitro 2 events work too. */
   metadataHandler: (event: McpMetadataEvent) => Response
   /**
-   * RFC 8414 document for this issuer, with CORS. Only set when
-   * `authorizationServer` was given.
+   * RFC 8414 document of the first issuer, with CORS. Answers `404` when that
+   * document is the resource origin's own site-root route, which would proxy itself.
    */
-  authorizationServerHandler?: (event: McpMetadataEvent) => Promise<Response>
+  authorizationServerHandler: (event: McpMetadataEvent) => Promise<Response>
+  /**
+   * Every advertised or declared scope, mapped to the names of the definitions
+   * that require it, such as for a consent page. Empty lists for scopes no
+   * definition requires; empty for `createMcpOAuth`, which sees no definitions.
+   */
+  scopes: Readonly<Record<string, readonly string[]>>
   /** @internal */
   readonly [oauthChallenge]: McpOAuthChallenge
+  /** @internal */
+  readonly [oauthBuild]: McpOAuthBuild
 }
 
 function corsResponse(body: unknown, status = 200): Response {
@@ -181,16 +211,10 @@ function corsResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers })
 }
 
-function claimsOf(payload: JWTPayload): McpOAuthClaims {
-  return { ...payload }
-}
-
-function stashClaims(event: H3Event, claims: McpOAuthClaims): void {
+/** @internal */
+export function stashClaims(event: H3Event, claims: McpOAuthClaims): void {
   event.context.oauth = claims
 }
-
-// jose raises these when the key set cannot be fetched or read, never for a bad token.
-const KEY_SET_FAILURES = new Set(['ERR_JOSE_GENERIC', 'ERR_JWKS_TIMEOUT', 'ERR_JWKS_INVALID'])
 
 /**
  * The authorization server's key set could not be read. Answered `503` rather
@@ -243,59 +267,10 @@ export const authFailureDescriptions: Record<McpAuthFailure, string> = {
   verify_rejected: 'The access token was rejected.',
 }
 
-function joseFailure(error: errors.JOSEError): McpAuthFailure {
-  if (error instanceof errors.JWTExpired) return 'expired'
-  if (error instanceof errors.JWTClaimValidationFailed) {
-    if (error.reason === 'missing') return 'missing_claim'
-    if (error.claim === 'aud') return 'audience_mismatch'
-    if (error.claim === 'iss') return 'issuer_mismatch'
-    if (error.claim === 'nbf') return 'not_yet_valid'
-    return 'invalid_claim'
-  }
-  if (error instanceof errors.JWKSNoMatchingKey) return 'unknown_key'
-  if (error instanceof errors.JWSSignatureVerificationFailed) return 'invalid_signature'
-  return 'malformed'
-}
-
-function refuse(event: H3Event, reason: McpAuthFailure): false {
+/** @internal */
+export function refuse(event: H3Event, reason: McpAuthFailure): false {
   authFailures.set(event, reason)
   return false
-}
-
-function createJwtVerifier(jwt: McpOAuthJwtOptions, resource: string, issuers: string[]) {
-  const jwksUrl = assertAbsoluteHttpUrl(jwt.jwks, '`jwt.jwks`', true)
-  const JWKS = createRemoteJWKSet(jwksUrl)
-  const issuer = jwt.issuer ?? issuers
-  const audience = jwt.audience === false ? undefined : (jwt.audience ?? resource)
-  const parties = jwt.authorizedParties
-
-  return async (token: string, event: H3Event): Promise<boolean> => {
-    try {
-      const { payload } = await jwtVerify(token, JWKS, {
-        issuer,
-        ...(audience === undefined ? {} : { audience }),
-        clockTolerance: 5,
-        requiredClaims: ['exp', 'sub', ...(jwt.requiredClaims ?? [])],
-        ...(jwt.typ ? { typ: jwt.typ } : {}),
-      })
-
-      if (typeof payload.sub !== 'string' || payload.sub === '')
-        return refuse(event, 'missing_claim')
-      if (payload.cnf !== undefined) return refuse(event, 'proof_bound')
-
-      if (parties) {
-        if (typeof payload.azp !== 'string' || !parties.includes(payload.azp))
-          return refuse(event, 'unauthorized_party')
-      }
-
-      stashClaims(event, claimsOf(payload))
-      return true
-    } catch (error) {
-      if (!(error instanceof errors.JOSEError)) throw error
-      if (KEY_SET_FAILURES.has(error.code)) throw new OAuthUnavailable(error)
-      return refuse(event, joseFailure(error))
-    }
-  }
 }
 
 const encoder = new TextEncoder()
@@ -327,7 +302,8 @@ export function challengeScopes(scopes: readonly string[] | undefined): string |
   return valid?.length ? valid.join(' ') : undefined
 }
 
-function normalizeIssuer(value: string, label: string): string {
+/** @internal */
+export function normalizeIssuer(value: string, label: string): string {
   const url = assertAbsoluteHttpUrl(value, label)
   return url.href.replace(/\/+$/, '') || url.origin
 }
@@ -364,18 +340,32 @@ function authorizationServerHandlerFor(issuer: string) {
  * conventions in for you.
  */
 export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
+  return buildMcpOAuth(options, [])
+}
+
+/** Whether `oauth` is already a resource server rather than adapter options. @internal */
+export function isMcpOAuth(oauth: McpOAuthOptions | McpOAuth): oauth is McpOAuth {
+  return oauthChallenge in oauth
+}
+
+/**
+ * `createMcpOAuth` with the scopes the endpoint's definitions declare, which
+ * `createMcpHandler` passes when it is given options or a prepared server.
+ *
+ * @internal
+ */
+export function buildMcpOAuth(
+  options: McpOAuthOptions,
+  definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
+): McpOAuth {
   const resource = normalizeResource(options.resource)
 
-  const authorizationServers = options.authorizationServers.map((issuer) =>
-    normalizeIssuer(issuer, '`authorizationServers` entry'),
-  )
+  const issuers = (
+    typeof options.issuer === 'string' ? [options.issuer] : (options.issuer ?? [])
+  ).map((issuer) => normalizeIssuer(issuer, '`issuer`'))
 
-  if (authorizationServers.length === 0) {
-    throw configError('mcp.INVALID_OAUTH', '`authorizationServers` needs at least one issuer.')
-  }
-
-  if (!options.jwt && !options.verify) {
-    throw configError('mcp.INVALID_OAUTH', '`createMcpOAuth` needs `jwt` or `verify`.')
+  if (issuers.length === 0) {
+    throw configError('mcp.INVALID_OAUTH', '`issuer` needs at least one authorization server.')
   }
 
   for (const entry of options.serviceTokens ?? []) {
@@ -391,27 +381,40 @@ export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
     )
   }
 
-  const verifyJwt = options.jwt
-    ? createJwtVerifier(options.jwt, resource, authorizationServers)
+  // JWT verification is the default; `verify` alone replaces it.
+  const jwt = options.jwt ?? (options.verify ? undefined : {})
+  if (jwt?.jwks) assertAbsoluteHttpUrl(jwt.jwks, '`jwt.jwks`', true)
+  else if (jwt && issuers.length > 1)
+    throw configError('mcp.INVALID_OAUTH', 'Several issuers need an explicit `jwt.jwks`.')
+  let verifier: Promise<(token: string, event: H3Event) => Promise<boolean>> | undefined
+  const verifyJwt = jwt
+    ? async (token: string, event: H3Event) => {
+        verifier ??= import('./oauth-jwt.ts').then((module) =>
+          module.createJwtVerifier(jwt, resource, issuers),
+        )
+        return (await verifier)(token, event)
+      }
     : undefined
 
-  const authorizationServer = options.authorizationServer
-    ? normalizeIssuer(options.authorizationServer, '`authorizationServer`')
-    : undefined
   // An issuer whose metadata is this origin's own root route would proxy itself.
   const proxied =
-    authorizationServer &&
-    authorizationServerMetadataUrl(authorizationServer).href !==
-      new URL('/.well-known/oauth-authorization-server', resource).href
-      ? authorizationServer
+    authorizationServerMetadataUrl(issuers[0]!).href !==
+    new URL('/.well-known/oauth-authorization-server', resource).href
+      ? issuers[0]
       : undefined
 
+  const declared = definitions.flatMap((definition) => definition.scopes ?? [])
+  const scopes = options.scopes ?? [...new Set([...declared, ...(options.extraScopes ?? [])])]
+  const required: Record<string, string[]> = {}
+  for (const scope of new Set([...scopes, ...declared])) required[scope] = []
+  for (const { name, scopes: needed = [] } of definitions)
+    if (name) for (const scope of new Set(needed)) (required[scope] ??= []).push(name)
   const metadataUrl = protectedResourceMetadataUrl(resource)
   const metadata: McpProtectedResourceMetadata = {
     resource,
-    authorization_servers: authorizationServers,
+    authorization_servers: issuers,
     bearer_methods_supported: ['header'],
-    ...(options.scopesSupported ? { scopes_supported: options.scopesSupported } : {}),
+    ...(scopes.length ? { scopes_supported: scopes } : {}),
   }
 
   const auth: McpAuthOptions = {
@@ -433,13 +436,17 @@ export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
     },
   }
 
-  const scope = challengeScopes(options.scopesSupported)
+  const scope = challengeScopes(scopes)
 
   return {
     metadataPath: metadataUrl.pathname,
     auth,
     metadataHandler: metadataHandlerFor(metadata),
-    ...(proxied ? { authorizationServerHandler: authorizationServerHandlerFor(proxied) } : {}),
+    authorizationServerHandler: proxied
+      ? authorizationServerHandlerFor(proxied)
+      : async () => new Response(null, { status: 404 }),
+    scopes: Object.freeze(required),
+    [oauthBuild]: (declaring) => buildMcpOAuth(options, declaring),
     [oauthChallenge]: { resourceMetadataUrl: metadataUrl.href, ...(scope ? { scope } : {}) },
   }
 }

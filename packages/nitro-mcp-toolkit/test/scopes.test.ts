@@ -258,7 +258,7 @@ describe('a refusal on an OAuth endpoint', () => {
     version: '1.0.0',
     oauth: createMcpOAuth({
       resource: 'https://example.com/mcp',
-      authorizationServers: ['https://auth.example.com'],
+      issuer: ['https://auth.example.com'],
       verify: (token, event) => {
         event.context.oauth = { sub: 'user_1', scope: token }
         return true

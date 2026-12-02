@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { H3Event } from 'h3'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createMcpOAuth } from '../src/runtime/oauth.ts'
 import { betterAuth } from '../src/runtime/oauth/better-auth.ts'
 
 const RESOURCE = 'https://api.example.com/mcp'
@@ -64,26 +65,27 @@ describe('betterAuth', () => {
       resource: RESOURCE,
       issuer: ISSUER,
       jwks,
-      scopesSupported: ['mcp:read'],
+      scopes: ['mcp:read'],
     })
 
     expect(options).toMatchObject({
       resource: RESOURCE,
-      authorizationServers: [ISSUER],
-      authorizationServer: ISSUER,
-      scopesSupported: ['mcp:read'],
+      issuer: ISSUER,
+      scopes: ['mcp:read'],
+      extraScopes: ['offline_access'],
       verify: expect.any(Function),
     })
     expect(options.jwt).toBeUndefined()
-    expect(await options.metadataHandler(new H3Event(new Request(RESOURCE))).json()).toMatchObject({
+    const oauth = createMcpOAuth(options)
+    expect(await oauth.metadataHandler(new H3Event(new Request(RESOURCE))).json()).toMatchObject({
       scopes_supported: ['mcp:read'],
     })
-    expect(options.auth.schemes).toEqual(['bearer'])
-    expect(options.authorizationServerHandler).toBeTypeOf('function')
+    expect(oauth.auth.schemes).toEqual(['bearer'])
+    expect(oauth.authorizationServerHandler).toBeTypeOf('function')
   })
 
   it('uses the official verifier through the prepared bearer auth gate', async () => {
-    const options = setup()
+    const options = createMcpOAuth(setup())
     const request = event()
     expect(await options.auth.validate?.({ scheme: 'bearer', token: await sign() }, request)).toBe(
       true,
@@ -96,7 +98,7 @@ describe('betterAuth', () => {
   })
 
   it('verifies the resource audience advertised for a URL with a trailing slash', async () => {
-    const options = betterAuth({ resource: `${RESOURCE}/`, issuer: ISSUER, jwks })
+    const options = createMcpOAuth(betterAuth({ resource: `${RESOURCE}/`, issuer: ISSUER, jwks }))
     expect(await options.metadataHandler(new H3Event(new Request(RESOURCE))).json()).toMatchObject({
       resource: RESOURCE,
     })

@@ -25,7 +25,7 @@ const request = (token?: string, version = '2026-07-28', tools?: string) =>
 
 const provider = {
   resource,
-  authorizationServers: ['https://auth.example.com'],
+  issuer: ['https://auth.example.com'],
   verify: (
     token: string,
     event: Parameters<NonNullable<Parameters<typeof createMcpOAuth>[0]['verify']>>[1],
@@ -47,7 +47,7 @@ describe('runtime OAuth server configuration', () => {
       const handler = createMcpHandler(config)
       expect(await handler.oauth?.metadataHandler(new H3Event(request())).json()).toMatchObject({
         resource,
-        authorization_servers: provider.authorizationServers,
+        authorization_servers: provider.issuer,
       })
       expect((await handler.fetch(request())).status).toBe(401)
       expect((await handler.fetch(request('member'))).status).toBe(200)
@@ -141,12 +141,12 @@ describe('runtime OAuth server configuration', () => {
       null,
       false,
       {},
-      provider,
+      { issuer: 'https://auth.example.com' },
       { ...prepared, auth: { ...prepared.auth, enabled: false } },
     ]) {
       for (const factory of [defineMcpServer, createMcpHandler]) {
         expect(() => Reflect.apply(factory, undefined, [{ oauth }])).toThrow(
-          'createMcpOAuth or a provider adapter',
+          'or a provider adapter',
         )
       }
     }
@@ -185,7 +185,7 @@ describe('OAuth challenges and service tokens', () => {
   const handler = createMcpHandler({
     oauth: createMcpOAuth({
       ...provider,
-      scopesSupported: ['read', 'write'],
+      scopes: ['read', 'write'],
       serviceTokens: [{ token: () => serviceToken, claims: { sub: 'agent', scope: 'read write' } }],
     }),
     tools: [
@@ -217,7 +217,7 @@ describe('OAuth challenges and service tokens', () => {
 
   it('leaves an authorize denial without a challenge', async () => {
     const denying = createMcpHandler({
-      oauth: createMcpOAuth({ ...provider, scopesSupported: ['read'] }),
+      oauth: createMcpOAuth({ ...provider, scopes: ['read'] }),
       authorize: () => false,
     })
     const response = await denying.fetch(request('member'))
