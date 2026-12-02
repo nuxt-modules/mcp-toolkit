@@ -88,6 +88,32 @@ describe('tasks extension', () => {
     expect(result?.capabilities.extensions).toEqual({ [TASKS]: {} })
   })
 
+  it('does not advertise the extension to a 2025-era client, which cannot call its methods', async () => {
+    const { handler } = taskEndpoint()
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'legacy', version: '1.0.0' },
+          },
+        }),
+      }),
+    )
+    const body = await response.text()
+    const message = JSON.parse(body.startsWith('{') ? body : body.slice(body.indexOf('{')))
+    expect(message.result.capabilities).not.toHaveProperty('extensions')
+  })
+
   it('runs a task from handle to result through input requests', async () => {
     const { handler, finish } = taskEndpoint()
     const created = await rpc(handler, 'tools/call', { name: 'render', arguments: {} })
