@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { defineCollection, defineContentConfig, z } from '@nuxt/content'
-import { DOCS_VERSIONS, type DocsVersion } from './shared/utils/versions'
+import { DOCS_VERSIONS, LOCAL_DOCS_BRANCH, type DocsVersion } from './shared/utils/versions'
 
 const REPOSITORY = 'https://github.com/nuxt-modules/mcp-toolkit'
 const CONTENT_DIR = 'apps/docs/content'
@@ -10,8 +10,8 @@ function localContentDir(version: DocsVersion) {
   return process.env[`DOCS_CONTENT_${version.slug.replace('.', '').toUpperCase()}`]
 }
 
-// Each version reads its pages from its own branch: the branch this site deploys from is read
-// locally, the others are cloned at build time. `DOCS_CONTENT_1X=/path/to/v1/apps/docs/content`
+// Each version reads its pages from its own branch: this checkout's branch (`LOCAL_DOCS_BRANCH`) is
+// read locally, the others are cloned at build time. `DOCS_CONTENT_1X=/path/to/v1/apps/docs/content`
 // points a version at a local checkout instead, to preview its pages without pushing them.
 function versionSource(version: DocsVersion) {
   const prefix = `/${version.slug}`
@@ -19,7 +19,7 @@ function versionSource(version: DocsVersion) {
   if (localDir) {
     return { cwd: localDir, include: '**', exclude: ['index.md'], prefix }
   }
-  if (version.collection === 'docs') {
+  if (version.branch === LOCAL_DOCS_BRANCH) {
     return { include: '**', exclude: ['index.md'], prefix }
   }
   return {
@@ -36,7 +36,7 @@ function skillsSource(version: DocsVersion) {
   if (localDir) {
     return { cwd: `${localDir}/../skills`, include: '**/*.md', prefix: '/' }
   }
-  if (version.collection === 'docs') {
+  if (version.branch === LOCAL_DOCS_BRANCH) {
     return { cwd: fileURLToPath(new URL('skills', import.meta.url)), include: '**/*.md', prefix: '/' }
   }
   return {

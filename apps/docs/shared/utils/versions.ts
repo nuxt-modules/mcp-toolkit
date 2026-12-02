@@ -18,6 +18,9 @@ export const DOCS_VERSIONS = [
   { slug: '0.x', label: 'v0.x', branch: 'main', collection: 'docs', skillsCollection: 'skills_0x', distTag: 'latest', prerelease: false },
 ] as const
 
+/** The branch this file is on (`main` on main, `v1` on v1): its version is read from this checkout, every other version is cloned. */
+export const LOCAL_DOCS_BRANCH: DocsVersion['branch'] = 'v1'
+
 export type DocsVersion = typeof DOCS_VERSIONS[number]
 
 /** The version unprefixed URLs redirect to and the landing page links to. */
