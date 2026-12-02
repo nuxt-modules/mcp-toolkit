@@ -167,7 +167,17 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
   name: 'h3-mcp',
   supports: { plugins: true, sessions: true, legacyOnly: true },
   create(spec, plugins) {
-    const { server, era, session, limits, origin, auth, catalog, extensions, selectTools } = spec
+    const {
+      server,
+      era,
+      session,
+      limits,
+      origin,
+      auth,
+      catalog,
+      extensions = [],
+      selectTools,
+    } = spec
     const installed = extensions.length
       ? { extensionPlugins: [...extensions.map(toPlugin), ...(plugins?.extensionPlugins ?? [])] }
       : plugins

@@ -188,7 +188,15 @@ export const sdkEngine: McpEngine<never> = {
   name: 'sdk',
   supports: sdkSupport,
   create(spec) {
-    const { server: info, era = 'dual', session, limits, catalog, extensions, selectTools } = spec
+    const {
+      server: info,
+      era = 'dual',
+      session,
+      limits,
+      catalog,
+      extensions = [],
+      selectTools,
+    } = spec
     const claims = new Map(
       extensions.flatMap((extension) => Object.entries(extension.results ?? {})),
     )

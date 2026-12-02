@@ -56,7 +56,9 @@ describe('protocol eras', () => {
     expect(await legacy.callTool({ name: 'ping' })).toMatchObject({
       content: [{ type: 'text', text: 'pong' }],
     })
-    await expect(createMcpTestClient(handler, { era: 'modern' })).rejects.toThrow()
+    await expect(createMcpTestClient(handler, { era: 'modern' })).rejects.toThrow(
+      /Version negotiation failed/,
+    )
   })
 })
 

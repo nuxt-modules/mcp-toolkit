@@ -38,7 +38,7 @@ export interface McpEngineSpec {
   auth?: false | McpAuthOptions
   catalog: McpCatalog
   /** Protocol extensions to advertise and serve, already set up. */
-  extensions: readonly McpExtension[]
+  extensions?: readonly McpExtension[]
   /** The tools this request may see, after `X-MCP-Tools`. Cached by the toolkit. */
   selectTools: (event: H3Event) => readonly McpCatalogTool[]
 }
