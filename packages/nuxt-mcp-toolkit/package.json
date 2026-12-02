@@ -50,6 +50,10 @@
       "types": "./dist/runtime/vercel.d.ts",
       "import": "./dist/runtime/vercel.js"
     },
+    "./posthog": {
+      "types": "./dist/runtime/posthog.d.ts",
+      "import": "./dist/runtime/posthog.js"
+    },
     "./oauth/clerk": {
       "types": "./dist/runtime/oauth/clerk.d.ts",
       "import": "./dist/runtime/oauth/clerk.js"

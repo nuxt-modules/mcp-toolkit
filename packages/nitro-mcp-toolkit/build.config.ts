@@ -15,6 +15,7 @@ export default defineBuildConfig({
         './src/runtime/evlog.ts',
         './src/runtime/feedback.ts',
         './src/runtime/otel.ts',
+        './src/runtime/posthog.ts',
         './src/runtime/install.ts',
         './src/runtime/vercel.ts',
         './src/runtime/oauth/clerk.ts',
