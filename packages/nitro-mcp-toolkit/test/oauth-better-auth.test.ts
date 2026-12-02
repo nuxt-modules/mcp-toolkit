@@ -74,7 +74,6 @@ describe('betterAuth', () => {
         issuer: '/',
         jwt: { jwks: '/api/auth/jwks', typ: 'at+jwt', requiredClaims: ['azp'] },
         scopes: ['mcp:read'],
-        extraScopes: ['offline_access'],
       })
       const oauth = createMcpOAuth(options)
       expect(await oauth.metadataHandler(event()).json()).toEqual({
