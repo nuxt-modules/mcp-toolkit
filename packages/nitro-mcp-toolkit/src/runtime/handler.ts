@@ -4,8 +4,15 @@ import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
 import { constantTimeEqual } from './engines/gate.ts'
 import { assertMcpOAuth } from './auth.ts'
-import { insufficientScope } from './scopes.ts'
-import { challengeScopes, oauthChallenge } from './oauth.ts'
+import { ScopeRefusal, insufficientScope, refuseOutOfScope, scopedCalls } from './scopes.ts'
+import type { McpScopedCall } from './scopes.ts'
+import {
+  OAuthUnavailable,
+  authFailureDescriptions,
+  authFailures,
+  challengeScopes,
+  oauthChallenge,
+} from './oauth.ts'
 import { isNodeEvent, serveNodeEvent } from './node-event.ts'
 import type { McpNodeEvent } from './node-event.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
@@ -207,12 +214,20 @@ function withOAuthChallenge(response: Response, event: H3Event, oauth: McpOAuth)
   const metadata = `resource_metadata="${resourceMetadataUrl}"`
   let challenge: string | undefined
 
-  if (response.status === 401 && challengeScope) {
+  if (response.status === 401) {
     const current = response.headers.get('www-authenticate')
-    if (current?.includes('Bearer ') && !current.includes('scope=')) {
+    const failure = authFailures.get(event)
+    // RFC 6750 §3: a presented but refused token gets `invalid_token`; a missing one gets no error.
+    const params = [
+      ...(challengeScope ? [`scope="${challengeScope}"`] : []),
+      ...(failure
+        ? [`error="invalid_token"`, `error_description="${authFailureDescriptions[failure]}"`]
+        : []),
+    ]
+    if (current?.includes('Bearer ') && !current.includes('scope=') && params.length) {
       challenge = current.replace(
         /(Bearer realm="mcp"(?:, resource_metadata="[^"]*")?)/,
-        `$1, scope="${challengeScope}"`,
+        `$1, ${params.join(', ')}`,
       )
     }
   } else if (response.status === 403) {
@@ -274,6 +289,7 @@ function observeAuthentication(
         event,
         scheme: credentials.scheme,
         subject,
+        ...(!granted && authFailures.has(event) ? { reason: authFailures.get(event) } : {}),
       })
       return granted
     },
@@ -410,7 +426,7 @@ export function serveWithEngine<Plugins>(
   const authentication = observedAuth
     ? observeAuthentication(observedAuth, observers, Boolean(authorize))
     : configured
-  const auth =
+  const authorized =
     authorize && authentication
       ? {
           ...authentication,
@@ -434,6 +450,33 @@ export function serveWithEngine<Plugins>(
           },
         }
       : authentication
+  // Assigned once the catalog is built; read only when a request authenticates.
+  let scoped: ReadonlyMap<string, McpScopedCall> = new Map()
+  const verify = oauth && authorized ? authorized.validate : undefined
+  const auth =
+    verify && authorized
+      ? {
+          ...authorized,
+          async validate(credentials: Parameters<typeof verify>[0], event: McpRequestEvent) {
+            if (!(await verify(credentials, event))) return false
+            const refused = scoped.size
+              ? await refuseOutOfScope(event, scoped, engineBodyLimit(limits))
+              : undefined
+            if (!refused) return true
+            notifyAuth(observers, {
+              stage: 'scope',
+              outcome: 'denied',
+              event,
+              subject: event.context.oauth?.sub,
+              required: refused.call.scopes,
+              missing: refused.missing,
+              kind: refused.call.kind,
+              name: refused.call.name,
+            })
+            throw new ScopeRefusal(refused.response)
+          },
+        }
+      : authorized
 
   const catalog: McpCatalog = { tools: [], resources: [], resourceTemplates: [], prompts: [] }
   const feedbackFeature = feedback?.build({
@@ -499,6 +542,8 @@ export function serveWithEngine<Plugins>(
       }
     }
   }
+
+  scoped = scopedCalls(registrations, catalog)
 
   const toolNames = new Set(catalog.tools.map((tool) => tool.name))
   const toolsByName = new Map(catalog.tools.map((tool, index) => [tool.name, { tool, index }]))
@@ -567,8 +612,10 @@ export function serveWithEngine<Plugins>(
     try {
       response = await execute(event)
     } catch (error) {
-      if (!(error instanceof AccessDenied)) throw error
-      response = await toResponse(error, event)
+      if (error instanceof ScopeRefusal) response = error.response
+      else if (error instanceof AccessDenied || error instanceof OAuthUnavailable)
+        response = await toResponse(error, event)
+      else throw error
     }
     // The engine refuses a missing or malformed credential before `validate` runs.
     if (observedAuth && response.status === 401 && !authenticated.has(event))

@@ -13,6 +13,8 @@ import { workos } from '../src/runtime/oauth/workos.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { AddressInfo } from 'node:net'
 import type { JWK } from 'jose'
+import { authFailureDescriptions } from '../src/runtime/oauth.ts'
+import type { McpAuthFailure } from '../src/runtime/index.ts'
 
 function ping(url = 'http://localhost:3030/mcp', token?: string): Request {
   return new Request(url, {
@@ -191,6 +193,36 @@ describe('createMcpOAuth', () => {
 const RESOURCE = 'http://localhost:3030/mcp'
 const ISSUER = 'http://127.0.0.1:9999'
 
+describe('the RFC 8414 proxy', () => {
+  const options = {
+    resource: 'https://example.com/mcp',
+    authorizationServers: ['https://example.com'],
+    verify: () => true,
+  }
+
+  it('proxies an issuer on another origin', () => {
+    expect(
+      createMcpOAuth({ ...options, authorizationServer: 'https://auth.example.com' })
+        .authorizationServerHandler,
+    ).toBeTypeOf('function')
+  })
+
+  // The site-root route on the resource origin would fetch itself.
+  it('does not proxy an issuer whose metadata is the resource origin root', () => {
+    expect(
+      createMcpOAuth({ ...options, authorizationServer: 'https://example.com' })
+        .authorizationServerHandler,
+    ).toBeUndefined()
+  })
+
+  it('proxies an issuer with a path on the resource origin', () => {
+    expect(
+      createMcpOAuth({ ...options, authorizationServer: 'https://example.com/api/auth' })
+        .authorizationServerHandler,
+    ).toBeTypeOf('function')
+  })
+})
+
 describe('createMcpOAuth jwt', () => {
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey']
   let jwksUrl: string
@@ -291,6 +323,91 @@ describe('createMcpOAuth jwt', () => {
       (await handler().fetch(ping(RESOURCE, await sign({}, RESOURCE, 'https://other.example.com'))))
         .status,
     ).toBe(401)
+  })
+
+  // A 401 would send the client back to sign in, which cannot fix an outage.
+  it('answers 503 without a challenge when the key set cannot be fetched', async () => {
+    const down = createServer((_req, res) => {
+      res.statusCode = 500
+      res.end()
+    })
+    await new Promise<void>((resolve) => {
+      down.listen(0, '127.0.0.1', () => resolve())
+    })
+    const { port } = down.address() as AddressInfo
+    const oauth = createMcpOAuth({
+      resource: RESOURCE,
+      authorizationServers: [ISSUER],
+      jwt: { jwks: `http://127.0.0.1:${port}/jwks` },
+    })
+    try {
+      const response = await createMcpHandler({ oauth }).fetch(ping(RESOURCE, await sign()))
+      expect(response.status).toBe(503)
+      expect(response.headers.has('www-authenticate')).toBe(false)
+    } finally {
+      await new Promise((resolve) => down.close(resolve))
+    }
+  })
+
+  describe('says why it refused a token', () => {
+    const otherKey = generateKeyPair('RS256')
+    const cases: [string, () => Promise<string>, McpAuthFailure][] = [
+      [
+        'an expired token',
+        () =>
+          new SignJWT({ sub: 'ada' })
+            .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+            .setIssuer(ISSUER)
+            .setAudience(RESOURCE)
+            .setExpirationTime(1)
+            .sign(privateKey),
+        'expired',
+      ],
+      ['another audience', () => sign({}, 'https://other.example.com/mcp'), 'audience_mismatch'],
+      ['another issuer', () => sign({}, RESOURCE, 'https://other.example.com'), 'issuer_mismatch'],
+      [
+        'a token without an expiration',
+        () =>
+          new SignJWT({ sub: 'ada' })
+            .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+            .setIssuer(ISSUER)
+            .setAudience(RESOURCE)
+            .sign(privateKey),
+        'missing_claim',
+      ],
+      ['a proof-bound token', () => sign({ cnf: { jkt: 'thumbprint' } }), 'proof_bound'],
+      [
+        'a signature from another key',
+        async () =>
+          new SignJWT({ sub: 'ada' })
+            .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+            .setIssuer(ISSUER)
+            .setAudience(RESOURCE)
+            .setExpirationTime('5m')
+            .sign((await otherKey).privateKey),
+        'invalid_signature',
+      ],
+      ['a token that is not a JWT', async () => 'opaque', 'malformed'],
+    ]
+
+    it.each(cases)('%s', async (_, token, reason) => {
+      const reasons: unknown[] = []
+      const oauth = createMcpOAuth({
+        resource: RESOURCE,
+        authorizationServers: [ISSUER],
+        jwt: { jwks: jwksUrl },
+      })
+      const response = await createMcpHandler({
+        oauth,
+        observers: [{ name: 'spy', auth: (decision) => reasons.push(decision.reason) }],
+      }).fetch(ping(RESOURCE, await token()))
+
+      expect(response.status).toBe(401)
+      expect(reasons).toEqual([reason])
+      expect(response.headers.get('www-authenticate')).toBe(
+        `Bearer realm="mcp", resource_metadata="http://localhost:3030/.well-known/oauth-protected-resource/mcp", error="invalid_token", error_description="${authFailureDescriptions[reason]}"`,
+      )
+    })
   })
 
   it('refuses a JWT bound to another audience', async () => {

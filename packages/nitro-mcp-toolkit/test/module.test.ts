@@ -52,6 +52,10 @@ describe('the mcp() module', () => {
     expect(nitro.options.handlers).toMatchObject([
       { route: '/mcp', handler: '#mcp/mcp/handler', lazy: true, middleware: false },
       { route: '/.well-known/oauth-protected-resource/mcp' },
+      {
+        route: '/.well-known/oauth-authorization-server',
+        handler: '#mcp/oauth-authorization-server',
+      },
       { route: '/admin/mcp', handler: '#mcp/admin-mcp/handler', lazy: true, middleware: false },
       { route: '/.well-known/oauth-protected-resource/admin/mcp' },
     ])
@@ -331,6 +335,10 @@ describe('the mcp() module', () => {
         route: '/.well-known/oauth-protected-resource/oauth/mcp',
         handler: '#mcp/oauth-mcp/oauth-metadata',
       },
+      {
+        route: '/.well-known/oauth-authorization-server',
+        handler: '#mcp/oauth-authorization-server',
+      },
     ])
 
     await expect(render(guarded, '#mcp/oauth-mcp/oauth')).resolves.toMatchInlineSnapshot(`
@@ -396,7 +404,7 @@ describe('the mcp() module', () => {
       },
       {
         route: '/.well-known/oauth-authorization-server',
-        handler: '#mcp/mcp/oauth-authorization-server',
+        handler: '#mcp/oauth-authorization-server',
       },
     ])
 
@@ -424,6 +432,31 @@ describe('the mcp() module', () => {
     ).rejects.toThrow(/both export as `_2faMcp`/)
   })
 
+  // Nitro releases disagree on which of two handlers on one route wins.
+  it('leaves RFC 8414 to an app route that already serves it', async () => {
+    const root = await tempApp('mcp-as-route-')
+    await mkdir(join(root, 'server/routes/.well-known'), { recursive: true })
+    await writeFile(
+      join(root, 'server/routes/.well-known/oauth-authorization-server.get.ts'),
+      'export default () => ({})\n',
+    )
+    const app = await createNitro({
+      rootDir: root,
+      serverDir: 'server',
+      dev: false,
+      preset: 'standard',
+      modules: [mcp()],
+    })
+
+    expect(app.options.handlers.map((handler) => handler.route)).toEqual([
+      '/mcp',
+      '/.well-known/oauth-protected-resource/mcp',
+    ])
+
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+
   it('mounts a route written without its leading slash', async () => {
     const relaxed = await createNitro({
       rootDir: fixtureDir,
@@ -435,6 +468,10 @@ describe('the mcp() module', () => {
     expect(relaxed.options.handlers).toMatchObject([
       { route: '/side/mcp' },
       { route: '/.well-known/oauth-protected-resource/side/mcp' },
+      {
+        route: '/.well-known/oauth-authorization-server',
+        handler: '#mcp/oauth-authorization-server',
+      },
     ])
 
     await relaxed.close()

@@ -9,6 +9,7 @@ import type {
   ToolAnnotations,
 } from './spec.ts'
 import type { McpAuthScheme } from './auth.ts'
+import type { McpAuthFailure } from './oauth.ts'
 import type { McpRequestContext } from './context.ts'
 import type { McpCatalog, McpDefinition } from './definition.ts'
 
@@ -83,6 +84,8 @@ export interface McpAuthDecision {
   outcome: 'granted' | 'denied'
   event: H3Event
   scheme?: McpAuthScheme
+  /** `authenticate` stage: why OAuth refused the token, when it can tell. */
+  reason?: McpAuthFailure
   /** The verified `sub` claim, when OAuth identified one. */
   subject?: string
   /** `scope` stage: what the definition declares, and what the token lacked. */

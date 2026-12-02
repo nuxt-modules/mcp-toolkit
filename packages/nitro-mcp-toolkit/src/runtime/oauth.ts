@@ -1,4 +1,5 @@
 import { configError } from './errors.ts'
+import { HTTPError } from 'h3'
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose'
 import {
   assertAbsoluteHttpUrl,
@@ -115,7 +116,8 @@ export interface McpOAuthOptions {
   /**
    * When set, `authorizationServerHandler` proxies this issuer's RFC 8414
    * document. Old MCP clients look for it on the resource origin rather than
-   * the issuer.
+   * the issuer. Ignored when that document is the resource origin's own root
+   * route, which the app then serves itself.
    */
   authorizationServer?: string
 }
@@ -187,6 +189,79 @@ function stashClaims(event: H3Event, claims: McpOAuthClaims): void {
   event.context.oauth = claims
 }
 
+// jose raises these when the key set cannot be fetched or read, never for a bad token.
+const KEY_SET_FAILURES = new Set(['ERR_JOSE_GENERIC', 'ERR_JWKS_TIMEOUT', 'ERR_JWKS_INVALID'])
+
+/**
+ * The authorization server's key set could not be read. Answered `503` rather
+ * than `401`, which would send clients back to sign in to no effect.
+ *
+ * @internal
+ */
+export class OAuthUnavailable extends HTTPError {
+  constructor(cause: unknown) {
+    super({
+      status: 503,
+      statusText: 'Service Unavailable',
+      message: 'OAuth key set unavailable',
+      cause,
+    })
+  }
+}
+
+/** Why `createMcpOAuth` refused a bearer token. It never carries the token or its claims. */
+export type McpAuthFailure =
+  | 'expired'
+  | 'not_yet_valid'
+  | 'audience_mismatch'
+  | 'issuer_mismatch'
+  | 'missing_claim'
+  | 'invalid_claim'
+  | 'unknown_key'
+  | 'invalid_signature'
+  | 'malformed'
+  | 'proof_bound'
+  | 'unauthorized_party'
+  | 'verify_rejected'
+
+/** The reason a request's token was refused, read by observers and the `401` challenge. @internal */
+export const authFailures = new WeakMap<object, McpAuthFailure>()
+
+/** RFC 6750 `error_description` for each reason. Fixed text, so nothing from the token is echoed. @internal */
+export const authFailureDescriptions: Record<McpAuthFailure, string> = {
+  expired: 'The access token has expired.',
+  not_yet_valid: 'The access token is not valid yet.',
+  audience_mismatch: 'The access token was not issued for this resource.',
+  issuer_mismatch: 'The access token was issued by an unexpected authorization server.',
+  missing_claim: 'The access token is missing a required claim.',
+  invalid_claim: 'The access token has an invalid claim.',
+  unknown_key: 'The access token is signed with an unknown key.',
+  invalid_signature: 'The access token signature is invalid.',
+  malformed: 'The access token is malformed.',
+  proof_bound: 'Proof-of-possession access tokens are not supported.',
+  unauthorized_party: 'The access token was issued to a client this resource does not accept.',
+  verify_rejected: 'The access token was rejected.',
+}
+
+function joseFailure(error: errors.JOSEError): McpAuthFailure {
+  if (error instanceof errors.JWTExpired) return 'expired'
+  if (error instanceof errors.JWTClaimValidationFailed) {
+    if (error.reason === 'missing') return 'missing_claim'
+    if (error.claim === 'aud') return 'audience_mismatch'
+    if (error.claim === 'iss') return 'issuer_mismatch'
+    if (error.claim === 'nbf') return 'not_yet_valid'
+    return 'invalid_claim'
+  }
+  if (error instanceof errors.JWKSNoMatchingKey) return 'unknown_key'
+  if (error instanceof errors.JWSSignatureVerificationFailed) return 'invalid_signature'
+  return 'malformed'
+}
+
+function refuse(event: H3Event, reason: McpAuthFailure): false {
+  authFailures.set(event, reason)
+  return false
+}
+
 function createJwtVerifier(jwt: McpOAuthJwtOptions, resource: string, issuers: string[]) {
   const jwksUrl = assertAbsoluteHttpUrl(jwt.jwks, '`jwt.jwks`', true)
   const JWKS = createRemoteJWKSet(jwksUrl)
@@ -204,18 +279,21 @@ function createJwtVerifier(jwt: McpOAuthJwtOptions, resource: string, issuers: s
         ...(jwt.typ ? { typ: jwt.typ } : {}),
       })
 
-      if (typeof payload.sub !== 'string' || payload.sub === '' || payload.cnf !== undefined)
-        return false
+      if (typeof payload.sub !== 'string' || payload.sub === '')
+        return refuse(event, 'missing_claim')
+      if (payload.cnf !== undefined) return refuse(event, 'proof_bound')
 
       if (parties) {
-        if (typeof payload.azp !== 'string' || !parties.includes(payload.azp)) return false
+        if (typeof payload.azp !== 'string' || !parties.includes(payload.azp))
+          return refuse(event, 'unauthorized_party')
       }
 
       stashClaims(event, claimsOf(payload))
       return true
     } catch (error) {
-      if (error instanceof errors.JOSEError) return false
-      throw error
+      if (!(error instanceof errors.JOSEError)) throw error
+      if (KEY_SET_FAILURES.has(error.code)) throw new OAuthUnavailable(error)
+      return refuse(event, joseFailure(error))
     }
   }
 }
@@ -320,6 +398,13 @@ export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
   const authorizationServer = options.authorizationServer
     ? normalizeIssuer(options.authorizationServer, '`authorizationServer`')
     : undefined
+  // An issuer whose metadata is this origin's own root route would proxy itself.
+  const proxied =
+    authorizationServer &&
+    authorizationServerMetadataUrl(authorizationServer).href !==
+      new URL('/.well-known/oauth-authorization-server', resource).href
+      ? authorizationServer
+      : undefined
 
   const metadataUrl = protectedResourceMetadataUrl(resource)
   const metadata: McpProtectedResourceMetadata = {
@@ -334,6 +419,7 @@ export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
     resourceMetadataUrl: metadataUrl.href,
     validate: async (credential, event) => {
       delete event.context.oauth
+      authFailures.delete(event)
       if (credential.scheme !== 'bearer') return false
       const service = matchServiceToken(options.serviceTokens, credential.token)
       if (service) {
@@ -341,7 +427,8 @@ export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
         return true
       }
       if (verifyJwt && !(await verifyJwt(credential.token, event))) return false
-      if (options.verify && !(await options.verify(credential.token, event))) return false
+      if (options.verify && !(await options.verify(credential.token, event)))
+        return refuse(event, 'verify_rejected')
       return true
     },
   }
@@ -352,9 +439,7 @@ export function createMcpOAuth(options: McpOAuthOptions): McpOAuth {
     metadataPath: metadataUrl.pathname,
     auth,
     metadataHandler: metadataHandlerFor(metadata),
-    ...(authorizationServer
-      ? { authorizationServerHandler: authorizationServerHandlerFor(authorizationServer) }
-      : {}),
+    ...(proxied ? { authorizationServerHandler: authorizationServerHandlerFor(proxied) } : {}),
     [oauthChallenge]: { resourceMetadataUrl: metadataUrl.href, ...(scope ? { scope } : {}) },
   }
 }

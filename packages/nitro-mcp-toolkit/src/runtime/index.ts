@@ -61,6 +61,7 @@ export type {
 export type { McpExtensionPlugin } from './plugins.ts'
 export type { McpTracer, McpTracingOptions } from './tracing.ts'
 export type {
+  McpAuthFailure,
   McpOAuth,
   McpOAuthClaims,
   McpOAuthJwtOptions,

@@ -2,6 +2,8 @@ export interface McpNitro {
   options: {
     rootDir: string
     buildDir: string
+    scanDirs: string[]
+    routesDir: string
     dev: boolean
     preset: string
     plugins: string[]
