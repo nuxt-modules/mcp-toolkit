@@ -202,7 +202,10 @@ fn mcpField(s: vec2f, aspect: f32) -> vec2f {
   let edge = smoothstep(0.24, 0.54, uv.x) * smoothstep(1.0, 0.88, uv.x)
     * smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.78, uv.y);
 
-  let pk = (mcp.y - fract(t * 0.25)) * 7.0;
+  // Distance to the packet wraps around the wire, so it enters the start as it leaves the end
+  // instead of jumping back when the phase restarts.
+  let pd = mcp.y - fract(t * 0.25);
+  let pk = (pd - floor(pd + 0.5)) * 7.0;
   let packet = exp(-pk * pk);
 
   // Light mode: stream and mark become one ordered-dither field of light emerald-cyan dots. The
