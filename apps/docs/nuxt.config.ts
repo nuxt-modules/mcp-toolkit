@@ -44,7 +44,7 @@ const SECTION_ROOTS: Record<DocsVersion['slug'], Record<string, string>> = {
     'handlers': '/servers/overview',
     'authentication': '/authentication/overview',
     'advanced': '/advanced/request-context',
-    'examples': '/examples/admin-mcp-server',
+    'guides': '/guides/admin-mcp-server',
     'reference': '/reference/module-options',
   },
 }
@@ -85,8 +85,6 @@ const V1_MOVED: Record<string, string> = {
   '/advanced/listing-definitions': '/servers/catalogs',
   '/examples/authentication': '/authentication/overview',
   '/examples/common-patterns': '/core/tools/define-tools',
-  '/examples/file-operations': '/examples/files-as-resources',
-  '/examples/prompt-examples': '/examples/prompt-templates',
   '/tools/define-tools': '/core/tools/define-tools',
   '/tools/results-errors': '/core/tools/results',
   '/tools/annotations-metadata': '/core/tools/annotations-metadata',

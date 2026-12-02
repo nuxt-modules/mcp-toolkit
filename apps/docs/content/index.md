@@ -95,12 +95,7 @@ import { betterAuth } from '@nuxtjs/mcp-toolkit/oauth/better-auth'
 export default defineMcpServer({
   name: 'admin',
   description: 'Team-only MCP server for analytics and feedback.',
-  oauth: betterAuth({
-    resource: 'https://nuxt.com/mcp/admin',
-    issuer: 'https://nuxt.com',
-    jwks: 'https://nuxt.com/api/auth/jwks',
-    scopesSupported: ['offline_access', 'admin:analytics', 'admin:chats'],
-  }),
+  oauth: betterAuth(),
   authorize: ({ sub }) => isMcpAdmin(sub),
 })
 ```

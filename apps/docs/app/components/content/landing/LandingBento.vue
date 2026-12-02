@@ -148,10 +148,10 @@ expect(res.structuredContent).toEqual({ total: 42 })`
             </span>
           </div>
           <NuxtLink
-            to="/1.x/examples/admin-mcp-server"
+            to="/1.x/guides/admin-mcp-server"
             class="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-primary transition-colors motion-reduce:transition-none"
           >
-            <span>See nuxt.com setup</span>
+            <span>Read the admin server guide</span>
             <UIcon
               name="i-lucide-arrow-right"
               class="size-3.5 text-primary"
