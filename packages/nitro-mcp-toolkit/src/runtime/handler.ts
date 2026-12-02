@@ -2,6 +2,7 @@ import { configError } from './errors.ts'
 import { H3Event, HTTPError, toResponse } from 'h3'
 import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
+import { constantTimeEqual } from './engines/gate.ts'
 import { assertMcpOAuth } from './auth.ts'
 import { insufficientScope } from './scopes.ts'
 import { challengeScopes, oauthChallenge } from './oauth.ts'
@@ -249,20 +250,33 @@ function resolveOrigin(origin: McpHandlerOptions['origin']): McpEngineSpec['orig
   return { ...origin, validate: origin?.validate ?? sameLoopbackOrigin }
 }
 
+/** Requests whose credential reached authentication, so a `401` without one is reported apart. */
+const authenticated = new WeakSet<H3Event>()
+
+// Static tokens move into `validate`: the engine would accept a match without calling it.
 function observeAuthentication(
-  validate: NonNullable<McpAuthOptions['validate']>,
+  { tokens, validate, ...auth }: McpAuthOptions,
   observers: readonly McpObserver[],
-): NonNullable<McpAuthOptions['validate']> {
-  return async (credentials, event) => {
-    const granted = await validate(credentials, event)
-    notifyAuth(observers, {
-      stage: 'authenticate',
-      outcome: granted ? 'granted' : 'denied',
-      event,
-      scheme: credentials.scheme,
-      subject: subjectOf(event),
-    })
-    return granted
+  requireSubject: boolean,
+): McpAuthOptions {
+  const known = tokens?.map((token) => token.trim()).filter(Boolean)
+  return {
+    ...auth,
+    async validate(credentials, event) {
+      authenticated.add(event)
+      const granted =
+        known?.some((token) => constantTimeEqual(token, credentials.token)) ||
+        (validate !== undefined && (await validate(credentials, event)))
+      const subject = subjectOf(event)
+      notifyAuth(observers, {
+        stage: 'authenticate',
+        outcome: granted && (subject || !requireSubject) ? 'granted' : 'denied',
+        event,
+        scheme: credentials.scheme,
+        subject,
+      })
+      return granted
+    },
   }
 }
 
@@ -386,10 +400,16 @@ export function serveWithEngine<Plugins>(
     throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
   if (authorize && !oauth)
     throw configError('mcp.AUTHORIZE_WITHOUT_OAUTH', 'MCP authorize requires OAuth.')
-  const authentication =
-    observers.some((observer) => observer.auth) && configured && configured.validate
-      ? { ...configured, validate: observeAuthentication(configured.validate, observers) }
-      : configured
+  const observedAuth =
+    observers.some((observer) => observer.auth) &&
+    configured &&
+    configured.enabled !== false &&
+    (configured.validate || configured.tokens?.some((token) => token.trim()))
+      ? configured
+      : undefined
+  const authentication = observedAuth
+    ? observeAuthentication(observedAuth, observers, Boolean(authorize))
+    : configured
   const auth =
     authorize && authentication
       ? {
@@ -550,6 +570,9 @@ export function serveWithEngine<Plugins>(
       if (!(error instanceof AccessDenied)) throw error
       response = await toResponse(error, event)
     }
+    // The engine refuses a missing or malformed credential before `validate` runs.
+    if (observedAuth && response.status === 401 && !authenticated.has(event))
+      notifyAuth(observers, { stage: 'authenticate', outcome: 'denied', event })
     return oauth ? withOAuthChallenge(response, event, oauth) : response
   }
 
