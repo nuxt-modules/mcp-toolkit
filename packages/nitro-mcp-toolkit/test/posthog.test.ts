@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto'
 import { createError } from 'h3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { createMcpHandler, defineMcpObserver, defineMcpTool } from '../src/runtime/index.ts'
+import {
+  createMcpHandler,
+  defineMcpObserver,
+  defineMcpResource,
+  defineMcpTool,
+} from '../src/runtime/index.ts'
 import { feedback } from '../src/runtime/feedback.ts'
 import { posthog } from '../src/runtime/posthog.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
@@ -224,12 +229,27 @@ describe('posthog()', () => {
 
       await client.callTool({ name: 'lookup', arguments: { id: 'o_1' } })
       await client.callTool({ name: 'lookup', arguments: { id: 'o_2' } })
-      await vi.waitFor(() => expect(captured).toHaveLength(2))
+      await vi.waitFor(() => expect(byEvent(captured, '$mcp_tool_call')).toHaveLength(2))
 
       const sessionId = sessions[0]!
       const expected = `ses_${createHash('sha256').update(sessionId).digest('hex').slice(0, 32)}`
-      expect(captured.map((call) => call.properties.$session_id)).toEqual([expected, expected])
-      expect(captured[0]!.properties.$mcp_protocol_version).toBe('2025-11-25')
+      const calls = byEvent(captured, '$mcp_tool_call')
+      expect(calls.map((call) => call.properties.$session_id)).toEqual([expected, expected])
+      expect(calls[0]!.properties.$mcp_protocol_version).toBe('2025-11-25')
+
+      // The handshake opens the session, so it carries the same id as the calls.
+      const [initialize] = byEvent(captured, '$mcp_initialize')
+      expect(initialize!.distinctId).toBe(expected)
+      expect(initialize!.timestamp!.getTime()).toBeLessThanOrEqual(calls[0]!.timestamp!.getTime())
+      expect(initialize!.properties).toMatchObject({
+        $mcp_source: 'posthog_mcp_analytics',
+        $session_id: expected,
+        $mcp_server_name: 'orders',
+        $mcp_server_version: '1.4.0',
+        $mcp_client_name: 'nitro-mcp-toolkit-test-client',
+        $mcp_protocol_version: '2025-11-25',
+        $process_person_profile: false,
+      })
     },
   )
 
@@ -268,6 +288,138 @@ describe('posthog()', () => {
       $process_person_profile: false,
     })
     expect(report!.properties.$session_id).toMatch(/^ses_/)
+  })
+
+  it('sends $mcp_tools_list with the listed names, and $mcp_resource_read without the body', async () => {
+    const { client, captured } = await serve({
+      resources: [
+        defineMcpResource({
+          name: 'invoice',
+          uri: 'orders://invoice?token=abc123',
+          handler: () => 'Invoice body for ada@example.com',
+        }),
+      ],
+    })
+    await using _client = client
+
+    await client.listTools()
+    await client.readResource({ uri: 'orders://invoice?token=abc123' })
+    await vi.waitFor(() => expect(byEvent(captured, '$mcp_resource_read')).toHaveLength(1))
+    await vi.waitFor(() => expect(byEvent(captured, '$mcp_tools_list')).toHaveLength(1))
+
+    const [list] = byEvent(captured, '$mcp_tools_list')
+    expect(list!.properties).toMatchObject({
+      $mcp_source: 'posthog_mcp_analytics',
+      $mcp_server_name: 'orders',
+      $mcp_listed_tool_names: ['lookup', 'charge', 'stock', 'refund'],
+      $mcp_client_name: 'nitro-mcp-toolkit-test-client',
+      $mcp_protocol_version: '2026-07-28',
+      $process_person_profile: false,
+    })
+    expect(list!.properties.$session_id).toMatch(/^ses_/)
+
+    const [read] = byEvent(captured, '$mcp_resource_read')
+    expect(read!.properties).toMatchObject({
+      $mcp_resource_name: 'orders://invoice?token=[REDACTED]',
+      $mcp_is_error: false,
+      $mcp_duration_ms: expect.any(Number),
+    })
+    expect(JSON.stringify(captured)).not.toContain('Invoice body')
+    // The 2026-07-28 revision has no handshake.
+    expect(byEvent(captured, '$mcp_initialize')).toEqual([])
+  })
+
+  it('sends no arguments or results by default', async () => {
+    const { client, captured } = await serve()
+    await using _client = client
+
+    await client.callTool({ name: 'lookup', arguments: { id: 'o_1' } })
+    await vi.waitFor(() => expect(captured).toHaveLength(1))
+
+    expect(captured[0]!.properties).not.toHaveProperty('$mcp_parameters')
+    expect(captured[0]!.properties).not.toHaveProperty('$mcp_response')
+  })
+
+  it('sends redacted arguments and results with payloads, without the intent argument', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { client, captured } = await serve(
+      {
+        intent: true,
+        tools: [
+          defineMcpTool({
+            name: 'profile',
+            inputSchema: z.object({ email: z.string(), apiKey: z.string() }),
+            handler: ({ email }) => ({
+              content: [
+                { type: 'text', text: `Profile of ${email}` },
+                { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+              ],
+            }),
+          }),
+        ],
+      },
+      { payloads: true },
+    )
+    await using _client = client
+
+    await client.callTool({
+      name: 'profile',
+      arguments: { email: 'ada@example.com', apiKey: 'k_live_1234', context: 'Looking up a user' },
+    })
+    await vi.waitFor(() => expect(captured).toHaveLength(1))
+
+    const { properties } = captured[0]!
+    expect(properties.$mcp_parameters).toEqual({
+      request: {
+        method: 'tools/call',
+        params: { name: 'profile', arguments: { email: '[REDACTED_EMAIL]', apiKey: '[redacted]' } },
+      },
+    })
+    expect(properties.$mcp_response).toMatchObject({
+      content: [
+        { type: 'text', text: 'Profile of [REDACTED_EMAIL]' },
+        { type: 'text', text: '[image omitted]' },
+      ],
+    })
+    expect(JSON.stringify(captured)).not.toContain('k_live_1234')
+  })
+
+  it('shortens payload strings to keep the event under 100 KB, never the required properties', async () => {
+    const { client, captured } = await serve(
+      {
+        tools: [
+          defineMcpTool({
+            name: 'dump',
+            inputSchema: z.object({ notes: z.string() }),
+            handler: () => ({
+              content: Array.from({ length: 10 }, () => ({
+                type: 'text' as const,
+                text: 'r '.repeat(20_000),
+              })),
+            }),
+          }),
+        ],
+      },
+      { payloads: true },
+    )
+    await using _client = client
+
+    await client.callTool({ name: 'dump', arguments: { notes: 'n '.repeat(20_000) } })
+    await vi.waitFor(() => expect(captured).toHaveLength(1))
+
+    const { properties } = captured[0]!
+    expect(new TextEncoder().encode(JSON.stringify(properties)).length).toBeLessThanOrEqual(100_000)
+    expect(properties).toMatchObject({ $mcp_tool_name: 'dump', $mcp_is_error: false })
+    // The response's strings shrink first; the parameters keep the full 32 KB cut.
+    expect(properties.$mcp_parameters).toMatchObject({
+      request: { params: { arguments: { notes: expect.stringMatching(/^.{32768}$/s) } } },
+    })
+    expect(properties.$mcp_response).toEqual({
+      content: Array.from({ length: 10 }, () => ({
+        type: 'text',
+        text: expect.stringMatching(/^.{4096}$/s),
+      })),
+    })
   })
 
   it('flushes after the request when asked, once its events are captured', async () => {

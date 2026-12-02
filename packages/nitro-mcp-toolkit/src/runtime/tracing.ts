@@ -1,6 +1,6 @@
 import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
 import { rejection } from './observe.ts'
-import { onClose } from './stream.ts'
+import { readMessages } from './stream.ts'
 import type { H3Event } from 'h3'
 import type { McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
 
@@ -417,50 +417,11 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
     }
     for (const message of trace.messages)
       if (message.id === undefined) finish(trace, message, undefined, status, false)
-
-    const type = response.headers.get('content-type') ?? ''
-    if (response.body && type.includes('text/event-stream')) {
-      const decoder = new TextDecoder()
-      let buffer = ''
-      const read = (chunk: Uint8Array) => {
-        buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n')
-        let end: number
-        while ((end = buffer.indexOf('\n\n')) !== -1) {
-          const data = buffer
-            .slice(0, end)
-            .split('\n')
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.slice(line[5] === ' ' ? 6 : 5))
-            .join('\n')
-          buffer = buffer.slice(end + 2)
-          if (data) answered(trace, parseJson(data), status)
-        }
-      }
-      return new Response(
-        onClose(
-          response.body,
-          (cancelled) => guard(() => finishAll(trace, status, cancelled)),
-          (chunk) => guard(() => read(chunk)),
-        ),
-        { status, statusText: response.statusText, headers: response.headers },
-      )
-    }
-    if (response.body && type.includes('json')) {
-      response
-        .clone()
-        .json()
-        .then(
-          (body: unknown) => {
-            for (const value of Array.isArray(body) ? body : [body]) answered(trace, value, status)
-          },
-          () => undefined,
-        )
-        .then(() => finishAll(trace, status, false))
-        .catch(report)
-      return response
-    }
-    finishAll(trace, status, false)
-    return response
+    return readMessages(
+      response,
+      (value) => guard(() => answered(trace, value, status)),
+      (cancelled) => guard(() => finishAll(trace, status, cancelled)),
+    )
   }
 
   async function begin(
@@ -568,15 +529,6 @@ function guard<T>(run: () => T): T | undefined {
     return run()
   } catch (error) {
     report(error)
-    return undefined
-  }
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    // An event that is not JSON-RPC, such as a keep-alive comment's payload.
     return undefined
   }
 }

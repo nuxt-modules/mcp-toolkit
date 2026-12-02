@@ -3,6 +3,7 @@ import { scrub } from './scrub.ts'
 import type { H3Event } from 'h3'
 import type {
   McpFeedbackReport,
+  McpMessage,
   McpObserver,
   McpOperationEnd,
   McpOperationInfo,
@@ -59,6 +60,15 @@ export interface McpPostHogOptions {
    */
   flush?: boolean
   /**
+   * Send each tool call's arguments as `$mcp_parameters` and its result as
+   * `$mcp_response`. Credential keys, credentials and personal data in strings,
+   * and media are redacted, and each event is kept under 100 KB. Resource
+   * bodies are never sent.
+   *
+   * @default false
+   */
+  payloads?: boolean
+  /**
    * The feedback tool's name, whose calls are sent as `$mcp_feedback` rather
    * than as tool calls. Match `feedback({ name })`.
    *
@@ -98,6 +108,113 @@ const HTTP_ERRORS = new Map([
   [504, 'timeout'],
   [429, 'rate_limited'],
 ])
+
+const CLIENT_INFO_META = 'io.modelcontextprotocol/clientInfo'
+const PROTOCOL_VERSION_META = 'io.modelcontextprotocol/protocolVersion'
+
+// PostHog's payload limits.
+const MAX_PAYLOAD_STRING = 32_768
+const MAX_PAYLOAD_ENTRIES = 100
+const MAX_PAYLOAD_DEPTH = 10
+const MAX_EVENT_BYTES = 100_000
+const MIN_BASE64_LENGTH = 10_240
+const BASE64 = /^[\w+/-]+={0,2}$/
+// Credential keys, compared without case or separators.
+const CREDENTIAL_KEYS = new Set([
+  'authorization',
+  'cookie',
+  'setcookie',
+  'xapikey',
+  'token',
+  'password',
+  'secret',
+  'apikey',
+  'apitoken',
+  'accesstoken',
+  'refreshtoken',
+  'clientsecret',
+  'privatekey',
+])
+
+function isRecord(value: unknown): value is Properties {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+/** A payload with PostHog's redaction applied, its strings cut to `maxString`. */
+function redactPayload(value: unknown, maxString: number, depth = 0): unknown {
+  if (typeof value === 'string') {
+    if (value.length >= MIN_BASE64_LENGTH && BASE64.test(value)) return '[binary omitted]'
+    return cut(scrub(value), maxString)
+  }
+  if (typeof value !== 'object' || value === null) return value
+  if (depth >= MAX_PAYLOAD_DEPTH) return '[truncated]'
+  if (Array.isArray(value))
+    return value
+      .slice(0, MAX_PAYLOAD_ENTRIES)
+      .map((entry) => redactPayload(entry, maxString, depth + 1))
+  const record: Properties = { ...value }
+  if (record.type === 'image' || record.type === 'audio')
+    return { type: 'text', text: `[${record.type} omitted]` }
+  if (record.type === 'resource' && isRecord(record.resource) && 'blob' in record.resource)
+    return { type: 'text', text: '[resource blob omitted]' }
+  return Object.fromEntries(
+    Object.entries(record)
+      .slice(0, MAX_PAYLOAD_ENTRIES)
+      .map(([key, entry]) => [
+        key,
+        CREDENTIAL_KEYS.has(key.toLowerCase().replace(/[\s_-]/g, ''))
+          ? '[redacted]'
+          : redactPayload(entry, maxString, depth + 1),
+      ]),
+  )
+}
+
+function bytes(properties: Properties): number {
+  return new TextEncoder().encode(JSON.stringify(properties)).length
+}
+
+// Shorter strings in the response first, then in the parameters, then neither.
+const PAYLOAD_BUDGETS: [parameters: number | undefined, response: number | undefined][] = [
+  [MAX_PAYLOAD_STRING, MAX_PAYLOAD_STRING],
+  [MAX_PAYLOAD_STRING, 4096],
+  [MAX_PAYLOAD_STRING, 256],
+  [4096, 256],
+  [256, 256],
+  [256, undefined],
+]
+
+/** `properties` with the call's redacted arguments and result, under PostHog's event size limit. */
+function withPayloads(
+  properties: Properties,
+  name: string,
+  args: unknown,
+  result: unknown,
+): Properties {
+  for (const [parameters, response] of PAYLOAD_BUDGETS) {
+    const candidate = {
+      ...properties,
+      ...(parameters === undefined
+        ? {}
+        : {
+            $mcp_parameters: {
+              request: {
+                method: 'tools/call',
+                params: { name, arguments: redactPayload(args ?? {}, parameters) },
+              },
+            },
+          }),
+      ...(response === undefined || result === undefined
+        ? {}
+        : { $mcp_response: redactPayload(result, response) }),
+    }
+    if (bytes(candidate) <= MAX_EVENT_BYTES) return candidate
+  }
+  return properties
+}
 
 function cut(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value
@@ -161,7 +278,9 @@ async function hashed(sessionId: string): Promise<string> {
  * through the `posthog-node` client your app already created. Events follow
  * PostHog's MCP event schema, so they fill the MCP Analytics dashboards.
  *
- * Arguments and results are never sent. Agent intent, error messages and
+ * Sends `$mcp_tool_call`, `$exception`, `$mcp_feedback`, `$mcp_resource_read`,
+ * `$mcp_tools_list` and, on 2025 revisions, `$mcp_initialize`. Arguments and
+ * results are sent only with `payloads`. Agent intent, error messages and
  * feedback text are scrubbed of credentials and personal data first.
  *
  * @example
@@ -175,7 +294,7 @@ async function hashed(sessionId: string): Promise<string> {
  * ```
  */
 export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {}): McpObserver {
-  const { identify, serverBuild, exceptions = true, flush = false } = options
+  const { identify, serverBuild, exceptions = true, flush = false, payloads = false } = options
   const feedbackTool = options.feedbackTool ?? 'send-feedback'
   const requests = new WeakMap<H3Event, McpRequestInfo>()
   const sessions = new WeakMap<H3Event, string>()
@@ -246,29 +365,32 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...who.person,
     }
 
+    const properties: Properties = {
+      ...shared,
+      $mcp_resource_name: cut(name, MAX_NAME),
+      ...present(
+        '$mcp_tool_description',
+        operation.description && cut(operation.description, MAX_TEXT),
+      ),
+      ...present('$mcp_tool_category', operation.group),
+      $mcp_is_error: failed,
+      $mcp_duration_ms: Math.round(end.durationMs),
+      ...(operation.intent
+        ? { $mcp_intent: operation.intent, $mcp_intent_source: 'context_parameter' }
+        : {}),
+      ...(failed ? { $mcp_error_type: errorType(end) } : {}),
+      ...present('$mcp_error_message', message && cut(scrub(message), MAX_TEXT)),
+      ...present('$mcp_error_status', status),
+      ...who.set,
+    }
     client.capture({
       distinctId: who.distinctId,
       event: '$mcp_tool_call',
       timestamp: startedAt,
       ...(who.groups ? { groups: who.groups } : {}),
-      properties: {
-        ...shared,
-        $mcp_resource_name: cut(name, MAX_NAME),
-        ...present(
-          '$mcp_tool_description',
-          operation.description && cut(operation.description, MAX_TEXT),
-        ),
-        ...present('$mcp_tool_category', operation.group),
-        $mcp_is_error: failed,
-        $mcp_duration_ms: Math.round(end.durationMs),
-        ...(operation.intent
-          ? { $mcp_intent: operation.intent, $mcp_intent_source: 'context_parameter' }
-          : {}),
-        ...(failed ? { $mcp_error_type: errorType(end) } : {}),
-        ...present('$mcp_error_message', message && cut(scrub(message), MAX_TEXT)),
-        ...present('$mcp_error_status', status),
-        ...who.set,
-      },
+      properties: payloads
+        ? withPayloads(properties, name, operation.arguments, end.result)
+        : properties,
     })
 
     if (exceptions && end.outcome === 'error' && client.captureException)
@@ -276,6 +398,76 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         distinctId: who.distinctId,
         properties: shared,
       })
+  }
+
+  async function resourceRead(operation: McpOperationInfo, end: McpOperationEnd, startedAt: Date) {
+    const { event } = operation
+    const who = await attribution(event, operation.sessionId)
+    const failed = end.outcome !== 'success'
+    const message = failed ? errorMessage(end) : undefined
+    client.capture({
+      distinctId: who.distinctId,
+      event: '$mcp_resource_read',
+      timestamp: startedAt,
+      ...(who.groups ? { groups: who.groups } : {}),
+      properties: {
+        ...serverProperties(event, undefined),
+        ...clientProperties(operation.client),
+        ...present('$mcp_protocol_version', operation.protocolVersion),
+        $session_id: who.sessionId,
+        $mcp_resource_name: cut(scrub(operation.uri ?? operation.name), MAX_TEXT),
+        $mcp_is_error: failed,
+        $mcp_duration_ms: Math.round(end.durationMs),
+        ...(failed ? { $mcp_error_type: errorType(end) } : {}),
+        ...present('$mcp_error_message', message && cut(scrub(message), MAX_TEXT)),
+        ...who.person,
+        ...who.set,
+      },
+    })
+  }
+
+  // `initialize` and list requests reach no definition, so they come from the
+  // answered JSON-RPC messages instead.
+  async function answered(message: McpMessage, name: string) {
+    // Before any await: the request started `durationMs` before it was answered.
+    const startedAt = new Date(Date.now() - message.durationMs)
+    const { event, params } = message
+    const meta = isRecord(params?._meta) ? params._meta : undefined
+    const initialize = message.method === 'initialize'
+    const info = initialize ? params?.clientInfo : meta?.[CLIENT_INFO_META]
+    const result = isRecord(message.result) ? message.result : undefined
+    const version = initialize
+      ? (text(result?.protocolVersion) ?? text(params?.protocolVersion))
+      : (text(meta?.[PROTOCOL_VERSION_META]) ?? text(event.req.headers.get('mcp-protocol-version')))
+    const who = await attribution(event, message.sessionId)
+    const tools = Array.isArray(result?.tools) ? result.tools : []
+    client.capture({
+      distinctId: who.distinctId,
+      event: name,
+      timestamp: startedAt,
+      ...(who.groups ? { groups: who.groups } : {}),
+      properties: {
+        ...serverProperties(event, undefined),
+        ...clientProperties(
+          isRecord(info) && typeof info.name === 'string'
+            ? { name: info.name, version: text(info.version) }
+            : undefined,
+        ),
+        ...present('$mcp_protocol_version', version),
+        $session_id: who.sessionId,
+        $mcp_duration_ms: Math.round(message.durationMs),
+        ...(initialize
+          ? {}
+          : {
+              $mcp_listed_tool_names: tools
+                .map((tool: unknown) => (isRecord(tool) ? text(tool.name) : undefined))
+                .filter((tool) => tool !== undefined)
+                .map((tool) => cut(tool, MAX_NAME)),
+            }),
+        ...who.person,
+        ...who.set,
+      },
+    })
   }
 
   async function feedback(report: McpFeedbackReport, event: H3Event) {
@@ -329,7 +521,24 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         },
       }
     },
+    message(message) {
+      if (message.error) return
+      const name =
+        message.method === 'initialize'
+          ? '$mcp_initialize'
+          : message.method === 'tools/list'
+            ? '$mcp_tools_list'
+            : undefined
+      if (name) void track(message.event, answered(message, name))
+    },
     operation(operation) {
+      if (operation.method === 'resources/read') {
+        const startedAt = new Date()
+        return {
+          end: (end) =>
+            track(operation.event, resourceRead(operation, end, startedAt)).then(() => undefined),
+        }
+      }
       if (operation.method !== 'tools/call' || operation.name === feedbackTool) return
       const startedAt = new Date()
       return {

@@ -13,6 +13,7 @@ import { createMcpTestClient } from '../src/testing/index.ts'
 import type {
   McpAuthDecision,
   McpHandlerOptions,
+  McpMessage,
   McpOperationEnd,
   McpOperationInfo,
   McpRequestEnd,
@@ -381,6 +382,63 @@ describe('observers', () => {
     void response.then((result) => result.body?.cancel()).catch(() => {})
     await expect.poll(() => operations.at(-1)?.end.outcome).toBe('cancelled')
     await expect.poll(() => requests.length).toBe(1)
+  })
+
+  it('reports each answered JSON-RPC message, with its legacy session, and none refused at the door', async () => {
+    const messages: McpMessage[] = []
+    const handler = serve({
+      session: true,
+      tools: [defineMcpTool({ name: 'echo', handler: () => 'ok' })],
+      observers: [defineMcpObserver({ name: 'messages', message: (m) => void messages.push(m) })],
+    })
+    const client = await createMcpTestClient(handler, {
+      era: 'legacy',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    await using _client = client
+    await client.listTools()
+    await handler.fetch(ping('wrong-token'))
+
+    expect(messages.map((m) => m.method)).toEqual([
+      'initialize',
+      'notifications/initialized',
+      'tools/list',
+    ])
+    const [initialize, initialized, list] = messages
+    // `initialize` opens the session, so only the response carries its id.
+    expect(initialize!.sessionId).toMatch(/\S/)
+    expect(list!.sessionId).toBe(initialize!.sessionId)
+    expect(initialize!.params).toMatchObject({
+      clientInfo: { name: 'nitro-mcp-toolkit-test-client' },
+    })
+    expect(initialized).not.toHaveProperty('id')
+    expect(list!.result).toMatchObject({ tools: [{ name: 'echo' }] })
+    expect(list!.status).toBe(200)
+  })
+
+  it('reports a JSON-RPC error answer as error, without a result', async () => {
+    const messages: McpMessage[] = []
+    const handler = serve({
+      observers: [defineMcpObserver({ name: 'messages', message: (m) => void messages.push(m) })],
+    })
+    // An event-stream answer is reported as the client reads it.
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-11-25',
+          authorization: `Bearer ${TOKEN}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'no/such-method' }),
+      }),
+    )
+    await response.text()
+
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ method: 'no/such-method', id: 7, error: { code: -32601 } })
+    expect(messages[0]).not.toHaveProperty('result')
   })
 
   it('runs the handler inside every observer scope, outermost first', async () => {

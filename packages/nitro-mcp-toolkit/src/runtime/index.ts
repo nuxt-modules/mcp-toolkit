@@ -45,6 +45,7 @@ export type {
   McpAuthDecision,
   McpFeedback,
   McpFeedbackReport,
+  McpMessage,
   McpObserver,
   McpOperationEnd,
   McpOperationInfo,
