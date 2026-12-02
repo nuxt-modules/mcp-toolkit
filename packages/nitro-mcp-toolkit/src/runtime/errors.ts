@@ -132,7 +132,7 @@ export const mcpConfigErrorCatalog = {
   'mcp.INVALID_ROUTE': 'Set `route` to a path such as `/mcp`, or leave it out to use `/mcp`.',
   'mcp.ROUTE_CONFLICT': 'Give each `mcp()` its own `route`.',
   'mcp.DUPLICATE_SERVER_FILE':
-    'Keep one `index` and one `plugins` file per definitions directory, and delete the others.',
+    'Keep one `index` and one `extensions` file per definitions directory, and delete the others.',
   'mcp.SERVERS_NOT_GENERATED':
     'Add `mcp()` to your Nitro modules, or import `createMcpHandler` from `nitro-mcp-toolkit` and mount it yourself.',
   'mcp.INVALID_SERVER_CONFIG':

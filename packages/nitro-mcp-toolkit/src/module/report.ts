@@ -3,7 +3,7 @@ import { glob } from 'tinyglobby'
 import {
   DEFINITION_DIRS,
   discoverDefinitions,
-  discoverPlugins,
+  discoverExtensions,
   discoverServerConfig,
 } from './discover.ts'
 import type { DiscoveredDefinition } from './discover.ts'
@@ -66,7 +66,7 @@ export function reportDefinitions(
   nitro.hooks.hook('compiled', async () => {
     const [definitions, plugins, config, misnamed] = await Promise.all([
       discoverDefinitions(dir, include),
-      discoverPlugins(dir),
+      discoverExtensions(dir),
       discoverServerConfig(dir),
       Promise.all(
         dir.map(async (root) => (await nearMisses(root)).map((found) => ({ ...found, root }))),

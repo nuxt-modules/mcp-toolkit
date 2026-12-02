@@ -1,7 +1,7 @@
 import { configError } from '../runtime/errors.ts'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'pathe'
-import { discoverDefinitions, discoverPlugins, discoverServerConfig } from './discover.ts'
+import { discoverDefinitions, discoverExtensions, discoverServerConfig } from './discover.ts'
 import { resolveModuleOptions } from './options.ts'
 import { reportDefinitions } from './report.ts'
 import { serverNameFromPackage } from './naming.ts'
@@ -152,10 +152,14 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
 
       nitro.options.virtual[registryId] = async () =>
         renderRegistry(await discoverDefinitions(definitionsDir, include))
-      // Async like the registry: a plugins file written after setup is picked
+      // Async like the registry: an extensions file written after setup is picked
       // up by the rebuild the watcher triggers, rather than needing a restart.
       nitro.options.virtual[handlerId] = async () => {
-        const pluginsPath = oneRootFile(route, 'plugins', await discoverPlugins(definitionsDir))
+        const pluginsPath = oneRootFile(
+          route,
+          'extensions',
+          await discoverExtensions(definitionsDir),
+        )
         const configPath = oneRootFile(route, 'index', await discoverServerConfig(definitionsDir))
         // Read at render time, after every module has run: evlog's sets `runtimeConfig.evlog`.
         const observeEvlog =

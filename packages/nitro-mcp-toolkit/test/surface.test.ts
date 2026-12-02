@@ -21,6 +21,7 @@ describe('public exports', () => {
         "defineMcpAuth",
         "defineMcpEngine",
         "defineMcpExtension",
+        "defineMcpExtensions",
         "defineMcpObserver",
         "defineMcpPlugins",
         "defineMcpPrompt",

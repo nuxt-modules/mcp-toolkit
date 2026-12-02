@@ -115,7 +115,7 @@ Pass multiple directories in priority order to share definitions across applicat
 mcp({ dir: ['server/mcp', 'layers/base/server/mcp'] })
 ```
 
-The first directory containing a relative file wins: `server/mcp/tools/greet.ts` overrides `layers/base/server/mcp/tools/greet.ts`. Other definitions are inherited. Every directory is watched in development. Plugins come from the first directory containing a `plugins.*` file; multiple plugins files in that directory remain an error.
+The first directory containing a relative file wins: `server/mcp/tools/greet.ts` overrides `layers/base/server/mcp/tools/greet.ts`. Other definitions are inherited. Every directory is watched in development. Extensions come from the first directory containing an `extensions.*` file (or `plugins.*`, its former name); more than one in that directory remains an error.
 
 Framework integrations can add generated modules alongside discovered files:
 
@@ -131,7 +131,7 @@ mcp({
 })
 ```
 
-Each tool, resource, or prompt module defaults to one definition. A plugins module defaults to a `defineMcpPlugins(...)` array, appended after the discovered plugins; like `plugins.ts`, it needs the default h3-mcp engine. Module specifiers are imported as written, so Nitro virtual modules work too. Included definitions are additive; duplicate names still fail validation. Generated definitions can name themselves, or take their name and title from the module basename.
+Each tool, resource, or prompt module defaults to one definition. A plugins module defaults to a `defineMcpExtensions(...)` array, appended after the discovered extensions file; like `extensions.ts`, its h3-mcp plugins need the default engine. Module specifiers are imported as written, so Nitro virtual modules work too. Included definitions are additive; duplicate names still fail validation. Generated definitions can name themselves, or take their name and title from the module basename.
 
 Use `dir: []` for a server composed entirely of included modules.
 
@@ -163,15 +163,15 @@ Declared `group`, non-empty `tags`, and non-empty `scopes` take precedence over 
 ### Plugins
 
 > [!WARNING]
-> Extensions are experimental. `defineMcpExtension`, `McpExtension`, `McpExtensionPlugin`, `defineMcpPlugins`, `plugins.ts` and `{ extensionPlugins }` may change in any release, including after 1.0.
+> Extensions are experimental. `defineMcpExtension`, `McpExtension`, `McpExtensionPlugin`, `defineMcpExtensions`, `extensions.ts` and `{ extensionPlugins }` may change in any release, including after 1.0.
 
-`server/mcp/plugins.ts`, beside the three directories, installs protocol extensions on that endpoint. Extensions built with `defineMcpExtension`, such as `mcpTasks()` (SEP-2663 tasks), run on every [engine](#engines); [h3-mcp](https://mcp.h3.dev) plugins such as `mcpUi()` run on the default engine only. Its default export is the array:
+`server/mcp/extensions.ts`, beside the three directories, installs protocol extensions on that endpoint. Extensions built with `defineMcpExtension`, such as `mcpTasks()` (SEP-2663 tasks), run on every [engine](#engines); [h3-mcp](https://mcp.h3.dev) plugins such as `mcpUi()` run on the default engine only. Its default export is the array:
 
 ```ts
-// server/mcp/plugins.ts
-import { defineMcpPlugins, mcpTasks } from 'nitro-mcp-toolkit'
+// server/mcp/extensions.ts
+import { defineMcpExtensions, mcpTasks } from 'nitro-mcp-toolkit'
 
-export default defineMcpPlugins([mcpTasks({ max: 100 })])
+export default defineMcpExtensions([mcpTasks({ max: 100 })])
 ```
 
 The helper only returns what it is given, but it is what checks the file: the generated handler is its only importer, and generated code is not typechecked with the app, so a misspelled `id` or hook would otherwise surface as a runtime failure.
@@ -603,7 +603,7 @@ export default createMcpHandler({ name: 'my-server', version: '1.0.0', tools: [g
 
 Handwritten definitions name themselves, since no filename is there to do it.
 
-The handler also exposes a web-standard `fetch`, so it mounts anywhere else too — `new H3().all('/mcp', handler)`, or straight onto any fetch-native runtime. Pass `{ extensionPlugins }` (`McpHandlerSetup`) as the second argument to install [h3-mcp](https://mcp.h3.dev) extensions such as tasks or MCP Apps, or `{ engine, plugins }` to serve with another [engine](#engines). Like `plugins.ts`, this is experimental.
+The handler also exposes a web-standard `fetch`, so it mounts anywhere else too — `new H3().all('/mcp', handler)`, or straight onto any fetch-native runtime. Pass `{ extensionPlugins }` (`McpHandlerSetup`) as the second argument to install [h3-mcp](https://mcp.h3.dev) extensions such as tasks or MCP Apps, or `{ engine, plugins }` to serve with another [engine](#engines). Like `extensions.ts`, this is experimental.
 
 Framework adapters can pass request context by reference with `handler.fetch(request, context)`:
 

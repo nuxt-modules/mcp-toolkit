@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, normalize } from 'pathe'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { DEFINITION_DIRS, discoverDefinitions, discoverPlugins } from '../src/module/discover.ts'
+import { DEFINITION_DIRS, discoverDefinitions, discoverExtensions } from '../src/module/discover.ts'
 import { identityFromFilename, serverNameFromPackage } from '../src/module/naming.ts'
 
 // Normalized, so the expectations below read the same on Windows as what the
@@ -51,8 +51,9 @@ describe('directory overlays', () => {
         await mkdir(join(layer, kind, 'nested'), { recursive: true })
         await writeFile(join(layer, kind, 'nested/shared.ts'), 'export default {}')
       }
-      await writeFile(join(layer, 'plugins.ts'), 'export default []')
     }
+    await writeFile(join(app, 'extensions.ts'), 'export default []')
+    await writeFile(join(base, 'plugins.ts'), 'export default []')
     await writeFile(join(base, 'tools/inherited.ts'), 'export default {}')
   })
 
@@ -115,19 +116,19 @@ describe('directory overlays', () => {
     ])
   })
 
-  it('uses the first directory containing plugins and inherits when it has none', async () => {
-    await expect(discoverPlugins([app, base])).resolves.toEqual([join(app, 'plugins.ts')])
-    await expect(discoverPlugins([join(root, 'missing'), base])).resolves.toEqual([
+  it('uses the first directory containing extensions and inherits when it has none', async () => {
+    await expect(discoverExtensions([app, base])).resolves.toEqual([join(app, 'extensions.ts')])
+    await expect(discoverExtensions([join(root, 'missing'), base])).resolves.toEqual([
       join(base, 'plugins.ts'),
     ])
-    await expect(discoverPlugins([])).resolves.toEqual([])
+    await expect(discoverExtensions([])).resolves.toEqual([])
   })
 
-  it('reports all plugins in the selected layer so ambiguity is still rejected', async () => {
+  it('reports all extensions files in the selected layer so ambiguity is still rejected', async () => {
     await mkdir(join(root, 'ambiguous'))
     await writeFile(join(root, 'ambiguous/plugins.ts'), 'export default []')
     await writeFile(join(root, 'ambiguous/plugins.mjs'), 'export default []')
-    await expect(discoverPlugins([join(root, 'ambiguous'), base])).resolves.toEqual([
+    await expect(discoverExtensions([join(root, 'ambiguous'), base])).resolves.toEqual([
       join(root, 'ambiguous/plugins.mjs'),
       join(root, 'ambiguous/plugins.ts'),
     ])
