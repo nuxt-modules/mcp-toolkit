@@ -99,6 +99,19 @@ describe('evlog()', () => {
     expect(event).not.toHaveProperty('gen_ai.tool.call.arguments')
   })
 
+  it('records the agent intent on the wide event', async () => {
+    const { client, operationEvent } = await standalone({ tools: [lookup], intent: true })
+    await using _client = client
+
+    await client.callTool({
+      name: 'lookup',
+      arguments: { user: 'ada', password: 'p', note: 'n', context: 'Checking an account' },
+    })
+
+    await expect.poll(operationEvent).toBeDefined()
+    expect(operationEvent()).toMatchObject({ mcp: { tool: { intent: 'Checking an account' } } })
+  })
+
   it('keeps the level of a tool that returns isError, and sets no error fields', async () => {
     const { client, operationEvent } = await standalone({ tools: [soft] })
     await using _client = client

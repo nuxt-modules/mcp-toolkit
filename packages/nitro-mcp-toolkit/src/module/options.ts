@@ -61,6 +61,16 @@ export interface McpServerOptions {
    */
   tracing?: false | { route?: string; captureArguments?: boolean; captureResult?: boolean }
   /**
+   * Ask agents why they call each tool, through an optional `context`
+   * argument observers read as `intent`.
+   *
+   * @example
+   * ```ts
+   * mcp({ intent: true })
+   * ```
+   */
+  intent?: boolean | { description?: string }
+  /**
    * Require a bearer token or API key on every request — the
    * JSON-serializable subset of `AuthOptions`: a static `tokens` list, no
    * `validate` callback. Use an auth module for dynamic verification.
