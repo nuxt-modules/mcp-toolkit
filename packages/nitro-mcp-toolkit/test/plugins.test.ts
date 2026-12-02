@@ -143,13 +143,15 @@ describe('the generated handler', () => {
       import plugins from "/app/server/mcp/extensions.ts"
       import { prompts, resources, tools } from "#mcp/mcp/registry"
 
-      export default createMcpHandler({
+      const handler = createMcpHandler({
         name: "app",
         observers: [mcpHooksObserver({ callHook: (name, ...args) => useNitroHooks().callHook(name, ...args) })],
         tools,
         resources,
         prompts,
       }, { extensionPlugins: plugins })
+
+      export default handler
       "
     `)
   })
@@ -184,13 +186,14 @@ describe('the generated handler', () => {
       '#mcp/mcp/registry',
       {},
       {
-        oauthId: '#mcp/mcp/oauth',
+        oauth: { resource: 'https://example.com/mcp', issuer: 'https://auth.example.com' },
         pluginsPath: '/app/server/mcp/extensions.ts',
       },
     )
 
-    expect(code).toContain(`import { oauth } from "#mcp/mcp/oauth"`)
-    expect(code).toContain('  oauth,')
+    expect(code).toContain(
+      '  oauth: {"resource":"https://example.com/mcp","issuer":"https://auth.example.com"},',
+    )
     expect(code).toContain('}, { extensionPlugins: plugins })')
   })
 })

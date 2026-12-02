@@ -16,9 +16,7 @@ export default defineNuxtConfig({
   mcp: {
     oauth: {
       resource: 'https://example.com/mcp',
-      authorizationServers: ['https://auth.example.com'],
-      jwt: { jwks: 'https://auth.example.com/.well-known/jwks.json' },
-      scopesSupported: ['profile:read'],
+      issuer: 'https://auth.example.com',
     },
   },
 })
@@ -26,7 +24,7 @@ export default defineNuxtConfig({
 
 The module mounts RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` for this resource. An authentication failure returns a 401 challenge pointing to that metadata.
 
-Verification checks the signature, issuer, resource audience, expiry, and a nonempty subject. Issuer defaults to `authorizationServers`; audience defaults to `resource`. An `authorizedParties` allowlist adds a client check and does not replace audience validation. `auth` and `oauth` cannot coexist on the same server.
+Verification checks the signature, issuer, resource audience, expiry, and a nonempty subject. Issuer must equal `issuer`; audience defaults to `resource`. The JWKS comes from the issuer's RFC 8414 or OpenID metadata (whose `issuer` must match) unless `jwt.jwks` pins it; several issuers need `jwt.jwks`. An `authorizedParties` allowlist adds a client check and does not replace audience validation. `auth` and `oauth` cannot coexist on the same server.
 
 These URLs are configuration, not credentials. Keep provider secrets in the authorization service. The toolkit does not issue access tokens.
 
@@ -51,7 +49,7 @@ export default defineMcpTool({
 })
 ```
 
-`scopesSupported` advertises available scopes; `scopes` requires every named scope on each invocation. Scope claims come from verified `scope` or `scp`. Checks also protect resource-template enumeration and resource/prompt completion callbacks.
+The endpoint advertises the union of its definitions' `scopes` in metadata and the 401 challenge; `extraScopes` on `oauth` adds to it and `oauth.scopes` replaces it. `handler.oauth.scopes` maps each advertised or declared scope to the names of the definitions requiring it, for consent pages. `scopes` on a definition requires every named scope on each invocation. Scope claims come from verified `scope` or `scp`. Checks also protect resource-template enumeration and resource/prompt completion callbacks.
 
 Scoped definitions still appear in the authenticated catalog. Protect an endpoint separately when its metadata is sensitive. Authentication and authorization run for the current request; application queries must also enforce ownership and tenant boundaries.
 
@@ -67,9 +65,7 @@ export default defineNuxtConfig({
         dir: 'mcp-admin',
         oauth: {
           resource: 'https://example.com/mcp/admin',
-          authorizationServers: ['https://auth.example.com'],
-          jwt: { jwks: 'https://auth.example.com/.well-known/jwks.json' },
-          scopesSupported: ['admin:read'],
+          issuer: 'https://auth.example.com',
         },
       },
     },
@@ -130,14 +126,14 @@ Connectors configure verification and discovery. Provider login and client regis
 [Enterprise-Managed Authorization](https://modelcontextprotocol.io/extensions/auth/enterprise-managed-authorization) needs no toolkit code. The client trades an IdP-issued ID-JAG for an access token at the authorization server, and the MCP endpoint verifies that access token as usual.
 
 - Pick an authorization server that accepts ID-JAGs: an Okta custom authorization server (`okta`), WorkOS with Cross App Access enabled (`workos`), or another provider through `jwt`. Clerk and Better Auth don't accept them.
-- Put the authorization server in `authorizationServers`, never the enterprise IdP.
+- Set `issuer` to the authorization server, never the enterprise IdP.
 - Keep `aud` bound to the MCP resource. Use Okta's `audience` only when its authorization server uses another identifier.
 
 Advertising the extension is optional. On the h3-mcp engine, an `extensions.ts` entry `{ id: 'io.modelcontextprotocol/enterprise-managed-authorization', settings: () => ({}) }` lists it under `capabilities.extensions` in `server/discover`. See [providers](https://mcp-toolkit.nuxt.dev/1.x/authentication/providers#enterprise-managed-authorization).
 
 ## Use a live verifier when needed
 
-Opaque tokens and runtime callbacks use `createMcpOAuth({ verify })` in a manually composed Nuxt route. The verifier must validate resource binding and populate verified claims when scopes or identity are needed. Mount the returned protected-resource metadata as well; manual route composition does not auto-mount it. See the [manual OAuth wiring example](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route).
+Opaque tokens and runtime callbacks use `oauth: { resource, issuer, verify }` in the server's `index.ts` or in a manually composed Nuxt route. The verifier must validate resource binding and populate verified claims when scopes or identity are needed. Mount the returned protected-resource metadata as well; manual route composition does not auto-mount it. See the [manual OAuth wiring example](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route).
 
 ## Verify the deployed flow
 

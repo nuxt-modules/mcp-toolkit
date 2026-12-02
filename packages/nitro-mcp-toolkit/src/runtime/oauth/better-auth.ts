@@ -1,8 +1,7 @@
 import { isAPIError } from 'better-auth/api'
 import { verifyBearerToken } from 'better-auth/oauth2'
 import { assertAbsoluteHttpUrl, normalizeResource } from '../oauth-url.ts'
-import { createMcpOAuth } from '../oauth.ts'
-import type { McpOAuth, McpOAuthOptions } from '../oauth.ts'
+import type { McpOAuthOptions, McpOAuthServiceToken } from '../oauth.ts'
 
 export interface BetterAuthOAuthOptions {
   resource: string
@@ -10,22 +9,32 @@ export interface BetterAuthOAuthOptions {
   issuer: string
   /** The provider's JWKS endpoint, including its auth base path. */
   jwks: string
-  scopesSupported?: string[]
+  /** Replaces the advertised scopes, which default to those the definitions declare. */
+  scopes?: string[]
+  /**
+   * Advertised beside the scopes the definitions declare.
+   *
+   * @default ['offline_access']
+   */
+  extraScopes?: string[]
+  /** Static bearer tokens for callers that cannot sign in. See `McpOAuthOptions.serviceTokens`. */
+  serviceTokens?: McpOAuthServiceToken[]
 }
 
 /** Better Auth OAuth provider JWT access tokens; session and proof-bound tokens are rejected. */
-export function betterAuth(options: BetterAuthOAuthOptions): McpOAuthOptions & McpOAuth {
+export function betterAuth(options: BetterAuthOAuthOptions): McpOAuthOptions {
   const resource = normalizeResource(options.resource)
   assertAbsoluteHttpUrl(options.issuer, '`betterAuth.issuer`')
   assertAbsoluteHttpUrl(options.jwks, '`betterAuth.jwks`', true)
 
   const { issuer, jwks } = options
 
-  const config: McpOAuthOptions = {
+  return {
     resource,
-    authorizationServers: [issuer],
-    authorizationServer: issuer,
-    ...(options.scopesSupported ? { scopesSupported: options.scopesSupported } : {}),
+    issuer,
+    ...(options.scopes ? { scopes: options.scopes } : {}),
+    extraScopes: options.extraScopes ?? ['offline_access'],
+    ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
     verify: async (token, event) => {
       delete event.context.oauth
 
@@ -59,6 +68,4 @@ export function betterAuth(options: BetterAuthOAuthOptions): McpOAuthOptions & M
       }
     },
   }
-
-  return Object.assign(config, createMcpOAuth(config))
 }

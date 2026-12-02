@@ -24,6 +24,7 @@ import type { StandardTypedV1 } from '../spec.ts'
 import type { McpLogLevel, McpRequestContext } from '../context.ts'
 import type { McpEngine } from '../engine.ts'
 import type { McpHandler, McpHandlerOptions } from '../handler.ts'
+import type { McpOAuth, McpOAuthOptions } from '../oauth.ts'
 import type { McpCatalogPrompt, McpCatalogResourceTemplate } from '../definition.ts'
 
 type JsonObject = Record<string, unknown>
@@ -520,6 +521,10 @@ export const sdkEngine: McpEngine<never> = {
  * export default createMcpHandler({ tools })
  * ```
  */
+export function createMcpHandler(
+  options: McpHandlerOptions & { oauth: McpOAuthOptions | McpOAuth },
+): McpHandler & { oauth: McpOAuth }
+export function createMcpHandler(options?: McpHandlerOptions): McpHandler
 export function createMcpHandler(options: McpHandlerOptions = {}): McpHandler {
   return serveWithEngine(sdkEngine, options)
 }

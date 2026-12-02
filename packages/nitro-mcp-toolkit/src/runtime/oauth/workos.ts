@@ -1,19 +1,25 @@
 import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
 import { assertAbsoluteHttpUrl } from '../oauth-url.ts'
-import { createMcpOAuth } from '../oauth.ts'
-import type { McpOAuth, McpOAuthSetup } from '../oauth.ts'
+import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
 
 export interface WorkOSOAuthOptions {
   /** The MCP URL configured as a Resource Indicator in WorkOS. */
   resource: string
   /** AuthKit issuer URL. Defaults to `WORKOS_AUTHKIT_ISSUER`. */
   issuer?: string
-  scopesSupported?: string[]
+  /** Replaces the advertised scopes, which default to those the definitions declare. */
+  scopes?: string[]
+  /** Advertised beside the scopes the definitions declare. */
+  extraScopes?: string[]
+  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
+  serviceTokens?: McpOAuthServiceToken[]
 }
 
 /** WorkOS Connect access tokens bound to this MCP resource. */
-export function workos(options: WorkOSOAuthOptions): McpOAuthSetup & McpOAuth {
+export function workos(
+  options: WorkOSOAuthOptions,
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'> {
   const value = options.issuer ?? envValue(['WORKOS_AUTHKIT_ISSUER'])
   if (!value) {
     throw configError(
@@ -22,15 +28,12 @@ export function workos(options: WorkOSOAuthOptions): McpOAuthSetup & McpOAuth {
     )
   }
   const issuer = assertAbsoluteHttpUrl(value, '`workos.issuer`').href.replace(/\/+$/, '')
-  const setup: McpOAuthSetup = {
+  return {
     resource: options.resource,
-    authorizationServers: [issuer],
-    jwt: {
-      jwks: `${issuer}/oauth2/jwks`,
-      issuer,
-    },
-    authorizationServer: issuer,
-    ...(options.scopesSupported ? { scopesSupported: options.scopesSupported } : {}),
+    issuer,
+    jwt: { jwks: `${issuer}/oauth2/jwks` },
+    ...(options.scopes ? { scopes: options.scopes } : {}),
+    ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
+    ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
   }
-  return Object.assign(setup, createMcpOAuth(setup))
 }

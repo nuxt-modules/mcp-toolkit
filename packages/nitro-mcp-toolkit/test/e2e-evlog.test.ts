@@ -42,7 +42,10 @@ describe('a built Nitro app with evlog and mcp({ evlog })', () => {
 
   afterAll(async () => {
     await nitro.close()
-    await rm(new URL('./fixtures/evlog/.output', import.meta.url), { recursive: true, force: true })
+    await rm(new URL('./fixtures/evlog/.output', import.meta.url), {
+      recursive: true,
+      force: true,
+    })
   })
 
   it.each([
@@ -54,7 +57,10 @@ describe('a built Nitro app with evlog and mcp({ evlog })', () => {
       const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
       await using client = await createMcpTestClient(handler, { url: `http://localhost${route}` })
 
-      const result = await client.callTool({ name: 'refund', arguments: { orderId: `o_${route}` } })
+      const result = await client.callTool({
+        name: 'refund',
+        arguments: { orderId: `o_${route}` },
+      })
       expect(result.isError).toBe(true)
 
       const read = async () => {

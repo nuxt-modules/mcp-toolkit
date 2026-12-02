@@ -18,7 +18,7 @@ function equal(actual: unknown, expected: unknown): void {
 export async function checkRuntime(): Promise<void> {
   const oauth = createMcpOAuth({
     resource: 'https://app.example/mcp',
-    authorizationServers: ['https://auth.example'],
+    issuer: ['https://auth.example'],
     verify: async (token, event) => {
       if (!['reader', 'outsider'].includes(token)) return false
       event.context.oauth = { sub: token, scope: 'account:read' }

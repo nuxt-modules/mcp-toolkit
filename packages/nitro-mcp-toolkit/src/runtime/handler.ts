@@ -11,6 +11,9 @@ import {
   authFailureDescriptions,
   authFailures,
   challengeScopes,
+  buildMcpOAuth,
+  isMcpOAuth,
+  oauthBuild,
   oauthChallenge,
 } from './oauth.ts'
 import { isNodeEvent, serveNodeEvent } from './node-event.ts'
@@ -29,7 +32,7 @@ import { isExtensionResult, isMcpExtension, servedExtensions } from './extension
 import type { McpExtension } from './extension.ts'
 import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 import type { McpAuthOptions } from './auth.ts'
-import type { McpOAuth, McpOAuthClaims } from './oauth.ts'
+import type { McpOAuth, McpOAuthClaims, McpOAuthOptions } from './oauth.ts'
 import type { McpNotifier } from './context.ts'
 import {
   catalogMark,
@@ -137,8 +140,11 @@ export interface McpHandlerOptions {
   limits?: false | McpLimitsOptions
   /** Bearer token or API key authentication. */
   auth?: false | McpAuthOptions
-  /** Prepared OAuth resource server, also used to serve discovery metadata. */
-  oauth?: McpOAuth
+  /**
+   * OAuth options, a provider adapter's result, or a server from `createMcpOAuth`.
+   * Unless `scopes` is set, it advertises the scopes the definitions declare.
+   */
+  oauth?: McpOAuthOptions | McpOAuth
   /** Runs after authentication for each request. A denied user receives HTTP 403. */
   authorize?: (
     identity: McpOAuthClaims & { sub: string },
@@ -371,6 +377,14 @@ export interface McpServerInfo {
  * ```
  */
 export function createMcpHandler<Plugins = PluginOptions>(
+  options: McpHandlerOptions & { oauth: McpOAuthOptions | McpOAuth },
+  setup?: McpHandlerSetup<Plugins>,
+): McpHandler & { oauth: McpOAuth }
+export function createMcpHandler<Plugins = PluginOptions>(
+  options?: McpHandlerOptions,
+  setup?: McpHandlerSetup<Plugins>,
+): McpHandler
+export function createMcpHandler<Plugins = PluginOptions>(
   options: McpHandlerOptions = {},
   setup?: McpHandlerSetup<Plugins>,
 ): McpHandler {
@@ -417,12 +431,20 @@ export function serveWithEngine<Plugins>(
     extensions = [],
     origin,
     auth: configuredAuth,
-    oauth,
+    oauth: configuredOAuth,
     authorize,
     observers: configuredObservers = [],
     tracing: tracingOptions,
     feedback,
   } = options
+  if (configuredOAuth !== undefined) assertMcpOAuth(configuredOAuth)
+  const declaring = [...tools, ...resources, ...prompts]
+  const oauth =
+    configuredOAuth === undefined
+      ? undefined
+      : isMcpOAuth(configuredOAuth)
+        ? configuredOAuth[oauthBuild](declaring)
+        : buildMcpOAuth(configuredOAuth, declaring)
   const configured = oauth?.auth ?? configuredAuth
   const tracing =
     tracingOptions === false
@@ -430,7 +452,6 @@ export function serveWithEngine<Plugins>(
       : createTracing(tracingOptions ?? {}, Boolean(configured && configured.enabled !== false))
   const observers = tracing ? [...configuredObservers, tracing.observer] : configuredObservers
 
-  if (oauth !== undefined) assertMcpOAuth(oauth)
   if (oauth !== undefined && configuredAuth !== undefined)
     throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
   if (authorize && !oauth)

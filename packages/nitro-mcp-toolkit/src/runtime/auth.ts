@@ -1,6 +1,7 @@
 import { configError } from './errors.ts'
 import type { H3Event } from 'h3/generic'
-import type { McpOAuth } from './oauth.ts'
+import { isMcpOAuth, oauthBuild } from './oauth.ts'
+import type { McpOAuth, McpOAuthOptions } from './oauth.ts'
 
 export type McpAuthScheme = 'bearer' | 'api-key'
 
@@ -26,17 +27,22 @@ export interface McpAuthOptions {
   resourceMetadataUrl?: string
 }
 
-export function assertMcpOAuth(oauth: McpOAuth): void {
+/** Accept OAuth options or a prepared resource server; refuse anything that would serve a public endpoint. */
+export function assertMcpOAuth(oauth: McpOAuthOptions | McpOAuth): void {
   if (
-    !oauth ||
-    typeof oauth.auth?.validate !== 'function' ||
-    oauth.auth.enabled === false ||
-    !oauth.auth.schemes?.includes('bearer') ||
-    typeof oauth.metadataHandler !== 'function'
+    typeof oauth !== 'object' ||
+    oauth === null ||
+    (isMcpOAuth(oauth)
+      ? typeof oauth[oauthBuild] !== 'function' ||
+        typeof oauth.auth?.validate !== 'function' ||
+        oauth.auth.enabled === false ||
+        !oauth.auth.schemes?.includes('bearer') ||
+        typeof oauth.metadataHandler !== 'function'
+      : typeof oauth.resource !== 'string')
   ) {
     throw configError(
       'mcp.INVALID_OAUTH',
-      'MCP oauth must be created with createMcpOAuth or a provider adapter.',
+      'MCP oauth must be OAuth options with a `resource`, `createMcpOAuth()`, or a provider adapter.',
     )
   }
 }

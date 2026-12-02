@@ -62,30 +62,6 @@ function line(key: string, value: unknown): string {
   return `  ${key}: ${JSON.stringify(value)},`
 }
 
-/** The `createMcpOAuth` instance the handler and metadata routes share. */
-export function renderOAuth(oauth: ResolvedMcpOAuthOptions): string {
-  return `${BANNER}
-import { createMcpOAuth } from 'nitro-mcp-toolkit'
-
-export const oauth = createMcpOAuth({
-${line('resource', oauth.resource)}
-${line('authorizationServers', oauth.authorizationServers)}
-${oauth.scopesSupported ? `${line('scopesSupported', oauth.scopesSupported)}\n` : ''}${line('jwt', oauth.jwt)}${
-    oauth.authorizationServer ? `\n${line('authorizationServer', oauth.authorizationServer)}` : ''
-  }
-})
-`
-}
-
-/** RFC 9728 document, mounted at the path RFC 9728 derives from `resource`. */
-export function renderOAuthMetadata(oauthId: string): string {
-  return `${BANNER}
-import { oauth } from ${JSON.stringify(oauthId)}
-
-export default oauth.metadataHandler
-`
-}
-
 /**
  * RFC 8414 document at the site root, for old clients that look on the
  * resource origin. Answered by the first endpoint whose OAuth proxies one,
@@ -98,10 +74,13 @@ ${imports.join('\n')}
 
 const handlers = [${handlerIds.map((_id, index) => `handler${index}`).join(', ')}]
 
-export default (event) => {
-  const oauth = handlers.find((handler) => handler.oauth?.authorizationServerHandler)?.oauth
-  if (!oauth) return new Response(null, { status: 404 })
-  return oauth.authorizationServerHandler(event)
+export default async (event) => {
+  for (const handler of handlers) {
+    if (!handler.oauth) continue
+    const response = await handler.oauth.authorizationServerHandler(event)
+    if (response.status !== 404) return response
+  }
+  return new Response(null, { status: 404 })
 }
 `
 }
@@ -112,8 +91,8 @@ export interface HandlerWiring {
   oauthMetadataPath?: string
   extraPlugins?: readonly string[]
   nitro2?: boolean
-  /** The `createMcpOAuth` instance to take `auth` from. */
-  oauthId?: string
+  /** Module-level OAuth options, serialized into the handler. */
+  oauth?: ResolvedMcpOAuthOptions
   /** Absolute path of the plugins file, whose default export is installed. */
   pluginsPath?: string
   /** Runtime authentication options, imported rather than serialized. */
@@ -137,7 +116,7 @@ export function renderHandler(
   wiring: HandlerWiring = {},
 ): string {
   const {
-    oauthId,
+    oauth,
     pluginsPath,
     authPath,
     configPath,
@@ -160,7 +139,7 @@ export function renderHandler(
     options.push(
       `  tracing: server.tracing === false ? false : { ...${JSON.stringify(server.tracing)}, ...server.tracing },`,
     )
-  if (oauthId) options.push('  oauth,')
+  if (oauth) options.push(line('oauth', oauth))
   if (authPath) options.push('  auth: defineMcpAuth(auth),')
   options.push(
     // Resolved per call: Nitro 2 creates its app after route modules load.
@@ -179,7 +158,6 @@ export function renderHandler(
     ]),
     ...(configPath ? [`import config from ${JSON.stringify(configPath)}`] : []),
     ...(authPath ? [`import auth from ${JSON.stringify(authPath)}`] : []),
-    ...(oauthId ? [`import { oauth } from ${JSON.stringify(oauthId)}`] : []),
     ...(pluginsPath ? [`import plugins from ${JSON.stringify(pluginsPath)}`] : []),
     ...extraPlugins.map(
       (path, index) => `import extraPlugins${index} from ${JSON.stringify(path)}`,
@@ -205,18 +183,24 @@ export function renderHandler(
 
   const runtimeConfig = configPath
     ? `const server = defineMcpServer(config)\n${
-        oauthId || authPath || server.auth !== undefined
+        oauth || authPath || server.auth !== undefined
           ? `if (server.auth !== undefined || server.oauth !== undefined) throw new Error(${JSON.stringify(configError('mcp.AUTH_CONFLICT', 'MCP authentication must be configured either in index or in module options, not both.').message)})\n`
           : ''
-      }${oauthMetadataPath ? `if (server.oauth && server.oauth.metadataPath !== ${JSON.stringify(oauthMetadataPath)}) throw new Error(${JSON.stringify(configError('mcp.OAUTH_RESOURCE_MISMATCH', 'MCP OAuth resource path must match its endpoint route.').message)})\n` : ''}\n`
+      }\n`
+    : ''
+  // Checked on the built handler: an index may pass OAuth options rather than a server.
+  const resourceCheck = oauthMetadataPath
+    ? `if (handler.oauth && handler.oauth.metadataPath !== ${JSON.stringify(oauthMetadataPath)}) throw new Error(${JSON.stringify(configError('mcp.OAUTH_RESOURCE_MISMATCH', 'MCP OAuth resource path must match its endpoint route.').message)})\n`
     : ''
 
   return `${BANNER}
 ${imports.join('\n')}
 
-${runtimeConfig}export default createMcpHandler({
+${runtimeConfig}const handler = createMcpHandler({
 ${[...options, ...extensions, '  tools,', '  resources,', '  prompts,'].join('\n')}
 }${setup})
+${resourceCheck}
+export default handler
 `
 }
 

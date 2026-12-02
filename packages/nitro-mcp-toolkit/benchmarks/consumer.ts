@@ -207,7 +207,7 @@ export default createMcpHandler({
     scenario === 'oauth'
       ? `auth: createMcpOAuth({
     resource: 'https://example.com/mcp',
-    authorizationServers: ['https://auth.example.com'],
+    issuer: ['https://auth.example.com'],
     verify: (token) => token === 'benchmark-token',
   }).auth,`
       : ''
@@ -222,7 +222,7 @@ export default createMcpHandler({
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, source)
       await cp(app, join(output, scenario, 'fixture'), { recursive: true })
-      const contributions: { id: string; renderedLength: number }[] = []
+      const contributions: { id: string; renderedLength: number; eager: boolean }[] = []
       const nitro = await createNitro({
         rootDir: app,
         serverDir: 'server',
@@ -238,15 +238,32 @@ export default createMcpHandler({
             {
               name: 'measure-consumer',
               generateBundle(_options, bundle) {
-                for (const chunk of Object.values(bundle)) {
-                  if (chunk.type === 'chunk')
-                    for (const [id, module] of Object.entries(chunk.modules)) {
-                      contributions.push({
-                        id: id.replaceAll(temporary, '<fixture>').replaceAll(root, '<repo>'),
-                        renderedLength: module.renderedLength,
-                      })
-                    }
+                const chunks = Object.values(bundle).filter((chunk) => chunk.type === 'chunk')
+                const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]))
+                // Chunks that load without verifying a token: entries, other lazy chunks, and their imports.
+                const pending = chunks.filter(
+                  (chunk) =>
+                    chunk.isEntry ||
+                    (chunk.isDynamicEntry &&
+                      !/oauth-jwt\.(ts|mjs)$/.test(chunk.facadeModuleId ?? '')),
+                )
+                const eager = new Set<string>()
+                for (let chunk = pending.pop(); chunk; chunk = pending.pop()) {
+                  if (eager.has(chunk.fileName)) continue
+                  eager.add(chunk.fileName)
+                  for (const file of chunk.imports) {
+                    const imported = byFile.get(file)
+                    if (imported) pending.push(imported)
+                  }
                 }
+                for (const chunk of chunks)
+                  for (const [id, module] of Object.entries(chunk.modules)) {
+                    contributions.push({
+                      id: id.replaceAll(temporary, '<fixture>').replaceAll(root, '<repo>'),
+                      renderedLength: module.renderedLength,
+                      eager: eager.has(chunk.fileName),
+                    })
+                  }
               },
             },
           ],
@@ -265,9 +282,10 @@ export default createMcpHandler({
         if (scenario === 'minimal' || scenario === 'discovery') {
           assert(
             !contributions.some(
-              ({ id, renderedLength }) => id.includes('/jose/') && renderedLength > 0,
+              ({ id, renderedLength, eager }) =>
+                eager && id.includes('/jose/') && renderedLength > 0,
             ),
-            'Unused OAuth code must be removed from the consumer',
+            'JWT verification must load only when a token is verified',
           )
         }
         await json(join(output, scenario, 'modules.json'), contributions)

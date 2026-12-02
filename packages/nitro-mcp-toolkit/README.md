@@ -710,9 +710,9 @@ Nuxt 4.6 or later exposes this same configuration through `mcp.oauth` or each `m
 
 This package is the **resource server**, not the authorization server. It does not mint tokens, serve a login page, or speak DCR. Pair it with an authorization server — Clerk, Okta, WorkOS, Auth0, or [Better Auth's MCP plugin](https://www.better-auth.com/docs/plugins/mcp).
 
-`mcp({ oauth })` is the usual path: JWT access tokens, file-based definitions, RFC 9728 metadata mounted for you. Verified claims land on `event.context.oauth`. `iss` defaults to `authorizationServers`, `aud` to `resource`. JWTs must carry a nonempty `sub` and an `exp`. `jwt.audience: false` requires a `verify` callback that checks resource binding itself; an `azp` allowlist identifies clients, not the resource a token may access. An empty `authorizedParties` list denies every token.
+`mcp({ oauth })` is the usual path: JWT access tokens, file-based definitions, RFC 9728 metadata mounted for you. Verified claims land on `event.context.oauth`. `iss` must equal `issuer`, `aud` defaults to `resource`, and the JWKS is discovered from the issuer's metadata unless `jwt.jwks` pins it. The scopes definitions declare are advertised automatically; `extraScopes` adds to them, `scopes` replaces them. JWTs must carry a nonempty `sub` and an `exp`. `jwt.audience: false` requires a `verify` callback that checks resource binding itself; an `azp` allowlist identifies clients, not the resource a token may access. An empty `authorizedParties` list denies every token.
 
-Connectors live on their own subpaths (`nitro-mcp-toolkit/oauth/clerk`, `/okta`, `/workos`) so an app that uses none of them never loads them. Each returns the same options `createMcpOAuth` accepts.
+Connectors live on their own subpaths (`nitro-mcp-toolkit/oauth/clerk`, `/okta`, `/workos`) so an app that uses none of them never loads them. Each returns plain options for `oauth`, and accepts `serviceTokens`, `scopes` and `extraScopes`.
 
 #### Clerk
 
@@ -768,32 +768,27 @@ mcp({
 mcp({
   oauth: {
     resource: 'https://api.example.com/mcp',
-    authorizationServers: ['https://auth.example.com'],
-    jwt: { jwks: 'https://auth.example.com/.well-known/jwks.json' },
+    issuer: 'https://auth.example.com',
   },
 })
 ```
 
 #### Opaque tokens, or extra checks
 
-`createMcpOAuth({ verify })` in a route file. Audience validation belongs inside `verify` when `jwt` is omitted — otherwise a token minted for another service is accepted.
+`verify` in the endpoint's `index.ts`, or in a route file. With `verify` alone no JWT check runs, so audience validation belongs inside `verify` — otherwise a token minted for another service is accepted.
 
 ```ts
-import { createMcpHandler, createMcpOAuth, defineMcpTool } from 'nitro-mcp-toolkit'
+import { createMcpHandler, defineMcpTool } from 'nitro-mcp-toolkit'
 
-const oauth = createMcpOAuth({
-  resource: 'https://api.example.com/mcp',
-  authorizationServers: ['https://auth.example.com'],
-  jwt: { jwks: 'https://auth.example.com/.well-known/jwks.json' },
-})
-
-export default createMcpHandler({
-  auth: oauth.auth,
+const mcp = createMcpHandler({
+  oauth: { resource: 'https://api.example.com/mcp', issuer: 'https://auth.example.com' },
   tools: [defineMcpTool({ name: 'who', handler: (event) => event.context.oauth?.email })],
 })
+
+export default mcp
 ```
 
-Mount `oauth.metadataHandler` on `oauth.metadataPath` if you are not using `mcp()`.
+Mount `mcp.oauth.metadataHandler` on `mcp.oauth.metadataPath` if you are not using `mcp()`.
 
 ### Per-definition scopes
 

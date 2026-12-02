@@ -33,8 +33,7 @@ it.each([2, 3])(
 import { defineMcpServer, createMcpOAuth } from ${JSON.stringify(toolkit)}
 export default defineMcpServer({
   oauth: createMcpOAuth({
-    resource: ${JSON.stringify(resource)}, authorizationServers: ['https://auth.example.com'],
-    authorizationServer: ${JSON.stringify(issuerUrl)},
+    resource: ${JSON.stringify(resource)}, issuer: ${JSON.stringify(issuerUrl)},
     verify(token, event) {
       if (!['member', 'outsider'].includes(token)) return false
       event.context.oauth = { sub: token, scope: 'read' }
@@ -105,7 +104,7 @@ export default defineMcpTool({ scopes: ['read'], handler: event => event.context
       )
       expect(await metadata.json()).toMatchObject({
         resource,
-        authorization_servers: ['https://auth.example.com'],
+        authorization_servers: [issuerUrl],
       })
       // Configured in the server index, which used to leave this route unmounted.
       const authorizationServer = await server.fetch(

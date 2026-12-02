@@ -30,13 +30,9 @@ describe('clerk', () => {
   it('fills issuer and JWKS from a publishable key', () => {
     const options = clerk({ resource: RESOURCE, publishableKey: clerkKey() })
 
-    expect(options.authorizationServers).toEqual(['https://acme.clerk.accounts.dev'])
-    expect(options.jwt).toEqual({
-      jwks: 'https://acme.clerk.accounts.dev/.well-known/jwks.json',
-      issuer: 'https://acme.clerk.accounts.dev',
-    })
-    expect(options.scopesSupported).toEqual(['openid', 'profile', 'email'])
-    expect(options.authorizationServer).toBe('https://acme.clerk.accounts.dev')
+    expect(options.issuer).toBe('https://acme.clerk.accounts.dev')
+    expect(options.jwt).toEqual({ jwks: 'https://acme.clerk.accounts.dev/.well-known/jwks.json' })
+    expect(options.extraScopes).toEqual(['openid', 'profile', 'email'])
   })
 
   it('throws without a publishable key', () => {
@@ -64,12 +60,8 @@ describe('okta', () => {
   it('builds issuer and JWKS from a domain', () => {
     const options = okta({ resource: RESOURCE, domain: 'acme.okta.com' })
 
-    expect(options.authorizationServers).toEqual(['https://acme.okta.com/oauth2/default'])
-    expect(options.jwt).toEqual({
-      jwks: 'https://acme.okta.com/oauth2/default/v1/keys',
-      issuer: 'https://acme.okta.com/oauth2/default',
-    })
-    expect(options.authorizationServer).toBe('https://acme.okta.com/oauth2/default')
+    expect(options.issuer).toBe('https://acme.okta.com/oauth2/default')
+    expect(options.jwt).toEqual({ jwks: 'https://acme.okta.com/oauth2/default/v1/keys' })
   })
 
   it('accepts a full custom authorization-server issuer', () => {
@@ -100,12 +92,8 @@ describe('workos', () => {
   it('verifies resource-bound tokens against the AuthKit issuer', () => {
     const options = workos({ resource: RESOURCE, issuer: 'https://acme.authkit.app' })
 
-    expect(options.authorizationServers).toEqual(['https://acme.authkit.app'])
-    expect(options.jwt).toEqual({
-      jwks: 'https://acme.authkit.app/oauth2/jwks',
-      issuer: 'https://acme.authkit.app',
-    })
-    expect(options.authorizationServer).toBe('https://acme.authkit.app')
+    expect(options.issuer).toBe('https://acme.authkit.app')
+    expect(options.jwt).toEqual({ jwks: 'https://acme.authkit.app/oauth2/jwks' })
   })
 
   it('throws without an AuthKit issuer', () => {

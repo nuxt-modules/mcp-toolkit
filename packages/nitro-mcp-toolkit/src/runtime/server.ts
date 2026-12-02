@@ -1,6 +1,6 @@
 import { configError } from './errors.ts'
 import { assertMcpOAuth, defineMcpAuth } from './auth.ts'
-import type { McpOAuth } from './oauth.ts'
+import type { McpOAuth, McpOAuthOptions } from './oauth.ts'
 import type { McpHandlerOptions } from './handler.ts'
 
 export type McpServerConfig = Pick<
@@ -22,7 +22,7 @@ export type McpServerConfig = Pick<
   | 'observers'
   | 'tracing'
   | 'feedback'
-> & { oauth?: McpOAuth }
+> & { oauth?: McpOAuthOptions | McpOAuth }
 
 export function defineMcpServer(config: McpServerConfig): McpServerConfig {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
