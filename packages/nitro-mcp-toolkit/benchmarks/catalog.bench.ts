@@ -108,7 +108,7 @@ async function compare() {
           'packages/nitro-mcp-toolkit/src',
           'packages/nitro-mcp-toolkit/package.json',
         ],
-        { cwd: root },
+        { cwd: root, maxBuffer: 64 * 1024 * 1024 },
       )
       execFileSync('tar', ['-xf', '-', '-C', directory], { input: archive })
       symlinkSync(
