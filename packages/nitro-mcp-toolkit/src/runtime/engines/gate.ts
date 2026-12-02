@@ -43,7 +43,8 @@ function challengeUrl(url: string): string {
   return normalized
 }
 
-function constantTimeEqual(a: string, b: string): boolean {
+/** @internal */
+export function constantTimeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false
   let mismatch = 0
   for (let index = 0; index < a.length; index++)

@@ -232,6 +232,67 @@ describe('observers', () => {
     expect(payloads).not.toContain('wrong-token-value')
   })
 
+  it.each([
+    ['no credential', {}],
+    ['a malformed credential', { authorization: 'Bearer bad\ttoken' }],
+  ])('reports %s as a denied authentication', async (_case, headers) => {
+    const { observer, auth, requests } = recorder()
+    const handler = serve({ observers: [observer] })
+    const request = ping(TOKEN)
+    request.headers.delete('authorization')
+    for (const [name, value] of Object.entries(headers)) request.headers.set(name, value)
+
+    const response = await handler.fetch(request)
+
+    expect(response.status).toBe(401)
+    expect(auth.map(({ stage, outcome, scheme }) => ({ stage, outcome, scheme }))).toEqual([
+      { stage: 'authenticate', outcome: 'denied', scheme: undefined },
+    ])
+    expect(requests).toMatchObject([{ status: 401, rejected: 'unauthenticated' }])
+  })
+
+  it('reports a static token as a granted authentication and a wrong one as denied', async () => {
+    const { observer, auth } = recorder()
+    const handler = createMcpHandler({
+      observers: [observer],
+      auth: { schemes: ['bearer', 'api-key'], tokens: [` ${TOKEN} `] },
+    })
+
+    expect((await handler.fetch(ping(TOKEN))).status).toBe(200)
+    expect((await handler.fetch(ping('wrong-token-value'))).status).toBe(401)
+    const apiKey = ping(TOKEN, { 'x-api-key': TOKEN })
+    apiKey.headers.delete('authorization')
+    expect((await handler.fetch(apiKey)).status).toBe(200)
+
+    expect(auth.map(({ stage, outcome, scheme }) => ({ stage, outcome, scheme }))).toEqual([
+      { stage: 'authenticate', outcome: 'granted', scheme: 'bearer' },
+      { stage: 'authenticate', outcome: 'denied', scheme: 'bearer' },
+      { stage: 'authenticate', outcome: 'granted', scheme: 'api-key' },
+    ])
+  })
+
+  it('reports a verified token with no subject as denied when authorize needs one', async () => {
+    const { observer, auth, requests } = recorder()
+    const handler = createMcpHandler({
+      observers: [observer],
+      oauth: createMcpOAuth({
+        resource: 'http://localhost/mcp',
+        authorizationServers: ['https://auth.example.com'],
+        verify: (token, event) => {
+          event.context.oauth = { scope: 'todos:read' }
+          return token === TOKEN
+        },
+      }),
+      authorize: () => true,
+    })
+
+    expect((await handler.fetch(ping(TOKEN))).status).toBe(401)
+    expect(auth.map(({ stage, outcome }) => ({ stage, outcome }))).toEqual([
+      { stage: 'authenticate', outcome: 'denied' },
+    ])
+    expect(requests).toMatchObject([{ status: 401, rejected: 'unauthenticated' }])
+  })
+
   it('reports an authorize decision and the forbidden request it ends in', async () => {
     const { observer, auth, requests } = recorder()
     const handler = createMcpHandler({
