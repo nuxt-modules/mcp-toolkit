@@ -1,7 +1,8 @@
 import { toResponse } from 'h3'
-import { McpJsonRpcError, defineMcpHandler, defineResourceTemplate } from 'h3-mcp'
+import { McpJsonRpcError, defineMcpHandler, defineResourceTemplate, mcpMethod } from 'h3-mcp'
 import {
   batchedCancellationResponse,
+  ENGINE_MAX_SESSIONS,
   engineBodyLimit,
   exposesCancellation,
   findCancellation,
@@ -9,14 +10,24 @@ import {
 import { asProtocolError, protocolData } from '../errors.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
-import type { HandlerOptions, PluginOptions, Subscription } from 'h3-mcp'
+import type { ExtensionPlugin, HandlerOptions, PluginOptions, Subscription } from 'h3-mcp'
 import type { McpNotifier } from '../context.ts'
 import type { McpEngine, McpEngineSpec } from '../engine.ts'
 import type { McpCatalog, McpCatalogTool } from '../definition.ts'
+import type { McpExtension } from '../extension.ts'
 
 type EngineTool = NonNullable<HandlerOptions['tools']>[number]
 
 /** The one place a toolkit error becomes h3-mcp's, carrying its guidance in `data`. */
+function toEngineError(error: unknown): unknown {
+  const protocol = asProtocolError(error)
+  if (!protocol) return error
+  return new McpJsonRpcError(protocol.code, protocol.message, {
+    status: protocol.status,
+    data: protocolData(protocol),
+  })
+}
+
 function relay<A extends unknown[], R>(
   run: (...args: A) => R | Promise<R>,
 ): (...args: A) => Promise<R> {
@@ -24,13 +35,53 @@ function relay<A extends unknown[], R>(
     try {
       return await run(...args)
     } catch (error) {
-      const protocol = asProtocolError(error)
-      if (!protocol) throw error
-      throw new McpJsonRpcError(protocol.code, protocol.message, {
-        status: protocol.status,
-        data: protocolData(protocol),
-      })
+      throw toEngineError(error)
     }
+  }
+}
+
+function isParams(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** A toolkit extension as an h3-mcp plugin; `setup` already ran when the handler was created. */
+function toPlugin({ id, settings = {}, methods, results }: McpExtension): ExtensionPlugin {
+  return {
+    id,
+    settings: () => settings,
+    ...(methods
+      ? {
+          methods: (ctx) =>
+            Object.fromEntries(
+              Object.entries(methods).map(([name, run]) => [
+                name,
+                (request, event) =>
+                  mcpMethod(
+                    ctx,
+                    request,
+                    event,
+                    relay(() => run(isParams(request.params) ? request.params : undefined, event)),
+                  ),
+              ]),
+            ),
+        }
+      : {}),
+    ...(results
+      ? {
+          results: Object.fromEntries(
+            Object.entries(results).map(([type, check]) => [
+              type,
+              (result: Record<string, unknown>) => {
+                try {
+                  check(result)
+                } catch (error) {
+                  throw toEngineError(error)
+                }
+              },
+            ]),
+          ),
+        }
+      : {}),
   }
 }
 
@@ -77,13 +128,11 @@ function toEngine(catalog: McpCatalog) {
   }
 }
 
-const DEFAULT_MAX_SESSIONS = 1000
-
 /** h3-mcp 0.2.0 never expires a session and caps them only when told to. */
 function withSessionLimit(session: McpEngineSpec['session']): McpEngineSpec['session'] {
-  if (session === true) return { maxSessions: DEFAULT_MAX_SESSIONS }
+  if (session === true) return { maxSessions: ENGINE_MAX_SESSIONS }
   if (!session || session.enabled === false || session.maxSessions !== undefined) return session
-  return { ...session, maxSessions: DEFAULT_MAX_SESSIONS }
+  return { ...session, maxSessions: ENGINE_MAX_SESSIONS }
 }
 
 function createNotifier() {
@@ -118,7 +167,10 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
   name: 'h3-mcp',
   supports: { plugins: true, sessions: true, legacyOnly: true },
   create(spec, plugins) {
-    const { server, era, session, limits, origin, auth, catalog, selectTools } = spec
+    const { server, era, session, limits, origin, auth, catalog, extensions, selectTools } = spec
+    const installed = extensions.length
+      ? { extensionPlugins: [...extensions.map(toPlugin), ...(plugins?.extensionPlugins ?? [])] }
+      : plugins
     const shared = {
       ...server,
       ...(auth !== undefined ? { auth } : {}),
@@ -163,7 +215,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
         prompts: engine.prompts,
         onListen,
       }),
-      plugins,
+      installed,
     )
 
     return {

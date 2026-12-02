@@ -143,7 +143,7 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
    * The protocol engine serving this endpoint. `sdk` uses the official MCP
    * TypeScript SDK and needs `@modelcontextprotocol/server` installed.
    *
-   * @experimental `sdk` refuses legacy sessions and extension plugins.
+   * @experimental `sdk` refuses extension plugins.
    * @default 'h3-mcp'
    */
   engine?: 'h3-mcp' | 'sdk'

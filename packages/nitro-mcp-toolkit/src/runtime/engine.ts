@@ -3,6 +3,7 @@ import type { H3Event } from 'h3'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpNotifier } from './context.ts'
 import type { McpCatalog, McpCatalogTool } from './definition.ts'
+import type { McpExtension } from './extension.ts'
 import type { McpEra, McpLimitsOptions, McpSessionOptions } from './handler.ts'
 import type { Icon } from './spec.ts'
 
@@ -36,6 +37,8 @@ export interface McpEngineSpec {
       }
   auth?: false | McpAuthOptions
   catalog: McpCatalog
+  /** Protocol extensions to advertise and serve, already set up. */
+  extensions: readonly McpExtension[]
   /** The tools this request may see, after `X-MCP-Tools`. Cached by the toolkit. */
   selectTools: (event: H3Event) => readonly McpCatalogTool[]
 }

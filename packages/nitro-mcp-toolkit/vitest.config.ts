@@ -30,6 +30,7 @@ const engineTests = [
   'surface',
   'testing',
   'tool',
+  'tasks',
   'tools-header',
   'valibot',
   'validate',

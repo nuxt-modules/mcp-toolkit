@@ -12,6 +12,7 @@ import type {
   StandardTypedV1,
   ToolAnnotations,
 } from './spec.ts'
+import type { McpExtensionResult } from './extension.ts'
 import type { McpNotifier } from './context.ts'
 
 interface McpCatalogEntry {
@@ -33,7 +34,10 @@ export interface McpCatalogTool extends McpCatalogEntry {
   inputSchema?: StandardTypedV1
   outputSchema?: StandardTypedV1
   annotations?: ToolAnnotations
-  call(args: unknown, event: H3Event): Promise<CallToolResult | InputRequiredResult>
+  call(
+    args: unknown,
+    event: H3Event,
+  ): Promise<CallToolResult | InputRequiredResult | McpExtensionResult>
 }
 
 /** @experimental Part of the engine contract. */

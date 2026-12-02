@@ -157,7 +157,7 @@ describe('request cancellation', () => {
     expect(settled).toBe(401)
   })
 
-  it.skipIf(onSdk)('caps the legacy sessions that session: true keeps', async () => {
+  it('caps the legacy sessions that session: true keeps', async () => {
     const { handler } = slowEndpoint({ session: true })
     const initialize = async (id: number) => {
       const response = await post(handler, 'alice', {
@@ -180,7 +180,7 @@ describe('request cancellation', () => {
     expect(refused.text).toContain('Too many active sessions')
   })
 
-  it.skipIf(onSdk)('lets a legacy client cancel its own request within its session', async () => {
+  it('lets a legacy client cancel its own request within its session', async () => {
     const { handler, running, finish } = slowEndpoint({ session: true })
     const initialized = await post(handler, 'alice', {
       jsonrpc: '2.0',

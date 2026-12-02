@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest'
+import {
+  MODERN_PROTOCOL_VERSION,
+  canCreateTask,
+  createMcpHandler,
+  defineMcpTool,
+  mcpTask,
+  mcpTasks,
+} from '../src/runtime/index.ts'
+import type { McpHandler, McpTasksOptions } from '../src/runtime/index.ts'
+
+const TASKS = 'io.modelcontextprotocol/tasks'
+
+async function rpc(
+  handler: McpHandler,
+  method: string,
+  params: Record<string, unknown> = {},
+  { declare = true, user = 'ada' } = {},
+) {
+  const name = params.name ?? params.taskId
+  const response = await handler.fetch(
+    new Request('http://localhost/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+        'mcp-method': method,
+        'x-user': user,
+        ...(typeof name === 'string' ? { 'mcp-name': name } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
+            'io.modelcontextprotocol/clientCapabilities': declare
+              ? { extensions: { [TASKS]: {} } }
+              : {},
+          },
+        },
+      }),
+    }),
+  )
+  const body = (await response.json()) as { result?: Record<string, any>; error?: { code: number } }
+  return { status: response.status, ...body }
+}
+
+function taskEndpoint(options?: McpTasksOptions) {
+  let finish!: (text: string) => void
+  const done = new Promise<string>((resolve) => {
+    finish = resolve
+  })
+  const handler = createMcpHandler({
+    extensions: [mcpTasks(options)],
+    tools: [
+      defineMcpTool({
+        name: 'render',
+        handler: (event) =>
+          canCreateTask(event)
+            ? mcpTask(event, {
+                statusMessage: 'Rendering',
+                run: async (task) => {
+                  const { confirm } = await task.requestInput({
+                    confirm: { method: 'elicitation/create', params: { message: 'Go?' } },
+                  })
+                  return {
+                    content: [{ type: 'text', text: `${await done} ${JSON.stringify(confirm)}` }],
+                  }
+                },
+              })
+            : 'rendered synchronously',
+      }),
+    ],
+  })
+  return { handler, finish }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+describe('tasks extension', () => {
+  it('advertises the extension on server/discover', async () => {
+    const { handler } = taskEndpoint()
+    const { result } = await rpc(handler, 'server/discover')
+    expect(result?.capabilities.extensions).toEqual({ [TASKS]: {} })
+  })
+
+  it('runs a task from handle to result through input requests', async () => {
+    const { handler, finish } = taskEndpoint()
+    const created = await rpc(handler, 'tools/call', { name: 'render', arguments: {} })
+    expect(created.result).toMatchObject({ resultType: 'task', statusMessage: 'Rendering' })
+    const taskId = created.result!.taskId as string
+
+    await settle()
+    const parked = await rpc(handler, 'tasks/get', { taskId })
+    expect(parked.result).toMatchObject({
+      status: 'input_required',
+      inputRequests: { confirm: { method: 'elicitation/create' } },
+    })
+
+    await rpc(handler, 'tasks/update', {
+      taskId,
+      inputResponses: { confirm: { action: 'accept' } },
+    })
+    finish('done')
+    await settle()
+    const completed = await rpc(handler, 'tasks/get', { taskId })
+    expect(completed.result).toMatchObject({
+      status: 'completed',
+      result: { content: [{ type: 'text', text: 'done {"action":"accept"}' }] },
+    })
+  })
+
+  it('answers a client that did not declare tasks directly, and refuses it the task methods', async () => {
+    const { handler } = taskEndpoint()
+    const direct = await rpc(
+      handler,
+      'tools/call',
+      { name: 'render', arguments: {} },
+      { declare: false },
+    )
+    expect(direct.result).toMatchObject({
+      content: [{ type: 'text', text: 'rendered synchronously' }],
+    })
+    const refused = await rpc(handler, 'tasks/get', { taskId: 'any' }, { declare: false })
+    expect(refused.error?.code).toBe(-32021)
+  })
+
+  it('cancels a task and hides a bound task from other callers', async () => {
+    const { handler } = taskEndpoint({ bind: (event) => event.req.headers.get('x-user')! })
+    const { result } = await rpc(handler, 'tools/call', { name: 'render', arguments: {} })
+    const taskId = result!.taskId as string
+
+    expect((await rpc(handler, 'tasks/get', { taskId }, { user: 'bob' })).error?.code).toBe(-32602)
+    expect((await rpc(handler, 'tasks/cancel', { taskId })).result).toBeDefined()
+    expect((await rpc(handler, 'tasks/get', { taskId })).result).toMatchObject({
+      status: 'cancelled',
+    })
+  })
+
+  it('refuses one mcpTasks() instance on two endpoints', () => {
+    const tasks = mcpTasks()
+    createMcpHandler({ extensions: [tasks] })
+    expect(() => createMcpHandler({ extensions: [tasks] })).toThrow(/serves one endpoint/)
+  })
+})

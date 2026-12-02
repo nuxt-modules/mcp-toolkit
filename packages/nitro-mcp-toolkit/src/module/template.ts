@@ -1,6 +1,4 @@
 import { configError } from '../runtime/errors.ts'
-import { assertSupported } from '../runtime/engine.ts'
-import { sdkSupport } from '../runtime/engines/sdk-support.ts'
 import { DEFINITION_DIRS } from './discover.ts'
 import type { DefinitionDir, DiscoveredDefinition } from './discover.ts'
 import type {
@@ -201,13 +199,9 @@ export function renderHandler(
     : pluginsPath
       ? 'plugins'
       : undefined
-  // A plugins file the engine cannot serve fails the build, not the first request.
-  if (engine)
-    assertSupported(
-      { name: engine, supports: sdkSupport },
-      { plugins: Boolean(plugins), sessions: false, legacyOnly: false },
-    )
+  // The SDK engine takes toolkit extensions only, and refuses an h3-mcp plugin when the handler is created.
   const setup = engine ? '' : plugins ? `, { extensionPlugins: ${plugins} }` : ''
+  const extensions = engine && plugins ? [`  extensions: ${plugins},`] : []
 
   const runtimeConfig = configPath
     ? `const server = defineMcpServer(config)\n${
@@ -221,7 +215,7 @@ export function renderHandler(
 ${imports.join('\n')}
 
 ${runtimeConfig}export default createMcpHandler({
-${[...options, '  tools,', '  resources,', '  prompts,'].join('\n')}
+${[...options, ...extensions, '  tools,', '  resources,', '  prompts,'].join('\n')}
 }${setup})
 `
 }

@@ -163,14 +163,13 @@ Declared `group`, non-empty `tags`, and non-empty `scopes` take precedence over 
 ### Plugins
 
 > [!WARNING]
-> Extension plugins are experimental. They expose the protocol engine's plugin contract, so `McpExtensionPlugin`, `defineMcpPlugins`, `plugins.ts` and `{ extensionPlugins }` may change in any release, including after 1.0.
+> Extensions are experimental. `defineMcpExtension`, `McpExtension`, `McpExtensionPlugin`, `defineMcpPlugins`, `plugins.ts` and `{ extensionPlugins }` may change in any release, including after 1.0.
 
-`server/mcp/plugins.ts`, beside the three directories, installs extension plugins on that endpoint. Plugins belong to the [engine](#engines) they were written for: on the default engine they are [h3-mcp](https://mcp.h3.dev) plugins, and the SDK engine does not take any yet. Its default export is the array:
+`server/mcp/plugins.ts`, beside the three directories, installs protocol extensions on that endpoint. Extensions built with `defineMcpExtension`, such as `mcpTasks()` (SEP-2663 tasks), run on every [engine](#engines); [h3-mcp](https://mcp.h3.dev) plugins such as `mcpUi()` run on the default engine only. Its default export is the array:
 
 ```ts
 // server/mcp/plugins.ts
-import { mcpTasks } from 'h3-mcp/tasks'
-import { defineMcpPlugins } from 'nitro-mcp-toolkit'
+import { defineMcpPlugins, mcpTasks } from 'nitro-mcp-toolkit'
 
 export default defineMcpPlugins([mcpTasks({ max: 100 })])
 ```
@@ -641,8 +640,9 @@ Definitions, authentication, OAuth, scopes, `X-MCP-Tools`, `handler.notify` and 
 |                                                           | h3-mcp                   | SDK                                             |
 | --------------------------------------------------------- | ------------------------ | ----------------------------------------------- |
 | 2026-07-28 and stateless 2025 clients                     | Yes                      | Yes                                             |
-| Legacy sessions, `era: 'legacy'`                          | Yes                      | Refused when the handler is created             |
-| Extension plugins                                         | h3-mcp plugins           | None until the SDK releases its extension API   |
+| Legacy sessions, `era: 'legacy'`                          | Yes                      | Yes                                             |
+| Extensions (`defineMcpExtension`, `mcpTasks()`)           | Yes                      | Yes                                             |
+| h3-mcp plugins                                            | Yes                      | Refused when the handler is created             |
 | Batched cancellation without sessions                     | HTTP 400                 | Acknowledged; each request has its own instance |
 | A modern header on a request without its `_meta` envelope | Served as a 2025 request | HTTP 400, as the spec asks                      |
 | Minimal bundle, gzip                                      | about 24 KB              | about 68 KB with zod external                   |

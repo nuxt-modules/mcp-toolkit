@@ -1,6 +1,7 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
 import { asProtocolError, mcpErrors } from './errors.ts'
+import { isExtensionResult } from './extension.ts'
 import { isInputRequired, toCallToolResult, toErrorResult } from './results.ts'
 import { describeIssues, resolveSchema, validate } from './schema.ts'
 import { requireScopes } from './scopes.ts'
@@ -15,6 +16,7 @@ import type {
 } from './spec.ts'
 import type { McpEvent } from './context.ts'
 import type { McpTool } from './definition.ts'
+import type { McpExtensionResult } from './extension.ts'
 import type { McpToolResult, McpToolValue } from './results.ts'
 
 type Schema = StandardTypedV1
@@ -31,6 +33,7 @@ type ReadonlyResult<T> = T extends (...args: never[]) => unknown
 export type McpToolReturn<Output extends Schema | undefined> =
   | McpToolResult
   | InputRequiredResult
+  | McpExtensionResult
   | (Output extends Schema ? StandardTypedV1.InferInput<Output> : McpToolValue | CallToolResult)
 
 interface McpToolMetadata {
@@ -92,10 +95,12 @@ export interface McpToolCall {
 async function settle(
   run: () => Awaitable<unknown>,
   hasOutputSchema: boolean,
-): Promise<CallToolResult | InputRequiredResult> {
+): Promise<CallToolResult | InputRequiredResult | McpExtensionResult> {
   try {
     const result = await run()
-    return isInputRequired(result) ? result : toCallToolResult(result, hasOutputSchema)
+    return isInputRequired(result) || isExtensionResult(result)
+      ? result
+      : toCallToolResult(result, hasOutputSchema)
   } catch (error) {
     if (asProtocolError(error)) throw error
     return toErrorResult(error)
@@ -108,10 +113,10 @@ async function settle(
  */
 async function checkOutput(
   schema: Schema,
-  result: CallToolResult | InputRequiredResult,
+  result: CallToolResult | InputRequiredResult | McpExtensionResult,
   name: string,
 ): Promise<void> {
-  if (isInputRequired(result) || result.isError) return
+  if (isInputRequired(result) || isExtensionResult(result) || result.isError) return
   if (result.structuredContent === undefined) {
     throw mcpErrors.OUTPUT_SCHEMA_MISMATCH({ tool: name })
   }

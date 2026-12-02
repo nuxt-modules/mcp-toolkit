@@ -13,6 +13,26 @@ export {
   protectedResourceMetadataUrl,
 } from './oauth.ts'
 export { defineMcpPlugins } from './plugins.ts'
+export {
+  defineMcpExtension,
+  hasClientExtension,
+  isMcpExtension,
+  requireClientExtension,
+} from './extension.ts'
+export type {
+  McpExtension,
+  McpExtensionMethod,
+  McpExtensionResult,
+  McpExtensionSpec,
+} from './extension.ts'
+export { TASKS_EXTENSION, canCreateTask, mcpTask, mcpTasks } from './tasks.ts'
+export type {
+  McpTask,
+  McpTaskController,
+  McpTaskSpec,
+  McpTaskStatus,
+  McpTasksOptions,
+} from './tasks.ts'
 export { defineMcpPrompt } from './prompt.ts'
 export { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 export { defineMcpResource } from './resource.ts'

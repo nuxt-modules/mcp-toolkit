@@ -153,14 +153,15 @@ describe('the generated handler', () => {
     expect(code).not.toContain(`import { createMcpHandler } from 'nitro-mcp-toolkit'`)
   })
 
-  it('refuses a plugins file on the SDK engine', () => {
-    expect(() =>
-      renderHandler(
-        '#mcp/mcp/registry',
-        {},
-        { engine: 'sdk', pluginsPath: '/app/server/mcp/plugins.ts' },
-      ),
-    ).toThrow(/The sdk engine does not support extension plugins\./)
+  it('installs a plugins file on the SDK engine as extensions', () => {
+    const code = renderHandler(
+      '#mcp/mcp/registry',
+      {},
+      { engine: 'sdk', pluginsPath: '/app/server/mcp/plugins.ts' },
+    )
+
+    expect(code).toContain('  extensions: plugins,')
+    expect(code).not.toContain('extensionPlugins')
   })
 
   it('takes no second argument when the app declared no plugins', () => {
