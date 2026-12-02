@@ -36,7 +36,7 @@ export default defineMcpResource({
 })
 ```
 
-The contents URI is the requested address. Keep content MIME metadata accurate so clients can render it appropriately. See [file operations](https://mcp-toolkit.nuxt.dev/1.x/examples/files-as-resources) for a real file-backed resource.
+The contents URI is the requested address. Keep content MIME metadata accurate so clients can render it appropriately. See [file operations](https://mcp-toolkit.nuxt.dev/1.x/guides/files-as-resources) for a real file-backed resource.
 
 ## Use request context
 

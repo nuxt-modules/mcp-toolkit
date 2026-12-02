@@ -96,6 +96,9 @@ async function compare() {
   mkdirSync(resolve(output, '..'), { recursive: true })
   mkdirSync(output)
   const temporary = mkdtempSync(join(tmpdir(), 'nitro-benchmark-'))
+  // `writeResult` only writes inside the Vitest root.
+  mkdirSync(join(packageDir, 'benchmarks/results'), { recursive: true })
+  const stored = mkdtempSync(join(packageDir, 'benchmarks/results/.stored-'))
   try {
     for (const [name, revision] of Object.entries({ baseline, candidate })) {
       const directory = join(temporary, name)
@@ -129,11 +132,10 @@ async function compare() {
           join(packageDir, 'node_modules/vitest/vitest.mjs'),
           'bench',
           '--run',
-          '--outputJson',
-          join(output, `${filename}.json`),
+          '--reporter=default',
+          '--reporter=json',
+          `--outputFile.json=${join(output, `${filename}.json`)}`,
         ]
-        if (revision === 'candidate')
-          args.push('--compare', join(output, `baseline-${repeat % 2 ? repeat : repeat - 1}.json`))
         process.stderr.write(`Repeat ${repeat}/${repeats}: ${revision}\n`)
         const stdout = execFileSync(process.execPath, args, {
           cwd: packageDir,
@@ -148,6 +150,11 @@ async function compare() {
               join(temporary, revision, 'packages/nitro-mcp-toolkit/src/runtime/index.ts'),
             ).href,
             MCP_BENCH_TIME: String(time),
+            ...(revision === 'baseline'
+              ? { MCP_BENCH_WRITE: join(stored, filename) }
+              : {
+                  MCP_BENCH_BASELINE: join(stored, `baseline-${repeat % 2 ? repeat : repeat - 1}`),
+                }),
           },
         })
         writeFileSync(join(output, `${filename}.txt`), stdout)
@@ -163,11 +170,12 @@ async function compare() {
     process.stderr.write(`Saved benchmark to ${output}\n`)
   } finally {
     rmSync(temporary, { recursive: true, force: true })
+    rmSync(stored, { recursive: true, force: true })
   }
 }
 
 async function registerBenchmarks() {
-  const { bench, describe, beforeAll, afterAll } = await import('vitest')
+  const { test, beforeAll, afterAll } = await import('vitest')
   const entry: Partial<typeof import('../src/runtime/index.ts')> &
     Pick<typeof import('../src/runtime/index.ts'), 'createMcpHandler' | 'defineMcpTool'> =
     await import(process.env.MCP_BENCH_ENTRY!)
@@ -235,28 +243,45 @@ async function registerBenchmarks() {
   for (const count of [10, 100, 1000]) {
     for (const transport of ['memory', 'http'] as const) {
       for (const workload of ['call', 'catalog', 'subset', 'selection'] as const) {
-        describe(`${count}/${transport}/${workload}`, () => {
-          for (const implementation of workload === 'subset' || workload === 'selection'
-            ? ['toolkit']
-            : workload === 'call' && observing
-              ? ['toolkit', 'bare', ...Object.keys(observed)]
-              : ['toolkit', 'bare']) {
+        test(`${count}/${transport}/${workload}`, async ({ bench }) => {
+          const implementations =
+            workload === 'subset' || workload === 'selection'
+              ? ['toolkit']
+              : workload === 'call' && observing
+                ? ['toolkit', 'bare', ...Object.keys(observed)]
+                : ['toolkit', 'bare']
+          const file = (directory: string, implementation: string) =>
+            join(directory, `${count}-${transport}-${workload}-${implementation}.json`)
+          const registrations = implementations.map((implementation) =>
             bench(
               implementation,
+              process.env.MCP_BENCH_WRITE
+                ? { writeResult: file(process.env.MCP_BENCH_WRITE, implementation) }
+                : {},
               async () => {
                 const fixture = fixtures.get(`${count}/${implementation}`)
                 assert(fixture, 'Benchmark fixture was not prepared')
                 await exercise(fixture, count, transport, workload)
               },
-              {
-                time: Number(process.env.MCP_BENCH_TIME),
-                iterations: 100,
-                warmupTime: 500,
-                warmupIterations: 20,
-                throws: true,
-              },
-            )
+            ),
+          )
+          const baseline = process.env.MCP_BENCH_BASELINE
+          if (baseline) {
+            for (const implementation of implementations) {
+              registrations.push(
+                bench.from(`baseline ${implementation}`, file(baseline, implementation)),
+              )
+            }
           }
+          const options = {
+            time: Number(process.env.MCP_BENCH_TIME),
+            iterations: 100,
+            warmupTime: 500,
+            warmupIterations: 20,
+            throws: true,
+          }
+          if (registrations.length === 1) await registrations[0].run(options)
+          else await bench.compare(...registrations, options)
         })
       }
     }

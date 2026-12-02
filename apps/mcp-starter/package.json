@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@nuxtjs/mcp-toolkit": "^1.0.0-beta.0",
-    "nuxt": "^4.6.4",
+    "nuxt": "^4.7.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

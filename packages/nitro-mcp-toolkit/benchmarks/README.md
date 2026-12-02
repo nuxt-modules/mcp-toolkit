@@ -1,6 +1,6 @@
 # Catalog benchmarks
 
-The benchmark uses the installed Vitest 4 runner and Tinybench for warmup, timing, statistics and comparisons. All workload and revision orchestration code lives in `catalog.bench.ts`; there is no custom statistics engine.
+The benchmark uses the installed Vitest 5 runner and Tinybench for warmup, timing, statistics and comparisons. All workload and revision orchestration code lives in `catalog.bench.ts`; there is no custom statistics engine.
 
 From the repository root, with Node 24+ and Git and `tar` on `PATH`:
 
@@ -17,7 +17,7 @@ pnpm bench:nitro HEAD^ HEAD --time 1000 --repeats 3
 pnpm bench:nitro HEAD HEAD --time 1000 --repeats 3
 ```
 
-`--time` is the minimum measurement time in milliseconds per benchmark, alongside a minimum of 100 iterations. Warmup runs for at least 500 ms and 20 iterations. Each repeat runs baseline and candidate in fresh Vitest processes, alternating their order. Candidate runs use Vitest's `--compare` against the most recently completed baseline. The default is three repeats; individual reports stay separate rather than being combined by custom aggregation code.
+`--time` is the minimum measurement time in milliseconds per benchmark, alongside a minimum of 100 iterations. Warmup runs for at least 500 ms and 20 iterations. Each repeat runs baseline and candidate in fresh Vitest processes, alternating their order. Within each run, toolkit and bare h3-mcp are measured together with `bench.compare()`. Baseline runs save each result with Vitest's `writeResult`, and candidate runs add the most recently completed baseline to their table with `bench.from()`. The default is three repeats; individual reports stay separate rather than being combined by custom aggregation code.
 
 ## Workloads
 
@@ -33,7 +33,7 @@ Every run creates an ignored directory under `benchmarks/results/`. Use `--outpu
 
 The artifact contains:
 
-- `baseline-N.json` and `candidate-N.json`: native Vitest results, including throughput, mean, median, percentiles, relative margin of error and sample counts. Vitest 4's JSON reporter omits individual samples.
+- `baseline-N.json` and `candidate-N.json`: native Vitest results, including throughput, mean, median, percentiles, relative margin of error and sample counts. Vitest's JSON reporter omits individual samples.
 - Matching `.txt` files: Vitest's tables and saved-baseline comparisons.
 - `summary.md`: the complete reports for each repeat, used as the CI job summary.
 - `metadata.json`: commit IDs, environment, dependency versions, measurement settings and hashes.
