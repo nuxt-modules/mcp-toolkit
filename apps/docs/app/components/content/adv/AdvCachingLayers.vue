@@ -77,7 +77,15 @@ const current = computed(() => modes.find(m => m.id === activeMode.value) ?? mod
           <span>{{ mode.label }}</span>
         </button>
       </div>
-      <span class="font-mono text-[11px] text-dimmed">{{ current.unit }}</span>
+      <span class="grid font-mono text-[11px] text-dimmed">
+        <span
+          v-for="mode in modes"
+          :key="mode.id"
+          class="col-start-1 row-start-1"
+          :class="{ invisible: mode.id !== activeMode }"
+          :aria-hidden="mode.id !== activeMode"
+        >{{ mode.unit }}</span>
+      </span>
     </div>
 
     <div class="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-4">
@@ -198,8 +206,14 @@ const current = computed(() => modes.find(m => m.id === activeMode.value) ?? mod
       </div>
     </div>
 
-    <figcaption class="border-t border-default bg-muted/30 px-4 py-2.5 text-xs text-muted">
-      {{ current.caption }}
+    <figcaption class="grid border-t border-default bg-muted/30 px-4 py-2.5 text-xs text-muted">
+      <span
+        v-for="mode in modes"
+        :key="mode.id"
+        class="col-start-1 row-start-1"
+        :class="{ invisible: mode.id !== activeMode }"
+        :aria-hidden="mode.id !== activeMode"
+      >{{ mode.caption }}</span>
     </figcaption>
   </figure>
 </template>

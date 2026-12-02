@@ -149,14 +149,26 @@ onBeforeUnmount(() => {
             {{ activeStep.direction === 'client-local' ? 'Prompting user' : 'Caller' }}
           </span>
         </div>
-        <p class="mt-2.5 text-xs leading-relaxed text-default">
-          {{ activeStep.clientState }}
+        <p class="grid mt-2.5 text-xs leading-relaxed text-default">
+          <span
+            v-for="(step, index) in steps"
+            :key="index"
+            class="col-start-1 row-start-1"
+            :class="{ invisible: index !== activeIndex }"
+            :aria-hidden="index !== activeIndex"
+          >{{ step.clientState }}</span>
         </p>
       </div>
 
       <div class="flex flex-col items-center justify-center gap-1.5 py-1 sm:w-44">
-        <div class="w-full border border-default bg-muted/50 px-2.5 py-1.5 text-center font-mono text-[11px] leading-snug text-highlighted">
-          {{ activeStep.payload }}
+        <div class="grid w-full border border-default bg-muted/50 px-2.5 py-1.5 text-center font-mono text-[11px] leading-snug text-highlighted">
+          <span
+            v-for="(step, index) in steps"
+            :key="index"
+            class="col-start-1 row-start-1"
+            :class="{ invisible: index !== activeIndex }"
+            :aria-hidden="index !== activeIndex"
+          >{{ step.payload }}</span>
         </div>
 
         <div
@@ -205,15 +217,29 @@ onBeforeUnmount(() => {
             {{ activeStep.direction === 'client-local' ? 'Idle' : 'Stateless' }}
           </span>
         </div>
-        <p class="mt-2.5 text-xs leading-relaxed text-default">
-          {{ activeStep.serverState }}
+        <p class="grid mt-2.5 text-xs leading-relaxed text-default">
+          <span
+            v-for="(step, index) in steps"
+            :key="index"
+            class="col-start-1 row-start-1"
+            :class="{ invisible: index !== activeIndex }"
+            :aria-hidden="index !== activeIndex"
+          >{{ step.serverState }}</span>
         </p>
       </div>
     </div>
 
-    <figcaption class="border-t border-default bg-muted/30 px-4 py-2.5 text-xs text-muted">
-      <span class="font-mono text-primary mr-1.5">{{ activeStep.badge }}</span>
-      {{ activeStep.summary }}
+    <figcaption class="grid border-t border-default bg-muted/30 px-4 py-2.5 text-xs text-muted">
+      <span
+        v-for="(step, index) in steps"
+        :key="index"
+        class="col-start-1 row-start-1"
+        :class="{ invisible: index !== activeIndex }"
+        :aria-hidden="index !== activeIndex"
+      >
+        <span class="font-mono text-primary mr-1.5">{{ step.badge }}</span>
+        {{ step.summary }}
+      </span>
     </figcaption>
   </figure>
 </template>

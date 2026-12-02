@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 type Source = 'evlog' | 'toolkit' | 'tool'
 
@@ -33,7 +33,6 @@ const lines: Line[] = [
 ]
 
 const selectedId = ref<Source>('toolkit')
-const selected = computed(() => sources.find(source => source.id === selectedId.value) ?? sources[0]!)
 </script>
 
 <template>
@@ -68,22 +67,31 @@ const selected = computed(() => sources.find(source => source.id === selectedId.
         </button>
       </div>
 
-      <pre
-        class="mt-3 overflow-x-auto border border-default bg-muted/30 py-2 font-mono text-[11px] leading-relaxed"
+      <div
+        class="grid mt-3"
         role="tabpanel"
-      ><div
-        v-for="(line, index) in lines"
-        :key="index"
-        class="border-l-2 px-3 transition-colors motion-reduce:transition-none"
-        :class="line.source === selectedId
-          ? 'border-primary bg-primary/10 text-highlighted'
-          : 'border-transparent text-dimmed'"
-        :style="{ paddingLeft: `${0.75 + line.depth}rem` }"
-      >{{ line.text }}</div></pre>
-
-      <p class="mt-3 text-xs leading-relaxed text-default">
-        {{ selected.summary }}
-      </p>
+      >
+        <div
+          v-for="source in sources"
+          :key="source.id"
+          class="col-start-1 row-start-1"
+          :class="{ invisible: source.id !== selectedId }"
+          :aria-hidden="source.id !== selectedId"
+        >
+          <pre class="overflow-x-auto border border-default bg-muted/30 py-2 font-mono text-[11px] leading-relaxed"><div
+          v-for="(line, index) in lines"
+          :key="index"
+          class="border-l-2 px-3 transition-colors motion-reduce:transition-none"
+          :class="line.source === selectedId
+            ? 'border-primary bg-primary/10 text-highlighted'
+            : 'border-transparent text-dimmed'"
+          :style="{ paddingLeft: `${0.75 + line.depth}rem` }"
+        >{{ line.text }}</div></pre>
+          <p class="mt-3 text-xs leading-relaxed text-default">
+            {{ source.summary }}
+          </p>
+        </div>
+      </div>
     </div>
   </figure>
 </template>

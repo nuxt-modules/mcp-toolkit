@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 type Outcome = 'success' | 'tool_error' | 'execution_failure' | 'request_error' | 'input_required'
 
@@ -36,26 +36,24 @@ const failed = (call: Call) => call.outcome === 'execution_failure' || call.outc
 const clientError = (call: Call) => call.outcome === 'request_error'
 
 const selectedId = ref<typeof dimensions[number]['id']>('tool')
-const selected = computed(() => dimensions.find(dimension => dimension.id === selectedId.value) ?? dimensions[0])
 
-const groups = computed(() => {
+function groupsBy(key: (call: Call) => string) {
   const byKey = new Map<string, Call[]>()
-  for (const call of calls) {
-    const key = selected.value.key(call)
-    byKey.set(key, [...(byKey.get(key) ?? []), call])
-  }
+  for (const call of calls) byKey.set(key(call), [...(byKey.get(key(call)) ?? []), call])
   return [...byKey.entries()]
-    .map(([key, members]) => ({
-      key,
+    .map(([name, members]) => ({
+      key: name,
       total: members.length,
       ok: members.filter(call => !failed(call) && !clientError(call)).length,
       clientErrors: members.filter(clientError).length,
       failures: members.filter(failed).length,
     }))
     .sort((a, b) => b.total - a.total)
-})
+}
 
-const max = computed(() => Math.max(...groups.value.map(group => group.total)))
+// Every grouping is rendered, stacked in one grid cell, so the figure keeps the height of the tallest one.
+const groupings = dimensions.map(dimension => ({ id: dimension.id, groups: groupsBy(dimension.key) }))
+const max = Math.max(...groupings.flatMap(grouping => grouping.groups.map(group => group.total)))
 </script>
 
 <template>
@@ -91,35 +89,44 @@ const max = computed(() => Math.max(...groups.value.map(group => group.total)))
       </div>
 
       <div
-        class="mt-3 border border-default"
+        class="mt-3 grid"
         role="tabpanel"
       >
         <div
-          v-for="group in groups"
-          :key="`${selectedId}-${group.key}`"
-          class="grid grid-cols-[minmax(0,10rem)_1fr_2rem] items-center gap-3 border-b border-default px-3 py-2 last:border-b-0"
+          v-for="grouping in groupings"
+          :key="grouping.id"
+          class="col-start-1 row-start-1 self-start border border-default"
+          :class="{ invisible: grouping.id !== selectedId }"
+          :aria-hidden="grouping.id !== selectedId"
         >
-          <span class="truncate font-mono text-[11px] text-highlighted">{{ group.key }}</span>
-          <div class="flex h-3">
-            <div
-              class="group-bar flex h-full"
-              :style="{ width: `${group.total / max * 100}%` }"
-            >
+          <div
+            v-for="group in grouping.groups"
+            :key="group.key"
+            class="grid grid-cols-[minmax(0,10rem)_1fr_2rem] items-center gap-3 border-b border-default px-3 py-2 last:border-b-0"
+          >
+            <span class="truncate font-mono text-[11px] text-highlighted">{{ group.key }}</span>
+            <div class="flex h-3">
               <div
-                class="h-full bg-primary/70"
-                :style="{ flexGrow: group.ok }"
-              />
-              <div
-                class="h-full bg-warning/70"
-                :style="{ flexGrow: group.clientErrors }"
-              />
-              <div
-                class="h-full bg-error/70"
-                :style="{ flexGrow: group.failures }"
-              />
+                class="flex h-full"
+                :class="{ 'group-bar': grouping.id === selectedId }"
+                :style="{ width: `${group.total / max * 100}%` }"
+              >
+                <div
+                  class="h-full bg-primary/70"
+                  :style="{ flexGrow: group.ok }"
+                />
+                <div
+                  class="h-full bg-warning/70"
+                  :style="{ flexGrow: group.clientErrors }"
+                />
+                <div
+                  class="h-full bg-error/70"
+                  :style="{ flexGrow: group.failures }"
+                />
+              </div>
             </div>
+            <span class="text-right font-mono text-[11px] text-muted">{{ group.total }}</span>
           </div>
-          <span class="text-right font-mono text-[11px] text-muted">{{ group.total }}</span>
         </div>
       </div>
 

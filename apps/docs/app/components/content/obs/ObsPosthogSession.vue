@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 interface SessionEvent {
   id: string
@@ -84,7 +84,6 @@ const events: SessionEvent[] = [
 ]
 
 const selectedId = ref('call')
-const selected = computed(() => events.find(event => event.id === selectedId.value) ?? events[0]!)
 </script>
 
 <template>
@@ -129,32 +128,40 @@ const selected = computed(() => events.find(event => event.id === selectedId.val
       </ol>
 
       <div
-        class="flex flex-col gap-3"
+        class="grid"
         role="tabpanel"
       >
-        <p class="text-xs leading-relaxed text-default">
-          {{ selected.summary }}
-        </p>
-        <dl class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
-          <div
-            v-for="[key, value] in selected.properties"
-            :key="`${selected.id}-${key}`"
-            class="flex justify-between gap-3 py-0.5"
-          >
-            <dt class="text-dimmed">
-              {{ key }}
-            </dt>
-            <dd
-              class="truncate text-right"
-              :class="key === '$mcp_is_error' && value === 'true' ? 'text-error' : 'text-highlighted'"
+        <div
+          v-for="event in events"
+          :key="event.id"
+          class="col-start-1 row-start-1 flex flex-col gap-3"
+          :class="{ invisible: event.id !== selectedId }"
+          :aria-hidden="event.id !== selectedId"
+        >
+          <p class="text-xs leading-relaxed text-default">
+            {{ event.summary }}
+          </p>
+          <dl class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
+            <div
+              v-for="[key, value] in event.properties"
+              :key="`${event.id}-${key}`"
+              class="flex justify-between gap-3 py-0.5"
             >
-              {{ value }}
-            </dd>
-          </div>
-        </dl>
-        <p class="font-mono text-[11px] text-dimmed">
-          Every event also carries $session_id, the server and client names and versions, and the protocol version.
-        </p>
+              <dt class="text-dimmed">
+                {{ key }}
+              </dt>
+              <dd
+                class="truncate text-right"
+                :class="key === '$mcp_is_error' && value === 'true' ? 'text-error' : 'text-highlighted'"
+              >
+                {{ value }}
+              </dd>
+            </div>
+          </dl>
+          <p class="font-mono text-[11px] text-dimmed">
+            Every event also carries $session_id, the server and client names and versions, and the protocol version.
+          </p>
+        </div>
       </div>
     </div>
   </figure>

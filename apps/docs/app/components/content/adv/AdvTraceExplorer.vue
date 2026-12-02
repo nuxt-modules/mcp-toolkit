@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 interface TraceSpan {
   name: string
@@ -104,7 +104,6 @@ const scenarios: Scenario[] = [
 ]
 
 const selectedId = ref('success')
-const selected = computed(() => scenarios.find(scenario => scenario.id === selectedId.value) ?? scenarios[0]!)
 </script>
 
 <template>
@@ -144,72 +143,84 @@ const selected = computed(() => scenarios.find(scenario => scenario.id === selec
       </div>
 
       <div
-        class="mt-3 border border-default"
+        class="grid mt-3"
         role="tabpanel"
       >
         <div
-          v-for="(span, index) in selected.spans"
-          :key="`${selected.id}-${index}`"
-          class="grid grid-cols-[minmax(0,13rem)_1fr] items-center gap-3 border-b border-default px-3 py-2 last:border-b-0 max-sm:grid-cols-1 max-sm:gap-1.5"
+          v-for="scenario in scenarios"
+          :key="scenario.id"
+          class="col-start-1 row-start-1"
+          :class="{ invisible: scenario.id !== selectedId }"
+          :aria-hidden="scenario.id !== selectedId"
         >
-          <div
-            class="flex min-w-0 items-center gap-1.5"
-            :style="{ paddingLeft: `${span.depth * 12}px` }"
-          >
-            <span
-              v-if="span.depth"
-              class="font-mono text-[11px] text-dimmed"
-            >└</span>
-            <span
-              class="truncate font-mono text-[11px]"
-              :class="span.mcp ? 'font-medium text-highlighted' : 'text-default'"
-            >{{ span.name }}</span>
-            <span class="shrink-0 font-mono text-[10px] text-dimmed">{{ span.source }}</span>
-          </div>
-          <div class="relative h-4 bg-muted/40">
+          <div class="border border-default">
             <div
-              class="trace-bar absolute inset-y-0.5"
-              :class="span.failed ? 'bg-error/70' : span.mcp && selected.clientError ? 'bg-warning/70' : span.mcp ? 'bg-primary/70' : 'bg-accented'"
-              :style="{ left: `${span.start}%`, width: `${span.duration}%`, animationDelay: `${index * 90}ms` }"
-            />
-          </div>
-        </div>
-        <div
-          v-if="selected.id === 'refused'"
-          class="flex items-center gap-1.5 px-3 py-2 font-mono text-[11px] text-dimmed"
-        >
-          <UIcon
-            name="i-lucide-shield-x"
-            class="size-3.5"
-          />
-          401 Unauthorized · no MCP span
-        </div>
-      </div>
-
-      <div class="mt-3 grid gap-3 md:grid-cols-[1fr_minmax(0,22rem)]">
-        <p class="text-xs leading-relaxed text-default">
-          {{ selected.summary }}
-        </p>
-        <dl
-          v-if="selected.attributes.length"
-          class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]"
-        >
-          <div
-            v-for="[key, value] in selected.attributes"
-            :key="key"
-            class="flex justify-between gap-3 py-0.5"
-          >
-            <dt class="text-dimmed">
-              {{ key }}
-            </dt>
-            <dd
-              class="shrink-0"
-              :class="key === 'vercel.rpc.outcome' && selected.failed ? 'text-error' : 'text-highlighted'"
+              v-for="(span, index) in scenario.spans"
+              :key="`${scenario.id}-${index}`"
+              class="grid grid-cols-[minmax(0,13rem)_1fr] items-center gap-3 border-b border-default px-3 py-2 last:border-b-0 max-sm:grid-cols-1 max-sm:gap-1.5"
             >
-              {{ value }}
-            </dd>
+              <div
+                class="flex min-w-0 items-center gap-1.5"
+                :style="{ paddingLeft: `${span.depth * 12}px` }"
+              >
+                <span
+                  v-if="span.depth"
+                  class="font-mono text-[11px] text-dimmed"
+                >└</span>
+                <span
+                  class="truncate font-mono text-[11px]"
+                  :class="span.mcp ? 'font-medium text-highlighted' : 'text-default'"
+                >{{ span.name }}</span>
+                <span class="shrink-0 font-mono text-[10px] text-dimmed">{{ span.source }}</span>
+              </div>
+              <div class="relative h-4 bg-muted/40">
+                <div
+                  class="absolute inset-y-0.5"
+                  :class="[
+                    span.failed ? 'bg-error/70' : span.mcp && scenario.clientError ? 'bg-warning/70' : span.mcp ? 'bg-primary/70' : 'bg-accented',
+                    { 'trace-bar': scenario.id === selectedId },
+                  ]"
+                  :style="{ left: `${span.start}%`, width: `${span.duration}%`, animationDelay: `${index * 90}ms` }"
+                />
+              </div>
+            </div>
+            <div
+              v-if="scenario.id === 'refused'"
+              class="flex items-center gap-1.5 px-3 py-2 font-mono text-[11px] text-dimmed"
+            >
+              <UIcon
+                name="i-lucide-shield-x"
+                class="size-3.5"
+              />
+              401 Unauthorized · no MCP span
+            </div>
           </div>
-        </dl>
+          <div class="mt-3 grid gap-3 md:grid-cols-[1fr_minmax(0,22rem)]">
+            <p class="text-xs leading-relaxed text-default">
+              {{ scenario.summary }}
+            </p>
+            <dl
+              v-if="scenario.attributes.length"
+              class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]"
+            >
+              <div
+                v-for="[key, value] in scenario.attributes"
+                :key="key"
+                class="flex justify-between gap-3 py-0.5"
+              >
+                <dt class="text-dimmed">
+                  {{ key }}
+                </dt>
+                <dd
+                  class="shrink-0"
+                  :class="key === 'vercel.rpc.outcome' && scenario.failed ? 'text-error' : 'text-highlighted'"
+                >
+                  {{ value }}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
       </div>
     </div>
   </figure>

@@ -280,16 +280,28 @@ onBeforeUnmount(() => {
     <!-- Active step HTTP exchange -->
     <div class="border-t border-default bg-muted/35 p-4 space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs font-semibold text-highlighted">
-          Step {{ current.id }}: {{ current.title }}
+        <span class="grid min-w-0 flex-1 text-xs font-semibold text-highlighted">
+          <span
+            v-for="step in steps"
+            :key="step.id"
+            class="col-start-1 row-start-1"
+            :class="{ invisible: step.id !== activeStep }"
+            :aria-hidden="step.id !== activeStep"
+          >Step {{ step.id }}: {{ step.title }}</span>
         </span>
         <span
-          class="font-mono text-[10px] px-1.5 py-0.5 border"
+          class="grid font-mono text-[10px] px-1.5 py-0.5 border"
           :class="current.owner === 'toolkit'
             ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
             : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-400'"
         >
-          {{ current.ownerLabel }}
+          <span
+            v-for="step in steps"
+            :key="step.id"
+            class="col-start-1 row-start-1"
+            :class="{ invisible: step.id !== activeStep }"
+            :aria-hidden="step.id !== activeStep"
+          >{{ step.ownerLabel }}</span>
         </span>
       </div>
 
@@ -302,8 +314,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <p class="text-xs text-muted">
-        {{ current.detail }}
+      <p class="grid text-xs text-muted">
+        <span
+          v-for="step in steps"
+          :key="step.id"
+          class="col-start-1 row-start-1"
+          :class="{ invisible: step.id !== activeStep }"
+          :aria-hidden="step.id !== activeStep"
+        >{{ step.detail }}</span>
       </p>
     </div>
   </figure>

@@ -252,19 +252,21 @@ const attributes = [
             </span>
           </div>
 
-          <div class="flex-1 bg-muted/10">
+          <div class="grid flex-1 bg-muted/10">
             <div
-              v-show="activeView === 'event'"
+              :class="{ invisible: activeView !== 'event' }"
+              :aria-hidden="activeView !== 'event'"
               role="tabpanel"
-              class="*:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
+              class="col-start-1 row-start-1 *:my-0 [&_pre]:!border-0 [&_pre]:!my-0"
             >
               <slot name="event" />
             </div>
 
             <div
-              v-show="activeView === 'vercel'"
+              :class="{ invisible: activeView !== 'vercel' }"
+              :aria-hidden="activeView !== 'vercel'"
               role="tabpanel"
-              class="font-mono text-[11px]"
+              class="col-start-1 row-start-1 font-mono text-[11px]"
             >
               <dl class="grid grid-cols-3 border-b border-default">
                 <div
@@ -336,11 +338,11 @@ const attributes = [
             </div>
 
             <div
-              v-show="activeView === 'trace'"
               :key="run"
               role="tabpanel"
-              class="trace p-4 space-y-3 sm:space-y-1.5 font-mono text-[11px]"
-              :class="{ 'trace-idle': run === 0 }"
+              :aria-hidden="activeView !== 'trace'"
+              class="trace col-start-1 row-start-1 p-4 space-y-3 sm:space-y-1.5 font-mono text-[11px]"
+              :class="{ 'trace-idle': run === 0, 'invisible': activeView !== 'trace' }"
             >
               <div
                 v-for="span in spans"

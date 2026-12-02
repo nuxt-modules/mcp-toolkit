@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 interface Capture {
   id: string
@@ -51,7 +51,6 @@ const captures: Capture[] = [
 ]
 
 const selectedId = ref('intent')
-const selected = computed(() => captures.find(capture => capture.id === selectedId.value) ?? captures[0]!)
 </script>
 
 <template>
@@ -87,61 +86,69 @@ const selected = computed(() => captures.find(capture => capture.id === selected
       </div>
 
       <div
-        class="mt-3 grid gap-3 md:grid-cols-3"
+        class="grid mt-3"
         role="tabpanel"
       >
-        <div class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
-          <div class="text-dimmed">
-            The agent sends
+        <div
+          v-for="capture in captures"
+          :key="capture.id"
+          class="col-start-1 row-start-1 grid gap-3 md:grid-cols-3"
+          :class="{ invisible: capture.id !== selectedId }"
+          :aria-hidden="capture.id !== selectedId"
+        >
+          <div class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
+            <div class="text-dimmed">
+              The agent sends
+            </div>
+            <div class="mt-1.5 break-words text-default">
+              {
+            </div>
+            <div class="break-words pl-3 text-dimmed">
+              orderId: "o_42",
+            </div>
+            <div class="break-words pl-3 text-highlighted">
+              {{ capture.argument }}: {{ capture.sent }}
+            </div>
+            <div class="text-default">
+              }
+            </div>
           </div>
-          <div class="mt-1.5 break-words text-default">
-            {
-          </div>
-          <div class="break-words pl-3 text-dimmed">
-            orderId: "o_42",
-          </div>
-          <div class="break-words pl-3 text-highlighted">
-            {{ selected.argument }}: {{ selected.sent }}
-          </div>
-          <div class="text-default">
-            }
-          </div>
+
+          <ol class="flex flex-col gap-1.5 border border-default p-2.5 text-xs">
+            <li class="font-mono text-[11px] text-dimmed">
+              The toolkit
+            </li>
+            <li
+              v-for="(step, index) in capture.steps"
+              :key="`${capture.id}-${index}`"
+              class="flex gap-2 leading-relaxed text-default"
+            >
+              <span class="font-mono text-[11px] text-dimmed">{{ index + 1 }}</span>
+              {{ step }}
+            </li>
+            <li class="mt-1 break-words font-mono text-[11px] text-highlighted">
+              {{ capture.kept }}
+            </li>
+          </ol>
+
+          <dl class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
+            <div class="text-dimmed">
+              Recorded as
+            </div>
+            <div
+              v-for="[sink, field] in capture.sinks"
+              :key="`${capture.id}-${sink}`"
+              class="mt-1.5 flex justify-between gap-3"
+            >
+              <dt class="text-dimmed">
+                {{ sink }}
+              </dt>
+              <dd class="truncate text-highlighted">
+                {{ field }}
+              </dd>
+            </div>
+          </dl>
         </div>
-
-        <ol class="flex flex-col gap-1.5 border border-default p-2.5 text-xs">
-          <li class="font-mono text-[11px] text-dimmed">
-            The toolkit
-          </li>
-          <li
-            v-for="(step, index) in selected.steps"
-            :key="`${selected.id}-${index}`"
-            class="flex gap-2 leading-relaxed text-default"
-          >
-            <span class="font-mono text-[11px] text-dimmed">{{ index + 1 }}</span>
-            {{ step }}
-          </li>
-          <li class="mt-1 break-words font-mono text-[11px] text-highlighted">
-            {{ selected.kept }}
-          </li>
-        </ol>
-
-        <dl class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
-          <div class="text-dimmed">
-            Recorded as
-          </div>
-          <div
-            v-for="[sink, field] in selected.sinks"
-            :key="`${selected.id}-${sink}`"
-            class="mt-1.5 flex justify-between gap-3"
-          >
-            <dt class="text-dimmed">
-              {{ sink }}
-            </dt>
-            <dd class="truncate text-highlighted">
-              {{ field }}
-            </dd>
-          </div>
-        </dl>
       </div>
 
       <p class="mt-3 text-xs leading-relaxed text-default">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 interface Destination {
   id: string
@@ -83,7 +83,6 @@ const destinations: Destination[] = [
 ]
 
 const selectedId = ref('otel')
-const selected = computed(() => destinations.find(destination => destination.id === selectedId.value) ?? destinations[0]!)
 </script>
 
 <template>
@@ -141,36 +140,44 @@ const selected = computed(() => destinations.find(destination => destination.id 
       </div>
 
       <div
-        class="flex flex-col gap-3"
+        class="grid"
         role="tabpanel"
       >
-        <p class="text-xs leading-relaxed text-default">
-          {{ selected.summary }}
-        </p>
-        <dl class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
-          <div
-            v-for="([key, value], index) in selected.records"
-            :key="`${selected.id}-${index}`"
-            class="flex justify-between gap-3 py-0.5"
-            :class="{ 'mt-1.5 border-t border-default pt-2': index > 0 && (key === 'event' || key === 'hook') }"
-          >
-            <dt class="text-dimmed">
-              {{ key }}
-            </dt>
-            <dd
-              class="truncate text-right"
-              :class="value === 'error' || value === 'ERROR' || value === 'execution_failure' || value === 'true' ? 'text-error' : 'text-highlighted'"
-            >
-              {{ value }}
-            </dd>
-          </div>
-        </dl>
-        <NuxtLink
-          :to="selected.to"
-          class="self-start font-mono text-[11px] text-primary hover:underline"
+        <div
+          v-for="destination in destinations"
+          :key="destination.id"
+          class="col-start-1 row-start-1 flex flex-col gap-3"
+          :class="{ invisible: destination.id !== selectedId }"
+          :aria-hidden="destination.id !== selectedId"
         >
-          {{ selected.label }} →
-        </NuxtLink>
+          <p class="text-xs leading-relaxed text-default">
+            {{ destination.summary }}
+          </p>
+          <dl class="border border-default bg-muted/30 p-2.5 font-mono text-[11px]">
+            <div
+              v-for="([key, value], index) in destination.records"
+              :key="`${destination.id}-${index}`"
+              class="flex justify-between gap-3 py-0.5"
+              :class="{ 'mt-1.5 border-t border-default pt-2': index > 0 && (key === 'event' || key === 'hook') }"
+            >
+              <dt class="text-dimmed">
+                {{ key }}
+              </dt>
+              <dd
+                class="truncate text-right"
+                :class="value === 'error' || value === 'ERROR' || value === 'execution_failure' || value === 'true' ? 'text-error' : 'text-highlighted'"
+              >
+                {{ value }}
+              </dd>
+            </div>
+          </dl>
+          <NuxtLink
+            :to="destination.to"
+            class="self-start font-mono text-[11px] text-primary hover:underline"
+          >
+            {{ destination.label }} →
+          </NuxtLink>
+        </div>
       </div>
     </div>
   </figure>

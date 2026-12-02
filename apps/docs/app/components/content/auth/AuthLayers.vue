@@ -49,10 +49,6 @@ const gates: Gate[] = [
 ]
 
 const activeStep = ref(1)
-
-const currentGate = computed(() =>
-  gates.find(gate => gate.step === activeStep.value) ?? gates[0]!,
-)
 </script>
 
 <template>
@@ -116,8 +112,14 @@ const currentGate = computed(() =>
       <!-- Detail panel for selected gate -->
       <div class="mt-3 border border-default bg-muted/30 p-3.5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <span class="text-xs font-semibold text-highlighted">
-            {{ currentGate.step }}. {{ currentGate.title }} — {{ currentGate.question }}
+          <span class="grid min-w-0 flex-1 text-xs font-semibold text-highlighted">
+            <span
+              v-for="gate in gates"
+              :key="gate.step"
+              class="col-start-1 row-start-1"
+              :class="{ invisible: gate.step !== activeStep }"
+              :aria-hidden="gate.step !== activeStep"
+            >{{ gate.step }}. {{ gate.title }} — {{ gate.question }}</span>
           </span>
           <div class="flex items-center gap-1">
             <button
@@ -146,16 +148,28 @@ const currentGate = computed(() =>
             <dt class="font-mono text-[10px] uppercase tracking-wider text-muted">
               Configured in
             </dt>
-            <dd class="mt-0.5 font-mono text-default">
-              {{ currentGate.where }}
+            <dd class="grid mt-0.5 font-mono text-default">
+              <span
+                v-for="gate in gates"
+                :key="gate.step"
+                class="col-start-1 row-start-1"
+                :class="{ invisible: gate.step !== activeStep }"
+                :aria-hidden="gate.step !== activeStep"
+              >{{ gate.where }}</span>
             </dd>
           </div>
           <div class="border border-default bg-default px-2.5 py-2">
             <dt class="font-mono text-[10px] uppercase tracking-wider text-muted">
               When denied
             </dt>
-            <dd class="mt-0.5 text-default">
-              {{ currentGate.onRefusal }}
+            <dd class="grid mt-0.5 text-default">
+              <span
+                v-for="gate in gates"
+                :key="gate.step"
+                class="col-start-1 row-start-1"
+                :class="{ invisible: gate.step !== activeStep }"
+                :aria-hidden="gate.step !== activeStep"
+              >{{ gate.onRefusal }}</span>
             </dd>
           </div>
         </dl>

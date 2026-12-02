@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
 interface Fired {
   hook: string
@@ -120,7 +120,6 @@ const scenarios: Scenario[] = [
 const toneDot = { success: 'bg-success', error: 'bg-error', warning: 'bg-warning', muted: 'bg-accented' }
 
 const selectedId = ref('success')
-const selected = computed(() => scenarios.find(scenario => scenario.id === selectedId.value) ?? scenarios[0]!)
 </script>
 
 <template>
@@ -159,34 +158,44 @@ const selected = computed(() => scenarios.find(scenario => scenario.id === selec
         </button>
       </div>
 
-      <ol
-        class="mt-3 border border-default"
+      <div
+        class="grid mt-3"
         role="tabpanel"
       >
-        <li
-          v-for="(fired, index) in selected.hooks"
-          :key="`${selected.id}-${index}`"
-          class="hook-row grid grid-cols-[1.5rem_minmax(0,10rem)_1fr] items-baseline gap-3 border-b border-default px-3 py-2 last:border-b-0 max-sm:grid-cols-[1.5rem_1fr]"
-          :style="{ animationDelay: `${index * 70}ms` }"
+        <div
+          v-for="scenario in scenarios"
+          :key="scenario.id"
+          class="col-start-1 row-start-1"
+          :class="{ invisible: scenario.id !== selectedId }"
+          :aria-hidden="scenario.id !== selectedId"
         >
-          <span class="font-mono text-[11px] text-dimmed">{{ index + 1 }}</span>
-          <span class="font-mono text-[11px] font-medium text-highlighted">{{ fired.hook }}</span>
-          <span
-            class="font-mono text-[11px] max-sm:col-start-2"
-            :class="fired.tone === 'error' ? 'text-error' : fired.tone === 'warning' ? 'text-warning' : 'text-muted'"
-          >
-            {{ fired.payload }}
-            <span
-              v-if="fired.note"
-              class="text-dimmed"
-            >· {{ fired.note }}</span>
-          </span>
-        </li>
-      </ol>
-
-      <p class="mt-3 text-xs leading-relaxed text-default">
-        {{ selected.summary }}
-      </p>
+          <ol class="border border-default">
+            <li
+              v-for="(fired, index) in scenario.hooks"
+              :key="`${scenario.id}-${index}`"
+              class="grid grid-cols-[1.5rem_minmax(0,10rem)_1fr] items-baseline gap-3 border-b border-default px-3 py-2 last:border-b-0 max-sm:grid-cols-[1.5rem_1fr]"
+              :class="{ 'hook-row': scenario.id === selectedId }"
+              :style="{ animationDelay: `${index * 70}ms` }"
+            >
+              <span class="font-mono text-[11px] text-dimmed">{{ index + 1 }}</span>
+              <span class="font-mono text-[11px] font-medium text-highlighted">{{ fired.hook }}</span>
+              <span
+                class="font-mono text-[11px] max-sm:col-start-2"
+                :class="fired.tone === 'error' ? 'text-error' : fired.tone === 'warning' ? 'text-warning' : 'text-muted'"
+              >
+                {{ fired.payload }}
+                <span
+                  v-if="fired.note"
+                  class="text-dimmed"
+                >· {{ fired.note }}</span>
+              </span>
+            </li>
+          </ol>
+          <p class="mt-3 text-xs leading-relaxed text-default">
+            {{ scenario.summary }}
+          </p>
+        </div>
+      </div>
     </div>
   </figure>
 </template>
