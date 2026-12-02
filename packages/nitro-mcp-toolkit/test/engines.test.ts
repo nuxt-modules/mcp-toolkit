@@ -9,6 +9,7 @@ import {
   getElicitedContent,
   inputRequired,
   mcpElicit,
+  mcpTasks,
 } from '../src/runtime/index.ts'
 import { h3McpEngine } from '../src/runtime/engines/h3-mcp.ts'
 import { sdkEngine } from '../src/runtime/engines/sdk.ts'
@@ -102,13 +103,43 @@ describe('engine support', () => {
     expect(() => createMcpHandler({ era: 'legacy' }, { engine: permissive })).not.toThrow()
   })
 
-  it('refuses legacy sessions and era legacy on the SDK engine', () => {
-    expect(() => createMcpHandler({ session: true }, { engine: sdkEngine })).toThrow(
-      /The sdk engine does not support legacy sessions\./,
+  it('refuses an h3-mcp plugin passed as an extension on the SDK engine', () => {
+    // As generated code passes a plugins file: untyped.
+    const options = {}
+    Reflect.set(options, 'extensions', [mcpTasks(), { id: 'acme/stamp', settings: () => ({}) }])
+    expect(() => createMcpHandler(options, { engine: sdkEngine })).toThrow(
+      /The sdk engine does not support extension plugins\./,
     )
-    expect(() => createMcpHandler({ era: 'legacy' }, { engine: sdkEngine })).toThrow(
-      /The sdk engine does not support `era: 'legacy'` alone\./,
+    expect(() =>
+      createMcpHandler({ extensions: [mcpTasks()] }, { engine: sdkEngine }),
+    ).not.toThrow()
+  })
+
+  it('serves toolkit extensions from extensionPlugins on the default engine', async () => {
+    const handler = createMcpHandler({}, { extensionPlugins: [mcpTasks()] })
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'server/discover',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'server/discover',
+          params: {
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      }),
     )
+    expect(await response.text()).toContain('"io.modelcontextprotocol/tasks":{}')
   })
 
   it('matches the table on the engines page', async () => {

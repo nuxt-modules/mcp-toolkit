@@ -22,9 +22,11 @@ import { engineBatchLimit, engineBodyLimit } from './cancellation.ts'
 import { onClose } from './stream.ts'
 import { createTracing } from './tracing.ts'
 import type { McpTracingOptions } from './tracing.ts'
-import type { PluginOptions } from 'h3-mcp'
+import type { ExtensionPlugin, PluginOptions } from 'h3-mcp'
 import type { Icon } from './spec.ts'
 import { assertSupported } from './engine.ts'
+import { isExtensionResult, isMcpExtension, servedExtensions } from './extension.ts'
+import type { McpExtension } from './extension.ts'
 import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims } from './oauth.ts'
@@ -101,7 +103,8 @@ export interface McpLimitsOptions {
 
 /**
  * Engine setup that is not data: the engine itself, and its extension plugins.
- * Plugins belong to one engine and do not carry over to another.
+ * Plugins belong to one engine and do not carry over to another; extensions
+ * built with `defineMcpExtension` run on every engine.
  *
  * @experimental Follows the protocol engine's plugin contract and may change in any release.
  *
@@ -113,7 +116,7 @@ export interface McpLimitsOptions {
  * ```
  */
 export type McpHandlerSetup<Plugins = PluginOptions> =
-  | (PluginOptions & { engine?: undefined })
+  | { extensionPlugins?: readonly (McpExtension | ExtensionPlugin)[]; engine?: undefined }
   | { engine: McpEngine<Plugins>; plugins?: Plugins }
 
 export interface McpHandlerOptions {
@@ -149,6 +152,12 @@ export interface McpHandlerOptions {
   /** Static resources and URI templates alike. */
   resources?: readonly McpResource[]
   prompts?: readonly McpPrompt[]
+  /**
+   * Protocol extensions, such as `mcpTasks()`, served by every engine.
+   *
+   * @experimental The extension contract may change in any release.
+   */
+  extensions?: readonly McpExtension[]
   /**
    * Which browser origins may reach the endpoint, beyond the pages the app
    * serves to itself over loopback, which are accepted by default. Requests
@@ -365,9 +374,18 @@ export function createMcpHandler<Plugins = PluginOptions>(
   options: McpHandlerOptions = {},
   setup?: McpHandlerSetup<Plugins>,
 ): McpHandler {
-  return setup?.engine
-    ? serveWithEngine(setup.engine, options, setup.plugins)
-    : serveWithEngine(h3McpEngine, options, setup)
+  if (setup?.engine) return serveWithEngine(setup.engine, options, setup.plugins)
+  // A plugins file mixes toolkit extensions, which every engine serves, with h3-mcp plugins.
+  const extensions: McpExtension[] = []
+  const plugins: ExtensionPlugin[] = []
+  for (const entry of setup?.extensionPlugins ?? [])
+    if (isMcpExtension(entry)) extensions.push(entry)
+    else plugins.push(entry)
+  return serveWithEngine(
+    h3McpEngine,
+    { ...options, extensions: [...(options.extensions ?? []), ...extensions] },
+    plugins.length ? { extensionPlugins: plugins } : undefined,
+  )
 }
 
 /**
@@ -396,6 +414,7 @@ export function serveWithEngine<Plugins>(
     tools = [],
     resources = [],
     prompts = [],
+    extensions = [],
     origin,
     auth: configuredAuth,
     oauth,
@@ -533,7 +552,7 @@ export function serveWithEngine<Plugins>(
         ...tool,
         call: async (args, event) => {
           const result = await call(args, event)
-          if (isInputRequired(result) || !result.isError) return result
+          if (isInputRequired(result) || isExtensionResult(result) || !result.isError) return result
           if (!target || !selectTools(event.req.headers.get('x-mcp-tools')).tools.includes(target))
             return result
           const text = hint(thrownErrors.get(result))
@@ -583,17 +602,21 @@ export function serveWithEngine<Plugins>(
     origin: resolveOrigin(origin),
     ...(auth !== undefined ? { auth } : {}),
     catalog,
+    extensions,
     selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools,
   }
   assertSupported(engine, {
-    plugins: plugins !== undefined,
+    // An h3-mcp plugin passed as an extension, as a plugins file can on the SDK engine.
+    plugins: plugins !== undefined || !extensions.every(isMcpExtension),
     sessions: session === true || (typeof session === 'object' && session.enabled !== false),
     legacyOnly: era === 'legacy',
   })
+  for (const extension of extensions) extension.setup?.()
   const handler = engine.create(spec, plugins)
   served = handler
 
   const execute = async (event: H3Event): Promise<Response> => {
+    if (extensions.length) servedExtensions.set(event, extensions)
     const { unknownNames } = selectTools(event.req.headers.get('x-mcp-tools'))
     if (unknownNames.length) {
       // Origin and auth must run first: a 400 on the name would otherwise

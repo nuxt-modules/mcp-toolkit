@@ -16,6 +16,7 @@ import type * as engine from 'h3-mcp'
 import type generated from '#mcp/admin-mcp/handler'
 import type { mcp } from 'nitro-mcp-toolkit/servers'
 import type {
+  McpExtension,
   McpExtensionPlugin,
   McpDefinitionSummary,
   McpEvent,
@@ -147,12 +148,14 @@ describe('the generated handler modules', () => {
 
 // Generated code imports the plugins file and is not typechecked with the app,
 // so the helper is the only thing standing between a typo there and a runtime
-// failure. It takes the plugins as h3-mcp installs them, and nothing narrower.
+// failure. It takes toolkit extensions and the plugins h3-mcp installs, and nothing narrower.
 describe('the plugins convention', () => {
   it('checks the array server/mcp/plugins.ts exports', () => {
-    expectTypeOf(defineMcpPlugins).parameter(0).toEqualTypeOf<readonly McpExtensionPlugin[]>()
+    expectTypeOf(defineMcpPlugins)
+      .parameter(0)
+      .toEqualTypeOf<readonly (McpExtension | McpExtensionPlugin)[]>()
     expectTypeOf(defineMcpPlugins([{ id: 'acme/stamp', settings: () => ({}) }])).toEqualTypeOf<
-      readonly McpExtensionPlugin[]
+      readonly (McpExtension | McpExtensionPlugin)[]
     >()
 
     // The id is the key the extension is advertised under, so it is required.
@@ -182,6 +185,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'tools'
     | 'resources'
     | 'prompts'
+    | 'extensions'
     | 'observers'
     | 'tracing'
     | 'feedback'
