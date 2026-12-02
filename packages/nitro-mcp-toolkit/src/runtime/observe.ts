@@ -21,6 +21,8 @@ export interface McpRequestInfo {
   event: H3Event
   /** The server name the endpoint advertises. */
   server: string
+  /** The server version the endpoint advertises. */
+  version: string
   /** The JSON-RPC method, read from `Mcp-Method` on 2026-07-28 requests. Absent on 2025 requests. */
   method?: string
   /** `performance.now()` when the request started. */

@@ -695,6 +695,7 @@ export function serveWithEngine<Plugins>(
         const info: McpRequestInfo = {
           event,
           server: name,
+          version,
           method: event.req.headers.get('mcp-method') ?? undefined,
           startedAt,
         }

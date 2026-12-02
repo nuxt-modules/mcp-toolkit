@@ -20,6 +20,7 @@ const engineTests = [
   'oauth-runtime',
   'oauth',
   'origin',
+  'posthog',
   'tracing',
   'prelaunch',
   'prompt',
