@@ -1,7 +1,7 @@
 import { configError } from '../errors.ts'
 import { decodeJwt } from 'jose'
 import { envValue } from './env.ts'
-import { normalizeResource } from '../oauth-url.ts'
+import { normalizeResource, onSiteOrigin } from '../oauth-url.ts'
 import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
 
 const KEY_PREFIX = /^pk_(test|live)_/
@@ -10,11 +10,12 @@ const CLERK_ENV = ['CLERK_PUBLISHABLE_KEY', 'NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY']
 
 export interface ClerkOAuthOptions {
   /**
-   * This MCP endpoint as a resource identifier.
+   * This MCP endpoint as a resource identifier: a path on the site's origin,
+   * or a URL. Defaults to the route of the `mcp()` serving it.
    *
-   * @example 'https://api.example.com/mcp'
+   * @example '/mcp'
    */
-  resource: string
+  resource?: string
   /**
    * Defaults to `CLERK_PUBLISHABLE_KEY` or `NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.
    * Pass it explicitly from a route file on a runtime that has no `process.env`.
@@ -60,6 +61,8 @@ export interface ClerkOAuthClient {
 }
 
 export interface ClerkRuntimeOAuthOptions extends ClerkOAuthOptions {
+  /** This MCP endpoint, as a path such as `/mcp` or a URL. The client checks it as the audience. */
+  resource: string
   /** Existing `@clerk/backend` client; OAuth audience validation needs 3.27.0 or later. */
   client: ClerkOAuthClient
 }
@@ -124,7 +127,7 @@ export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): Mc
 
   if ('client' in options) {
     const { client, authorizedParties } = options
-    const resource = normalizeResource(options.resource)
+    const resource = normalizeResource(onSiteOrigin(options.resource))
 
     return {
       resource,
@@ -183,7 +186,7 @@ export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): Mc
   }
 
   return {
-    resource: options.resource,
+    ...(options.resource ? { resource: options.resource } : {}),
     ...shared,
     jwt: {
       jwks: `${issuer}/.well-known/jwks.json`,

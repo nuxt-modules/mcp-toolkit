@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import {
   authorizationServerMetadataUrl,
@@ -646,5 +646,134 @@ describe('JWKS discovery', () => {
     expect(() =>
       createMcpOAuth({ resource: RESOURCE, issuer: [origin, 'https://auth.example.com'] }),
     ).toThrow(/Several issuers need an explicit `jwt.jwks`/)
+  })
+})
+
+describe('OAuth URLs on the site origin', () => {
+  const ORIGIN_ENV = [
+    'NUXT_PUBLIC_SITE_URL',
+    'NUXT_SITE_URL',
+    'NITRO_PUBLIC_SITE_URL',
+    'VERCEL_ENV',
+    'VERCEL_PROJECT_PRODUCTION_URL',
+    'VERCEL_BRANCH_URL',
+    'VERCEL_URL',
+    'NODE_ENV',
+    'PORT',
+    'NITRO_PORT',
+    'NUXT_PORT',
+  ]
+
+  function withEnv(env: Partial<Record<string, string>>) {
+    for (const name of ORIGIN_ENV) vi.stubEnv(name, env[name] ?? '')
+  }
+
+  async function advertised(env: Partial<Record<string, string>>, resource = '/mcp') {
+    withEnv(env)
+    const oauth = createMcpOAuth({
+      resource,
+      issuer: 'https://auth.example.com',
+      verify: () => true,
+    })
+    return oauth.metadataHandler({ req: { method: 'GET' } }).json()
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    [
+      'the site URL first, without its path',
+      {
+        NUXT_PUBLIC_SITE_URL: 'https://app.example.com/base/',
+        VERCEL_ENV: 'production',
+        VERCEL_PROJECT_PRODUCTION_URL: 'prod.example.com',
+      },
+      'https://app.example.com/mcp',
+    ],
+    [
+      'the Nitro site URL',
+      { NITRO_PUBLIC_SITE_URL: 'https://nitro.example.com' },
+      'https://nitro.example.com/mcp',
+    ],
+    [
+      'the production domain, not the deployment URL',
+      {
+        VERCEL_ENV: 'production',
+        VERCEL_PROJECT_PRODUCTION_URL: 'prod.example.com',
+        VERCEL_URL: 'app-abc123.vercel.app',
+      },
+      'https://prod.example.com/mcp',
+    ],
+    [
+      'the branch URL in a preview',
+      {
+        VERCEL_ENV: 'preview',
+        VERCEL_BRANCH_URL: 'app-git-feat.vercel.app',
+        VERCEL_URL: 'app-abc123.vercel.app',
+      },
+      'https://app-git-feat.vercel.app/mcp',
+    ],
+    [
+      'localhost on PORT in development',
+      { NODE_ENV: 'development', PORT: '4000' },
+      'http://localhost:4000/mcp',
+    ],
+    [
+      'localhost:3000 by default in development',
+      { NODE_ENV: 'development' },
+      'http://localhost:3000/mcp',
+    ],
+  ])('resolves a path against %s', async (_case, env, expected) => {
+    expect(await advertised(env)).toMatchObject({ resource: expected })
+  })
+
+  it('takes an absolute resource as written, with no origin configured', async () => {
+    expect(await advertised({}, 'https://api.example.com/mcp')).toMatchObject({
+      resource: 'https://api.example.com/mcp',
+    })
+  })
+
+  it.each([{}, { NODE_ENV: 'production' }, { VERCEL_ENV: 'development' }])(
+    'refuses a path when no origin is configured: %j',
+    async (env) => {
+      await expect(advertised(env)).rejects.toThrow(
+        /public origin it is relative to is not configured\.[\s\S]*NITRO_PUBLIC_SITE_URL/,
+      )
+    },
+  )
+
+  it('refuses a plain http site URL off loopback', async () => {
+    await expect(advertised({ NUXT_PUBLIC_SITE_URL: 'http://app.example.com' })).rejects.toThrow(
+      /`NUXT_PUBLIC_SITE_URL` must be HTTPS/,
+    )
+  })
+
+  it('does not treat a protocol-relative URL as a path', async () => {
+    await expect(
+      advertised({ NUXT_PUBLIC_SITE_URL: 'https://app.example.com' }, '//attacker.example/mcp'),
+    ).rejects.toThrow(/not an absolute URL/)
+  })
+
+  it('resolves the issuer and its key set on the same origin', async () => {
+    withEnv({ NUXT_PUBLIC_SITE_URL: 'https://app.example.com' })
+    const oauth = createMcpOAuth({
+      resource: '/mcp',
+      issuer: '/api/auth',
+      jwt: { jwks: '/api/auth/jwks' },
+    })
+    expect(await oauth.metadataHandler({ req: { method: 'GET' } }).json()).toEqual({
+      resource: 'https://app.example.com/mcp',
+      authorization_servers: ['https://app.example.com/api/auth'],
+      bearer_methods_supported: ['header'],
+    })
+  })
+
+  it('requires a resource outside mcp()', () => {
+    withEnv({ NUXT_PUBLIC_SITE_URL: 'https://app.example.com' })
+    expect(() => createMcpOAuth({ issuer: 'https://auth.example.com' })).toThrow(
+      /`resource` is required outside `mcp\(\)`/,
+    )
   })
 })

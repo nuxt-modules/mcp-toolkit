@@ -4,8 +4,11 @@ import { assertAbsoluteHttpUrl } from '../oauth-url.ts'
 import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
 
 export interface WorkOSOAuthOptions {
-  /** The MCP URL configured as a Resource Indicator in WorkOS. */
-  resource: string
+  /**
+   * The MCP URL configured as a Resource Indicator in WorkOS, or its path on
+   * the site's origin. Defaults to the route of the `mcp()` serving it.
+   */
+  resource?: string
   /** AuthKit issuer URL. Defaults to `WORKOS_AUTHKIT_ISSUER`. */
   issuer?: string
   /** Replaces the advertised scopes, which default to those the definitions declare. */
@@ -29,7 +32,7 @@ export function workos(
   }
   const issuer = assertAbsoluteHttpUrl(value, '`workos.issuer`').href.replace(/\/+$/, '')
   return {
-    resource: options.resource,
+    ...(options.resource ? { resource: options.resource } : {}),
     issuer,
     jwt: { jwks: `${issuer}/oauth2/jwks` },
     ...(options.scopes ? { scopes: options.scopes } : {}),

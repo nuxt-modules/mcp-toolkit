@@ -42,8 +42,8 @@ try {
 import assert from 'node:assert/strict'
 import { createMcpHandler, defineMcpServer } from 'nitro-mcp-toolkit'
 assert.throws(() => import.meta.resolve('better-auth'), { code: 'ERR_MODULE_NOT_FOUND' })
-assert.match(import.meta.resolve('nitro-mcp-toolkit/oauth/better-auth'), /better-auth\\.mjs$/)
-await assert.rejects(import('nitro-mcp-toolkit/oauth/better-auth'), { code: 'ERR_MODULE_NOT_FOUND' })
+const { betterAuth } = await import('nitro-mcp-toolkit/oauth/better-auth')
+assert.equal(typeof betterAuth, 'function')
 const handler = createMcpHandler(defineMcpServer({ auth: { schemes: ['bearer'], validate: ({ token }) => token === 'consumer-token' } }))
 const response = await handler.fetch(new Request('http://localhost/mcp', {
   method: 'POST',
@@ -52,7 +52,7 @@ const response = await handler.fetch(new Request('http://localhost/mcp', {
 }))
 assert.equal(response.status, 200)
 await response.body?.cancel()
-console.log('Base package loaded and served a bearer-only endpoint without Better Auth.')
+console.log('Base package and the Better Auth adapter loaded and served a bearer-only endpoint without Better Auth.')
 `)
   run(process.execPath, ['optional-peers.ts'])
   run('npm', [
@@ -194,13 +194,6 @@ try {
     join(temporary, 'tree-shaking.ts'),
   )
   run(process.execPath, ['tree-shaking.ts'])
-  run('npm', [
-    'install',
-    '--ignore-scripts',
-    '--no-audit',
-    '--no-fund',
-    `better-auth@${metadata.devDependencies['better-auth']}`,
-  ])
   await cp(
     join(root, 'packages/nitro-mcp-toolkit/test/fixtures/consumer/oauth-better-auth.ts'),
     join(temporary, 'oauth-better-auth.ts'),
@@ -215,7 +208,7 @@ try {
   )
   run(process.execPath, ['node_modules/typescript/bin/tsc', '--project', 'tsconfig.better-auth.json'])
   run(process.execPath, ['oauth-better-auth.ts'])
-  console.log('Packed runtime, types, optional Better Auth adapter and Nitro 2/3 endpoints passed.')
+  console.log('Packed runtime, types, Better Auth adapter and Nitro 2/3 endpoints passed.')
 }
 finally {
   await rm(temporary, { recursive: true, force: true })

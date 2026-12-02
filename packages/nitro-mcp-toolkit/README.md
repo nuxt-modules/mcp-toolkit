@@ -716,7 +716,19 @@ This package is the **resource server**, not the authorization server. It does n
 
 `mcp({ oauth })` is the usual path: JWT access tokens, file-based definitions, RFC 9728 metadata mounted for you. Verified claims land on `event.context.oauth`. `iss` must equal `issuer`, `aud` defaults to `resource`, and the JWKS is discovered from the issuer's metadata unless `jwt.jwks` pins it. The scopes definitions declare are advertised automatically; `extraScopes` adds to them, `scopes` replaces them. JWTs must carry a nonempty `sub` and an `exp`. `jwt.audience: false` requires a `verify` callback that checks resource binding itself; an `azp` allowlist identifies clients, not the resource a token may access. An empty `authorizedParties` list denies every token.
 
-Connectors live on their own subpaths (`nitro-mcp-toolkit/oauth/clerk`, `/okta`, `/workos`) so an app that uses none of them never loads them. Each returns plain options for `oauth`, and accepts `serviceTokens`, `scopes` and `extraScopes`.
+`resource` defaults to the route of the `mcp()` serving it, on the site's public origin: `NITRO_PUBLIC_SITE_URL` (or `NUXT_PUBLIC_SITE_URL`), then `VERCEL_PROJECT_PRODUCTION_URL` in production and `VERCEL_BRANCH_URL` in previews, then `http://localhost:$PORT` in development. The origin is resolved when the handler starts and never read from the request's `Host`; with none configured, startup fails with `mcp.UNKNOWN_SITE_ORIGIN`. A path in `resource`, `issuer` or `jwt.jwks` resolves on the same origin. `createMcpHandler` has no route to default to, so it requires `resource`.
+
+Connectors live on their own subpaths (`nitro-mcp-toolkit/oauth/better-auth`, `/clerk`, `/okta`, `/workos`) so an app that uses none of them never loads them. Each returns plain options for `oauth`, and accepts `resource`, `serviceTokens`, `scopes` and `extraScopes`.
+
+#### Better Auth
+
+```ts
+import { betterAuth } from 'nitro-mcp-toolkit/oauth/better-auth'
+
+mcp({ oauth: betterAuth() })
+```
+
+The issuer defaults to the site origin (Better Auth's default `iss`) and the JWKS to `/api/auth/jwks`; `issuer`, `basePath` and `jwks` override them. Tokens must be `at+jwt` with `azp`, bound to the resource. `better-auth` itself is not needed on the MCP side.
 
 #### Clerk
 
@@ -724,7 +736,7 @@ Connectors live on their own subpaths (`nitro-mcp-toolkit/oauth/clerk`, `/okta`,
 import { clerk } from 'nitro-mcp-toolkit/oauth/clerk'
 
 mcp({
-  oauth: clerk({ resource: 'https://api.example.com/mcp' }),
+  oauth: clerk(),
 })
 ```
 
@@ -747,10 +759,7 @@ Custom authorization servers only (org-server tokens are opaque). JWKS is `{issu
 import { okta } from 'nitro-mcp-toolkit/oauth/okta'
 
 mcp({
-  oauth: okta({
-    resource: 'https://api.example.com/mcp',
-    domain: 'acme.okta.com',
-  }),
+  oauth: okta({ domain: 'acme.okta.com' }),
 })
 ```
 
@@ -762,7 +771,7 @@ Use WorkOS Connect access tokens from your AuthKit issuer. Set `WORKOS_AUTHKIT_I
 import { workos } from 'nitro-mcp-toolkit/oauth/workos'
 
 mcp({
-  oauth: workos({ resource: 'https://api.example.com/mcp' }),
+  oauth: workos(),
 })
 ```
 
@@ -770,10 +779,7 @@ mcp({
 
 ```ts
 mcp({
-  oauth: {
-    resource: 'https://api.example.com/mcp',
-    issuer: 'https://auth.example.com',
-  },
+  oauth: { issuer: 'https://auth.example.com' },
 })
 ```
 

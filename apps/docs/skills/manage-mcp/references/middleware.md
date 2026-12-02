@@ -20,10 +20,7 @@ An application authentication service can also populate verified context. Never 
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
   mcp: {
-    oauth: {
-      resource: 'https://example.com/mcp',
-      issuer: 'https://auth.example.com',
-    },
+    oauth: { issuer: 'https://auth.example.com' },
   },
 })
 ```

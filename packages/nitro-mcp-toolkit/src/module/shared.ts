@@ -191,6 +191,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
             ...(configPath
               ? {
                   configPath,
+                  route,
                   oauthMetadataPath: protectedResourceMetadataUrl(`http://localhost${route}`)
                     .pathname,
                 }
@@ -227,7 +228,9 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       // Served by the handler's own resource server, whichever file configured it.
       nitro.options.virtual[metadataId] = () => renderRuntimeOAuthMetadata(handlerId)
       nitro.options.handlers.push({
-        route: protectedResourceMetadataUrl(oauth?.resource ?? `http://localhost${route}`).pathname,
+        route: protectedResourceMetadataUrl(
+          new URL(oauth?.resource ?? route, 'http://localhost').href,
+        ).pathname,
         handler: metadataId,
         lazy: true,
         middleware: false,

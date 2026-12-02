@@ -4,6 +4,7 @@ import {
   assertAbsoluteHttpUrl,
   authorizationServerMetadataUrl,
   normalizeResource,
+  onSiteOrigin,
   protectedResourceMetadataUrl,
 } from './oauth-url.ts'
 import type { H3Event } from 'h3/generic'
@@ -58,7 +59,7 @@ export interface McpOAuthClaims {
 export interface McpOAuthJwtOptions {
   /**
    * JWKS URL of the authorization server. HTTPS, except loopback HTTP in
-   * development. Defaults to the `jwks_uri` the issuer publishes in its RFC
+   * development; a path is on the site's origin. Defaults to the `jwks_uri` the issuer publishes in its RFC
    * 8414 or OpenID metadata, read on the first request; that metadata must
    * name the same issuer.
    *
@@ -80,15 +81,20 @@ export interface McpOAuthJwtOptions {
 export interface McpOAuthOptions {
   /**
    * This MCP endpoint as a resource identifier. HTTPS, except loopback HTTP
-   * in development. No query, fragment, or credentials.
+   * in development. No query, fragment, or credentials. A path is on the
+   * site's configured origin (`NUXT_PUBLIC_SITE_URL`, `NITRO_PUBLIC_SITE_URL`,
+   * Vercel, or `localhost` in development), never the request's `Host`.
+   * `mcp()` defaults it to its route.
    *
+   * @example '/mcp'
    * @example 'https://api.example.com/mcp'
    */
-  resource: string
+  resource?: string
   /**
    * The authorization server that issues tokens for `resource`: advertised in
    * the resource metadata, required as the token's `iss`, and proxied at the
-   * site-root RFC 8414 route for older clients. A list accepts several.
+   * site-root RFC 8414 route for older clients. A list accepts several. A path
+   * is on the site's origin, like `resource`.
    *
    * @example 'https://auth.example.com'
    */
@@ -358,11 +364,17 @@ export function buildMcpOAuth(
   options: McpOAuthOptions,
   definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
 ): McpOAuth {
-  const resource = normalizeResource(options.resource)
+  if (!options.resource) {
+    throw configError(
+      'mcp.INVALID_OAUTH',
+      '`resource` is required outside `mcp()`: pass the endpoint path, such as `/mcp`, or its URL.',
+    )
+  }
+  const resource = normalizeResource(onSiteOrigin(options.resource))
 
   const issuers = (
     typeof options.issuer === 'string' ? [options.issuer] : (options.issuer ?? [])
-  ).map((issuer) => normalizeIssuer(issuer, '`issuer`'))
+  ).map((issuer) => normalizeIssuer(onSiteOrigin(issuer), '`issuer`'))
 
   if (issuers.length === 0) {
     throw configError('mcp.INVALID_OAUTH', '`issuer` needs at least one authorization server.')
@@ -382,7 +394,11 @@ export function buildMcpOAuth(
   }
 
   // JWT verification is the default; `verify` alone replaces it.
-  const jwt = options.jwt ?? (options.verify ? undefined : {})
+  const configuredJwt = options.jwt ?? (options.verify ? undefined : {})
+  const jwt =
+    configuredJwt?.jwks === undefined
+      ? configuredJwt
+      : { ...configuredJwt, jwks: onSiteOrigin(configuredJwt.jwks) }
   if (jwt?.jwks) assertAbsoluteHttpUrl(jwt.jwks, '`jwt.jwks`', true)
   else if (jwt && issuers.length > 1)
     throw configError('mcp.INVALID_OAUTH', 'Several issuers need an explicit `jwt.jwks`.')

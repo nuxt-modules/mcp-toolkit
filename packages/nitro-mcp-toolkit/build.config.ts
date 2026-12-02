@@ -37,8 +37,6 @@ export default defineBuildConfig({
           'h3',
           'h3-mcp',
           'jose',
-          'better-auth/api',
-          'better-auth/oauth2',
           'pathe',
           'tinyglobby',
           '@modelcontextprotocol/client',

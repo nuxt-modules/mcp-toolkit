@@ -85,6 +85,8 @@ export function createJwtVerifier(jwt: McpOAuthJwtOptions, resource: string, iss
       if (typeof payload.sub !== 'string' || payload.sub === '')
         return refuse(event, 'missing_claim')
       if (payload.cnf !== undefined) return refuse(event, 'proof_bound')
+      if (payload.azp !== undefined && (typeof payload.azp !== 'string' || payload.azp === ''))
+        return refuse(event, 'invalid_claim')
 
       if (parties) {
         if (typeof payload.azp !== 'string' || !parties.includes(payload.azp))

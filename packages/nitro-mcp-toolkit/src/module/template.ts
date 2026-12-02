@@ -88,6 +88,8 @@ export default async (event) => {
 /** What the handler wires in beyond the registry, when the app asked for it. */
 export interface HandlerWiring {
   configPath?: string
+  /** The endpoint route, which an index file's OAuth `resource` defaults to. */
+  route?: string
   oauthMetadataPath?: string
   extraPlugins?: readonly string[]
   nitro2?: boolean
@@ -120,6 +122,7 @@ export function renderHandler(
     pluginsPath,
     authPath,
     configPath,
+    route,
     oauthMetadataPath,
     nitro2,
     extraPlugins = [],
@@ -138,6 +141,11 @@ export function renderHandler(
   if (configPath && server.tracing)
     options.push(
       `  tracing: server.tracing === false ? false : { ...${JSON.stringify(server.tracing)}, ...server.tracing },`,
+    )
+  // Plain index options default `resource` to the route; a prepared server already has one.
+  if (configPath && route && !oauth)
+    options.push(
+      `  oauth: server.oauth && !('metadataPath' in server.oauth) ? { ...server.oauth, resource: server.oauth.resource ?? ${JSON.stringify(route)} } : server.oauth,`,
     )
   if (oauth) options.push(line('oauth', oauth))
   if (authPath) options.push('  auth: defineMcpAuth(auth),')

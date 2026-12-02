@@ -1,5 +1,8 @@
 import { configError } from './errors.ts'
+import { envValue } from './oauth/env.ts'
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const SITE_URL_ENV = ['NUXT_PUBLIC_SITE_URL', 'NUXT_SITE_URL', 'NITRO_PUBLIC_SITE_URL'] as const
 
 export function assertAbsoluteHttpUrl(value: string, label: string, allowQuery = false): URL {
   let url: URL
@@ -32,6 +35,42 @@ export function assertAbsoluteHttpUrl(value: string, label: string, allowQuery =
   }
 
   return url
+}
+
+/**
+ * The deployment's public origin, read from configuration and never from the
+ * request's `Host`, which a client controls: the site URL, then Vercel's
+ * production or branch domain, then `localhost` in development.
+ */
+export function siteOrigin(): string {
+  for (const name of SITE_URL_ENV) {
+    const value = envValue([name])
+    if (value) return assertAbsoluteHttpUrl(value, `\`${name}\``).origin
+  }
+
+  const vercelEnv = envValue(['VERCEL_ENV'])
+  const vercel =
+    vercelEnv === 'production'
+      ? envValue(['VERCEL_PROJECT_PRODUCTION_URL'])
+      : vercelEnv === 'preview'
+        ? envValue(['VERCEL_BRANCH_URL', 'VERCEL_URL'])
+        : undefined
+  if (vercel) return assertAbsoluteHttpUrl(`https://${vercel}`, 'The Vercel domain').origin
+
+  if (envValue(['NODE_ENV']) === 'development')
+    return `http://localhost:${envValue(['PORT', 'NITRO_PORT', 'NUXT_PORT']) ?? '3000'}`
+
+  throw configError(
+    'mcp.UNKNOWN_SITE_ORIGIN',
+    'An OAuth URL is a path, but the public origin it is relative to is not configured.',
+  )
+}
+
+/** A path such as `/mcp` is on this site's origin; anything else is taken as written. */
+export function onSiteOrigin(value: string): string {
+  return value.startsWith('/') && !value.startsWith('//')
+    ? new URL(value, siteOrigin()).href
+    : value
 }
 
 export function normalizeResource(resource: string): string {

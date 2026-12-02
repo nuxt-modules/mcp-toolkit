@@ -38,11 +38,12 @@ export function assertMcpOAuth(oauth: McpOAuthOptions | McpOAuth): void {
         oauth.auth.enabled === false ||
         !oauth.auth.schemes?.includes('bearer') ||
         typeof oauth.metadataHandler !== 'function'
-      : typeof oauth.resource !== 'string')
+      : !(typeof oauth.issuer === 'string' || Array.isArray(oauth.issuer)) ||
+        (oauth.resource !== undefined && typeof oauth.resource !== 'string'))
   ) {
     throw configError(
       'mcp.INVALID_OAUTH',
-      'MCP oauth must be OAuth options with a `resource`, `createMcpOAuth()`, or a provider adapter.',
+      'MCP oauth must be OAuth options with an `issuer`, `createMcpOAuth()`, or a provider adapter.',
     )
   }
 }

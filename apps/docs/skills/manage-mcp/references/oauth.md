@@ -8,19 +8,18 @@ Configure the provider to issue access tokens for the MCP resource URL. Browser 
 
 ## Configure JWT verification
 
-Replace the resource, issuer, and JWKS URLs with your deployed endpoints:
+Set the issuer, and the site's public URL in `NUXT_PUBLIC_SITE_URL`:
 
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
   mcp: {
-    oauth: {
-      resource: 'https://example.com/mcp',
-      issuer: 'https://auth.example.com',
-    },
+    oauth: { issuer: 'https://auth.example.com' },
   },
 })
 ```
+
+`resource` defaults to the endpoint route on the public origin: `NUXT_PUBLIC_SITE_URL` or `NITRO_PUBLIC_SITE_URL`, then Vercel's production domain (branch URL in previews), then `http://localhost:$PORT` in development. It is never read from the `Host` header. Without an origin the server fails with `mcp.UNKNOWN_SITE_ORIGIN`. A path in `resource`, `issuer` or `jwt.jwks` resolves on the same origin; a composed route (`createMcpHandler`) must pass `resource`.
 
 The module mounts RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` for this resource. An authentication failure returns a 401 challenge pointing to that metadata.
 
@@ -63,10 +62,7 @@ export default defineNuxtConfig({
       default: { dir: 'mcp' },
       admin: {
         dir: 'mcp-admin',
-        oauth: {
-          resource: 'https://example.com/mcp/admin',
-          issuer: 'https://auth.example.com',
-        },
+        oauth: { issuer: 'https://auth.example.com' },
       },
     },
   },
@@ -84,7 +80,7 @@ import { clerk } from '@nuxtjs/mcp-toolkit/oauth/clerk'
 
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: { oauth: clerk({ resource: 'https://example.com/mcp' }) },
+  mcp: { oauth: clerk() },
 })
 ```
 
@@ -96,7 +92,7 @@ import { okta } from '@nuxtjs/mcp-toolkit/oauth/okta'
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
   mcp: {
-    oauth: okta({ resource: 'https://example.com/mcp', domain: 'acme.okta.com' }),
+    oauth: okta({ domain: 'acme.okta.com' }),
   },
 })
 ```
@@ -109,10 +105,7 @@ import { workos } from '@nuxtjs/mcp-toolkit/oauth/workos'
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
   mcp: {
-    oauth: workos({
-      resource: 'https://example.com/mcp',
-      issuer: 'https://acme.authkit.app',
-    }),
+    oauth: workos({ issuer: 'https://acme.authkit.app' }),
   },
 })
 ```

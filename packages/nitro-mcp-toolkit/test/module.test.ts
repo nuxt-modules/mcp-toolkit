@@ -300,7 +300,7 @@ describe('the mcp() module', () => {
 
   it('refuses oauth without an issuer', () => {
     expect(() =>
-      resolveOAuthOptions({ resource: 'http://localhost:3030/mcp', issuer: [] }),
+      resolveOAuthOptions({ resource: 'http://localhost:3030/mcp', issuer: [] }, '/mcp'),
     ).toThrow(/`oauth.issuer` needs at least one authorization server/)
   })
 
@@ -310,7 +310,9 @@ describe('the mcp() module', () => {
       issuer: 'http://localhost:3030/api/auth',
       verify: () => true,
     }
-    expect(() => resolveOAuthOptions(options)).toThrow(/`oauth.verify` runs at request time/)
+    expect(() => resolveOAuthOptions(options, '/mcp')).toThrow(
+      /`oauth.verify` runs at request time/,
+    )
   })
 
   it('generates an oauth instance and mounts RFC 9728 metadata', async () => {
@@ -378,21 +380,18 @@ describe('the mcp() module', () => {
       preset: 'standard',
       modules: [
         mcp({
-          route: '/mcp',
           dir: 'server/mcp-admin',
-          oauth: clerk({
-            publishableKey: key,
-            resource: 'http://localhost:3030/mcp',
-          }),
+          route: '/admin/mcp',
+          oauth: clerk({ publishableKey: key }),
         }),
       ],
     })
 
     expect(guarded.options.handlers).toMatchObject([
-      { route: '/mcp', handler: '#mcp/mcp/handler' },
+      { route: '/admin/mcp', handler: '#mcp/admin-mcp/handler' },
       {
-        route: '/.well-known/oauth-protected-resource/mcp',
-        handler: '#mcp/mcp/oauth-metadata',
+        route: '/.well-known/oauth-protected-resource/admin/mcp',
+        handler: '#mcp/admin-mcp/oauth-metadata',
       },
       {
         route: '/.well-known/oauth-authorization-server',
@@ -400,10 +399,11 @@ describe('the mcp() module', () => {
       },
     ])
 
-    const generated = await render(guarded, '#mcp/mcp/handler')
+    const generated = await render(guarded, '#mcp/admin-mcp/handler')
     expect(generated).toContain('"issuer":"https://acme.clerk.accounts.dev"')
     expect(generated).toContain('https://acme.clerk.accounts.dev/.well-known/jwks.json')
-    expect(generated).toContain('"resource":"http://localhost:3030/mcp"')
+    // The route, resolved against the configured site origin when the handler starts.
+    expect(generated).toContain('"resource":"/admin/mcp"')
 
     await guarded.close()
   })

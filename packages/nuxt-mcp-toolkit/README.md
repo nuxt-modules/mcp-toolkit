@@ -122,17 +122,14 @@ The module exposes the shared resource-server setup globally or per named endpoi
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
   mcp: {
-    oauth: {
-      resource: 'https://example.com/mcp',
-      issuer: 'https://auth.example.com',
-    },
+    oauth: { issuer: 'https://auth.example.com' },
   },
 })
 ```
 
-The module mounts protected-resource metadata and verifies JWT signature, issuer, resource audience, expiry, and subject. Claims are available on `event.context.oauth`. Put required `scopes` on definitions; the endpoint advertises them for you.
+`resource` defaults to the endpoint route on `NUXT_PUBLIC_SITE_URL` (or Vercel's domain, or `localhost` in development), never on the request's `Host`. The module mounts protected-resource metadata and verifies JWT signature, issuer, resource audience, expiry, and subject. Claims are available on `event.context.oauth`. Put required `scopes` on definitions; the endpoint advertises them for you.
 
-The authorization provider owns login, client registration, and token issuance. Provider connectors are available at `nitro-mcp-toolkit/oauth/clerk`, `/okta`, and `/workos`. See the [Nuxt OAuth guide](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth) and [manual wiring](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route). Test the actual client/provider flow as well as local token verification.
+The authorization provider owns login, client registration, and token issuance. Provider connectors are available at `@nuxtjs/mcp-toolkit/oauth/better-auth`, `/clerk`, `/okta`, and `/workos`. See the [Nuxt OAuth guide](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth) and [manual wiring](https://mcp-toolkit.nuxt.dev/1.x/servers/composition#oauth-on-a-composed-route). Test the actual client/provider flow as well as local token verification.
 
 ## Named endpoints and layers
 
