@@ -1,5 +1,16 @@
 # OAuth — 1.0
 
+Contents:
+
+- Connect an authorization provider
+- Configure JWT verification
+- Require scopes on definitions
+- Configure OAuth per endpoint
+- Use provider connectors
+- Support enterprise-managed authorization
+- Use a live verifier when needed
+- Verify the deployed flow
+
 ## Connect an authorization provider
 
 The toolkit acts as the OAuth **resource server**. Your authorization provider handles login, client registration, consent, and access-token issuance. MCP clients discover that provider through the endpoint's protected-resource metadata. See the [MCP authorization model](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).

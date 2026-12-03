@@ -1,5 +1,18 @@
 # Resources — 1.0
 
+Contents:
+
+- Publish one concrete URI
+- Return explicit content
+- Use request context
+- Declare a URI template
+- Read callback arguments
+- Protect every application callback
+- Put metadata on the definition
+- Return binary contents
+- Advertise client caching deliberately
+- Report read failures
+
 ## Publish one concrete URI
 
 ```ts [server/mcp/resources/help.ts]

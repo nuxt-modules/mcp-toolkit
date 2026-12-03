@@ -1,5 +1,20 @@
 # Endpoints — 1.0
 
+Contents:
+
+- Use the default server
+- Add named servers
+- Override inherited options
+- Export the Nuxt handler
+- Choose a route in configuration
+- Keep installation links explicit
+- Export a reusable definition
+- Compose an endpoint
+- Keep identity in the current event
+- Notify the serving endpoint
+- Runtime authentication with discovery
+- Colocated server configuration
+
 ## Use the default server
 
 Without a `servers` option, the module creates one server from its top-level options. It scans `server/mcp` and mounts `/mcp` unless you override `dir` or `route`.
