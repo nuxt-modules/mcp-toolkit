@@ -2,6 +2,15 @@
 
 These examples use the current shared runtime. Keep full input/output schemas when data benefits from them, and omit `inputSchema` for tools with no arguments. Names and titles come from filenames unless explicitly set.
 
+Contents:
+
+- Typed BMI calculator
+- Tool with no arguments
+- Cached external data with typed output
+- Schema examples
+- Results and errors
+- Agent feedback
+
 ## Typed BMI calculator
 
 ```ts [server/mcp/tools/bmi-calculator.ts]

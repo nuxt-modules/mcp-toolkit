@@ -1,15 +1,24 @@
 ---
 name: manage-mcp
-description: Build and troubleshoot MCP servers in Nuxt with the 1.0 shared Nitro engine, typed definitions, authentication and client compatibility tests.
+description: Builds, configures, and debugs MCP servers with @nuxtjs/mcp-toolkit 1.x or nitro-mcp-toolkit - tools, resources, prompts, endpoints, OAuth and scopes, events, observability, and testing. Use when adding or changing server/mcp definitions, configuring mcp in nuxt.config, migrating from 0.x, or fixing MCP client connection, auth, or discovery problems.
 ---
 
 # Nuxt MCP Toolkit 1.0
 
 Use this skill to install the module, author tools/resources/prompts, configure endpoints or troubleshoot a Nuxt MCP server. Inspect the installed version first: this skill describes the 1.0 API. For standalone Nitro use `nitro-mcp-toolkit`, whose definitions are the same.
 
+## Gotchas
+
+Models trained on 0.x generate removed APIs by default. Check every definition and config you write against this list.
+
+- Do not generate Code Mode, `experimental_codeMode`, `defineMcpHandler`, raw Zod shape schemas, SDK `ResourceTemplate`/`completable`, `useMcpServer`, `getSdkServer`, the ambient session/elicitation/logger wrappers, global `listMcp*`/`getMcp*` queries, or SDK server-creation hooks. Use configured servers, shared definitions, explicit request events, application storage, and engine helpers. The migration guide is `/getting-started/migration`.
+- Built-in MCP Apps are deferred. Do not generate `defineMcpApp`, `useMcpApp`, `@nuxtjs/mcp-toolkit/app`, or widget-discovery configuration. Move server-side App logic into regular tools.
+- `oauth` is not a `nuxt.config.ts` option; the module refuses it. Configure OAuth in the server's `index.ts` with `defineMcpServer({ oauth })`. See [OAuth setup](references/oauth.md).
+- Raw Zod shapes are not schemas: wrap them in `z.object(...)`, and omit `inputSchema` instead of passing `z.object({})`.
+
 ## Start
 
-Install `@nuxtjs/mcp-toolkit@beta` and a Standard Schema library such as Zod. Before the first beta publication, use the reviewed package-preview command. Inspect the installed version; unversioned installs select stable 0.x while `latest` remains there. Requires Nuxt 4.6 or later and a Nitro server builder.
+Install `@nuxtjs/mcp-toolkit@beta` and a Standard Schema library such as Zod. Inspect the installed version; unversioned installs select stable 0.x while `latest` remains there. Requires Nuxt 4.6 or later and a Nitro server builder.
 
 ```ts
 export default defineNuxtConfig({
@@ -102,18 +111,10 @@ Use `mcpElicit`, `mcpElicitUrl`, `canRequestInput`, `inputRequired`, `getInputRe
 
 `session: true` enables legacy protocol sessions. Keep durable application state in storage keyed by verified identity. See [state](references/sessions.md).
 
-## Beta scope
-
-Built-in MCP Apps are deferred. Do not generate `defineMcpApp`, `useMcpApp`, `@nuxtjs/mcp-toolkit/app`, or widget-discovery configuration. Move server-side App logic into regular tools.
-
 ## Verify
 
 Use the DevTools MCP Inspector launcher or `@nuxtjs/mcp-toolkit/testing`. Test both `era: 'modern'` and `era: 'legacy'`, auth rejection, request context, and server-specific discovery. Build a real Nuxt fixture for integration, layers, streaming, and disconnect checks. See [testing](references/testing.md) and [troubleshooting](references/troubleshooting.md).
 
-## Removed APIs
-
-Do not generate Code Mode, `experimental_codeMode`, `defineMcpHandler`, raw Zod shape schemas, SDK `ResourceTemplate`/`completable`, `useMcpServer`, `getSdkServer`, the ambient session/elicitation/logger wrappers, global `listMcp*`/`getMcp*` queries, or SDK server-creation hooks. Use configured servers, shared definitions, explicit request events, application storage, and engine helpers. The migration guide is `/getting-started/migration`.
-
 ## Events (experimental)
 
-`defineMcpEvent({ name, inputSchema, payloadSchema, authorize?, scopes?, match?, check? })` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) on the 2026-07-28 revision, on both engines, with webhook and poll delivery. For webhook (what ChatGPT, eve through Vercel Connect, and the AI SDK consume), set `eventsOptions: { webhook: true }` and call `definition.emit({ eventId, data })` where the app learns of the event, inside `event.waitUntil()` on serverless; `match(args, occurrence)` picks subscribers. Failed deliveries are retried for 15 minutes (1, 4 and 10 minutes after each failure) by `handler.retryEvents()`, which the module runs from a Nitro scheduled task (`retryCron`, default every minute; `false` to schedule it yourself). Webhook needs an authenticated caller (OAuth `sub` by default) and, in production, `webhook: { storage: useStorage('mcp-events') }` set in the server's `index.ts`, mounted on a durable Nitro storage driver (`upstash` on Vercel, `redis`, `cloudflare-kv-binding`, `netlify-blobs`, `deno-kv`, or `fs` for a single server) or any object with `getItem`, `setItem`, `removeItem` and `getKeys`; never a cache driver that evicts entries. ChatGPT needs a Plus subscription or higher to subscribe, and its OAuth provider must issue JWT access tokens whose `aud` is the exact MCP URL. See https://mcp-toolkit.nuxt.dev/1.x/core/events/chatgpt (eve: /1.x/core/events/eve, AI SDK: /1.x/core/events/ai-sdk). For poll, add `check(args, { cursor, maxEvents, maxAgeMs? }, event)` returning `{ events, cursor, hasMore?, truncated? }`; with a `null` cursor return only the starting cursor. With `check`, webhook subscribers can replay from a cursor; pass `emit({ eventId, cursor, data })` with the position after each occurrence. `retryEvents()` also ends subscriptions to removed event types or incompatibly changed schemas with a signed `terminated` envelope; call `definition.terminate({ principal, match? })` when access is revoked. Give every occurrence a stable `eventId`. `eventsOptions.chatgpt` (default `true`) speaks ChatGPT's draft dialect: top-level `capabilities.events`, `webhook-id` equal to `eventId`, `-32015` for a failed callback. See https://mcp-toolkit.nuxt.dev/1.x/core/events.
+`defineMcpEvent` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) with webhook and poll delivery. Read [events](references/events.md) before adding an event type, webhook storage, or a ChatGPT, eve, or AI SDK subscriber.
