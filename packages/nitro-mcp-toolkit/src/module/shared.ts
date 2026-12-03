@@ -282,7 +282,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         middleware: false,
       })
 
-      // Answered only when the endpoint issues its own tokens, as with `accounts()` or `github()`.
+      // Answered only when the endpoint issues its own tokens, as with `accounts()`.
       const issuerId = `#mcp/${slug}/oauth-server`
       const issuerMetadataId = `#mcp/${slug}/oauth-server-metadata`
       nitro.options.virtual[issuerId] = () => renderOAuthServer(handlerId, 'routes')

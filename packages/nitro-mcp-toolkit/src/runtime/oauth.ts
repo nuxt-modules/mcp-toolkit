@@ -140,7 +140,7 @@ export interface McpOAuthOptions {
    * ```
    */
   serviceTokens?: McpOAuthServiceToken[]
-  /** @internal Set by `accounts()` and `github()`, which issue tokens themselves. */
+  /** @internal Set by `accounts()`, which issues tokens itself. */
   readonly [oauthServer]?: McpOAuthServerFactory
 }
 
@@ -228,7 +228,7 @@ export interface McpOAuth {
   authorizationServerHandler: (event: McpMetadataEvent) => Promise<Response>
   /**
    * Serves `<resource path>/oauth/*` when this endpoint is its own
-   * authorization server, as with `accounts()` or `github()`.
+   * authorization server, as with `accounts()`.
    */
   routesHandler?: (event: H3Event | McpNodeEvent) => Promise<Response>
   /**

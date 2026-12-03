@@ -70,10 +70,6 @@
       "types": "./dist/runtime/oauth/accounts.d.ts",
       "import": "./dist/runtime/oauth/accounts.js"
     },
-    "./oauth/github": {
-      "types": "./dist/runtime/oauth/github.d.ts",
-      "import": "./dist/runtime/oauth/github.js"
-    },
     "./oauth/better-auth": {
       "types": "./dist/runtime/oauth/better-auth.d.ts",
       "import": "./dist/runtime/oauth/better-auth.js"

@@ -18,8 +18,7 @@ import type {
 /** Who is signed in: `sub` plus any claims `authorize` and tools read from `event.context.oauth`. */
 export type McpAccount = McpOAuthClaims & { sub: string }
 
-/** Options every endpoint-issued OAuth server takes beside its sign-in step. */
-export interface McpOAuthServerOptions {
+export interface AccountsOptions {
   /** This MCP endpoint, which is also the token issuer. Defaults to the route of the `mcp()` serving it. */
   resource?: string
   /**
@@ -34,9 +33,6 @@ export interface McpOAuthServerOptions {
   extraScopes?: string[]
   /** Static bearer tokens for callers that cannot sign in, such as a scheduled job. */
   serviceTokens?: McpOAuthServiceToken[]
-}
-
-export interface AccountsOptions extends McpOAuthServerOptions {
   /**
    * The app's sign-in page, for someone who is not signed in. A path gets
    * `?redirect=<path to resume>` appended; a function builds the URL from that path.
@@ -46,92 +42,50 @@ export interface AccountsOptions extends McpOAuthServerOptions {
   login: string | ((returnTo: string) => string)
   /** The user signed in to the app on this request, read from its own session, or nothing. */
   user: (event: H3Event) => McpAccount | null | undefined | Promise<McpAccount | null | undefined>
+  /**
+   * The app's own consent page, as a path on this site. It receives
+   * `?request=<id>`, reads the request from `<route>/oauth/consent?request=<id>`
+   * as an `McpConsentRequest`, and posts its `form` back. Without it, the
+   * endpoint serves a plain built-in page.
+   *
+   * @example '/oauth/consent'
+   */
+  consent?: string
+}
+
+/** What the user is asked to approve, for an app's own consent page. */
+export interface McpConsentRequest {
+  /** The name the client gave. Unverified unless `clientHost` is set. */
+  clientName: string
+  /** Host of the client's metadata document, which vouches for its name. Absent when the client registered itself. */
+  clientHost?: string
+  /** Host the browser returns to after the decision. */
+  redirectHost: string
+  /** The client only receives sign-ins on this computer, so any local program can claim its name. */
+  localOnly: boolean
+  /** The MCP endpoint the client asks to use. */
+  resource: string
+  /** The scopes the client receives on approval. */
+  scopes: string[]
+  /** Who is signed in. Absent when the user signs in after approving. */
+  account?: { sub: string; name: string }
+  /**
+   * Post these as an `application/x-www-form-urlencoded` form from the page
+   * itself, with `action=approve` or `action=deny`, so the browser follows the
+   * redirect to the client.
+   */
+  form: { action: string; request: string; csrf: string }
 }
 
 /** OAuth options for an endpoint that issues its own tokens. Pass them to `defineMcpServer({ oauth })`. */
-export type McpOAuthServer = McpOAuthServerOptions & {
+export type McpOAuthServer = Pick<
+  AccountsOptions,
+  'resource' | 'scopes' | 'extraScopes' | 'serviceTokens'
+> & {
   readonly [oauthServer]: McpOAuthServerFactory
 }
 
-/** What an upstream identity provider needs to say for the server to sign users in with it. */
-export interface UpstreamProvider {
-  /** Path segment of the callback route: `/oauth/callback/{id}`. */
-  id: string
-  /** Shown on the consent page. */
-  name: string
-  clientId: string
-  clientSecret: string
-  authorizeUrl: string
-  tokenUrl: string
-  /** Upstream scopes requested on every sign-in. */
-  scopes: readonly string[]
-  /** Claims for `event.context.oauth`; throws `UpstreamRejected` when the upstream refuses the token. */
-  profile: (accessToken: string) => Promise<McpAccount>
-  /** Revokes an upstream access token. */
-  revoke: (accessToken: string) => Promise<void>
-  /** Called when the upstream issues a token without a refresh token. */
-  onNonExpiringToken?: () => void
-}
-
-/** Thrown by `profile` when the upstream refuses the token or the user. */
-export class UpstreamRejected extends Error {}
-
-const upstreamByEvent = new WeakMap<H3Event, string>()
-
-/**
- * The upstream access token behind this request's bearer token, for calling
- * the provider's API from a tool. It never leaves the server.
- */
-export function upstreamToken(event: H3Event): string {
-  const token = upstreamByEvent.get(event)
-  if (!token) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `upstreamToken()` needs a request authenticated by an upstream provider such as `github()`.',
-    )
-  }
-  return token
-}
-
-type Purpose =
-  | 'client'
-  | 'consent'
-  | 'consented'
-  | 'approved'
-  | 'pending'
-  | 'session'
-  | 'code'
-  | 'access'
-  | 'refresh'
-
-interface Upstream {
-  accessToken: string
-  refreshToken?: string
-  /** Epoch seconds. */
-  accessExpiresAt?: number
-  refreshExpiresAt?: number
-}
-
-interface SignedIn {
-  account: McpAccount
-  upstream?: Upstream
-}
-
-// How the server learns who is signed in: the app's own session, or an upstream provider.
-interface AccountSource {
-  /** Named on the consent page when nobody is signed in yet. */
-  name?: string
-  /** Upstream permissions listed on the consent page. */
-  permissions?: readonly string[]
-  current: (event: H3Event) => Promise<SignedIn | undefined>
-  /** Signs the user in, then sends the browser to `returnTo`. */
-  login: (event: H3Event, returnTo: string) => Promise<Response>
-  callbacks?: Record<string, (event: H3Event) => Promise<Response>>
-  /** Cookies to clear once a code is issued. */
-  signedOut?: string[]
-  /** The account to keep on refresh, or nothing when the grant is no longer valid. */
-  refresh?: (signedIn: SignedIn) => Promise<SignedIn | undefined>
-  revoke?: (accessToken: string) => Promise<void>
-}
+type Purpose = 'client' | 'consent' | 'consented' | 'approved' | 'code' | 'access' | 'refresh'
 
 interface Client {
   clientId: string
@@ -150,7 +104,8 @@ interface AuthorizationRequest {
   scope: string[]
 }
 
-interface Grant extends SignedIn {
+interface Grant {
+  account: McpAccount
   client_id: string
   scope: string[]
   /** Epoch seconds after which refreshing stops. */
@@ -163,6 +118,7 @@ interface ClientPayload extends JWTPayload {
 }
 interface ConsentPayload extends JWTPayload {
   request: AuthorizationRequest
+  details: Omit<McpConsentRequest, 'form'>
   csrf: string
   /** The authorization request's query, to resume it after sign-in. */
   query: string
@@ -179,11 +135,6 @@ interface ApprovedPayload extends JWTPayload {
   code_challenge: string
   scope: string[]
 }
-interface PendingPayload extends JWTPayload {
-  returnTo: string
-  verifier: string
-}
-interface SessionPayload extends JWTPayload, SignedIn {}
 interface CodePayload extends JWTPayload {
   grant: Grant
   redirect_uri: string
@@ -194,7 +145,6 @@ interface RefreshPayload extends JWTPayload {
 }
 interface AccessPayload extends JWTPayload {
   account: McpAccount
-  upstream?: string
   client_id: string
   scope?: string
 }
@@ -203,7 +153,7 @@ const ACCESS_TTL = 600
 const CODE_TTL = 60
 const FLOW_TTL = 600
 const CONSENT_TTL = 60 * 60 * 24 * 365
-// Without an upstream refresh lifetime, the grant ends here and the user signs in again.
+// The grant ends here and the user signs in again.
 const GRANT_TTL = 60 * 60 * 24 * 30
 const MAX_CONSENTED_CLIENTS = 20
 const MAX_BODY = 8192
@@ -218,7 +168,6 @@ const VERIFIER = /^[\w.~-]{43,128}$/
 const CONSENT_COOKIE = '__Host-mcp-oauth-consent'
 const CSRF_COOKIE = '__Host-mcp-oauth-csrf'
 const APPROVED_COOKIE = '__Host-mcp-oauth-approved'
-const PENDING_COOKIE = '__Host-mcp-oauth-pending-'
 const NOT_ALLOWED = 'This account may not use this MCP server.'
 
 const encoder = new TextEncoder()
@@ -246,7 +195,7 @@ function keyring(secret: string): (purpose: Purpose) => Promise<Uint8Array> {
             {
               name: 'HKDF',
               hash: 'SHA-256',
-              salt: encoder.encode('nitro-mcp-toolkit/oauth-proxy'),
+              salt: encoder.encode('nitro-mcp-toolkit/oauth-accounts'),
               info: encoder.encode(purpose),
             },
             key,
@@ -464,18 +413,6 @@ async function formBody(request: Request): Promise<URLSearchParams | undefined> 
   return text === undefined ? undefined : new URLSearchParams(text)
 }
 
-function secretFrom(
-  value: string | undefined,
-  id: 'mcp.INVALID_ACCOUNTS_CONFIG' | 'mcp.INVALID_GITHUB_CONFIG',
-  name: string,
-): string | undefined {
-  const secret = value ?? envValue(['NUXT_MCP_OAUTH_SECRET', 'NITRO_MCP_OAUTH_SECRET'])
-  if (secret !== undefined && secret.length < 32) {
-    throw configError(id, `\`${name}.secret\` must be at least 32 characters.`)
-  }
-  return secret
-}
-
 /**
  * Sign MCP clients in with the app's own accounts. The endpoint becomes an
  * OAuth 2.1 authorization server: a client opens `/oauth/authorize`, the user
@@ -484,174 +421,32 @@ function secretFrom(
  * issues is sealed under `secret`.
  */
 export function accounts(options: AccountsOptions): McpOAuthServer {
-  const secret = secretFrom(options.secret, 'mcp.INVALID_ACCOUNTS_CONFIG', 'accounts')
+  const secret = options.secret ?? envValue(['NUXT_MCP_OAUTH_SECRET', 'NITRO_MCP_OAUTH_SECRET'])
   if (!secret) {
     throw configError(
       'mcp.INVALID_ACCOUNTS_CONFIG',
       '`accounts` needs a `secret`, or `NUXT_MCP_OAUTH_SECRET`.',
     )
   }
-  const { login, user } = options
-  return authorizationServer({
-    shared: options,
-    secret,
-    source: () => ({
-      async current(event) {
-        const account = await user(event)
-        if (!account) return undefined
-        if (typeof account.sub !== 'string' || account.sub === '') {
-          throw new Error(
-            '[nitro-mcp-toolkit] `accounts.user` must return an account with a non-empty `sub`.',
-          )
-        }
-        return { account }
-      },
-      async login(_event, returnTo) {
-        const location =
-          typeof login === 'function'
-            ? login(returnTo)
-            : `${login}${login.includes('?') ? '&' : '?'}redirect=${encodeURIComponent(returnTo)}`
-        return redirect(location, [], 303)
-      },
-    }),
-  })
-}
-
-/**
- * An authorization server that signs users in with an upstream provider.
- *
- * @internal Presets such as `github()` build on it.
- */
-export function oauthProxy(
-  options: McpOAuthServerOptions & {
-    provider: UpstreamProvider
-    /** Used when no `secret` is set or configured. */
-    fallbackSecret: string
-  },
-): McpOAuthServer {
-  const { provider } = options
-  const secret = secretFrom(options.secret, 'mcp.INVALID_GITHUB_CONFIG', provider.id)
-  return authorizationServer({
-    shared: options,
-    secret: secret ?? options.fallbackSecret,
-    source: (sealer, issuer) => upstreamSource(provider, sealer, issuer),
-  })
-}
-
-function upstreamSource(provider: UpstreamProvider, sealer: Sealer, issuer: string): AccountSource {
-  const callback = `${issuer}/oauth/callback/${provider.id}`
-  const session = `__Host-mcp-oauth-${provider.id}`
-
-  async function exchange(body: Record<string, string>): Promise<Upstream | undefined> {
-    const response = await fetch(provider.tokenUrl, {
-      method: 'POST',
-      headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: provider.clientId,
-        client_secret: provider.clientSecret,
-        ...body,
-      }),
-    })
-    const data: unknown = await response.json().catch(() => undefined)
-    if (!response.ok || !isRecord(data) || typeof data.access_token !== 'string') return undefined
-    const issuedAt = now()
-    if (typeof data.refresh_token !== 'string') provider.onNonExpiringToken?.()
-    return {
-      accessToken: data.access_token,
-      ...(typeof data.refresh_token === 'string' ? { refreshToken: data.refresh_token } : {}),
-      ...(typeof data.expires_in === 'number'
-        ? { accessExpiresAt: issuedAt + data.expires_in }
-        : {}),
-      ...(typeof data.refresh_token_expires_in === 'number'
-        ? { refreshExpiresAt: issuedAt + data.refresh_token_expires_in }
-        : {}),
-    }
+  if (secret.length < 32) {
+    throw configError(
+      'mcp.INVALID_ACCOUNTS_CONFIG',
+      '`accounts.secret` must be at least 32 characters.',
+    )
   }
-
-  async function profile(upstream: Upstream): Promise<McpAccount | undefined> {
-    try {
-      return await provider.profile(upstream.accessToken)
-    } catch (error) {
-      if (error instanceof UpstreamRejected) return undefined
-      throw error
-    }
+  if (options.consent !== undefined && !/^\/(?!\/)/.test(options.consent)) {
+    throw configError(
+      'mcp.INVALID_ACCOUNTS_CONFIG',
+      '`accounts.consent` must be a path on this site, such as `/oauth/consent`.',
+    )
   }
-
+  const { resource, scopes, extraScopes, serviceTokens } = options
   return {
-    name: provider.name,
-    permissions: provider.scopes,
-    async current(event) {
-      const signedIn = await sealer.open<SessionPayload>('session', cookies(event.req).get(session))
-      return (
-        signedIn && {
-          account: signedIn.account,
-          ...(signedIn.upstream ? { upstream: signedIn.upstream } : {}),
-        }
-      )
-    },
-    async login(_event, returnTo) {
-      const state = randomToken()
-      const verifier = randomToken()
-      const url = new URL(provider.authorizeUrl)
-      url.searchParams.set('client_id', provider.clientId)
-      url.searchParams.set('redirect_uri', callback)
-      url.searchParams.set('state', state)
-      url.searchParams.set('code_challenge', await s256(verifier))
-      url.searchParams.set('code_challenge_method', 'S256')
-      if (provider.scopes.length) url.searchParams.set('scope', provider.scopes.join(' '))
-      const pending = await sealer.seal('pending', { returnTo, verifier }, FLOW_TTL)
-      return redirect(url.href, [setCookie(PENDING_COOKIE + state, pending, FLOW_TTL)], 303)
-    },
-    callbacks: {
-      [`/oauth/callback/${provider.id}`]: async (event) => {
-        const params = new URL(event.req.url).searchParams
-        const state = params.get('state')
-        const pending = state
-          ? await sealer.open<PendingPayload>(
-              'pending',
-              cookies(event.req).get(PENDING_COOKIE + state),
-            )
-          : undefined
-        if (!state || !pending) {
-          return errorPage(
-            'This sign-in expired or was started in another browser. Start again from your MCP client.',
-          )
-        }
-        const code = params.get('code')
-        if (!code) return errorPage(`${provider.name} sign-in was not completed.`)
-        const upstream = await exchange({
-          grant_type: 'authorization_code',
-          code,
-          redirect_uri: callback,
-          code_verifier: pending.verifier,
-        })
-        const account = upstream && (await profile(upstream))
-        if (!upstream || !account) return errorPage(`${provider.name} refused the sign-in.`, 403)
-        return redirect(
-          pending.returnTo,
-          [
-            setCookie(PENDING_COOKIE + state, '', 0),
-            setCookie(
-              session,
-              await sealer.seal('session', { account, upstream }, FLOW_TTL),
-              FLOW_TTL,
-            ),
-          ],
-          303,
-        )
-      },
-    },
-    signedOut: [setCookie(session, '', 0)],
-    async refresh({ upstream }) {
-      if (!upstream) return undefined
-      // An upstream refresh token works once, so replaying an old refresh token fails here.
-      const next = upstream.refreshToken
-        ? await exchange({ grant_type: 'refresh_token', refresh_token: upstream.refreshToken })
-        : upstream
-      const account = next && (await profile(next))
-      return next && account ? { account, upstream: next } : undefined
-    },
-    revoke: provider.revoke,
+    ...(resource ? { resource } : {}),
+    ...(scopes ? { scopes } : {}),
+    ...(extraScopes ? { extraScopes } : {}),
+    ...(serviceTokens ? { serviceTokens } : {}),
+    [oauthServer]: (context) => endpointServer(secret, options, context),
   }
 }
 
@@ -663,35 +458,18 @@ function displayName(account: McpAccount): string {
   return account.sub
 }
 
-function authorizationServer(options: {
-  shared: McpOAuthServerOptions
-  secret: string
-  source: (sealer: Sealer, issuer: string) => AccountSource
-}): McpOAuthServer {
-  const { resource, scopes, extraScopes, serviceTokens } = options.shared
-  return {
-    ...(resource ? { resource } : {}),
-    ...(scopes ? { scopes } : {}),
-    ...(extraScopes ? { extraScopes } : {}),
-    ...(serviceTokens ? { serviceTokens } : {}),
-    [oauthServer]: (context) => endpointServer(options.secret, options.source, context),
-  }
-}
-
 // Each endpoint is its own issuer, with its routes under its own path, so two
 // endpoints on one site never accept each other's codes, clients or tokens.
 function endpointServer(
   secret: string,
-  createSource: (sealer: Sealer, issuer: string) => AccountSource,
+  options: AccountsOptions,
   context: Parameters<McpOAuthServerFactory>[0],
 ): McpOAuthServerParts {
   const { resource } = context
   const issuer = resource
   const base = new URL(resource).pathname.replace(/\/+$/, '')
   const supported = [...context.scopes]
-  const sealer = createSealer(secret, issuer)
-  const { seal, open } = sealer
-  const source = createSource(sealer, issuer)
+  const { seal, open } = createSealer(secret, issuer)
   const metadataDocuments = new Map<string, { client: Client; expires: number }>()
 
   async function fetchMetadataDocument(url: URL): Promise<Client | undefined> {
@@ -758,6 +536,27 @@ function endpointServer(
     return asked.length ? supported.filter((scope) => asked.includes(scope)) : [...supported]
   }
 
+  async function currentAccount(event: H3Event): Promise<McpAccount | undefined> {
+    const account = await options.user(event)
+    if (!account) return undefined
+    if (typeof account.sub !== 'string' || account.sub === '') {
+      throw configError(
+        'mcp.INVALID_ACCOUNTS_CONFIG',
+        '`accounts.user` must return an account with a non-empty `sub`.',
+      )
+    }
+    return account
+  }
+
+  function signIn(returnTo: string): Response {
+    const { login } = options
+    const location =
+      typeof login === 'function'
+        ? login(returnTo)
+        : `${login}${login.includes('?') ? '&' : '?'}redirect=${encodeURIComponent(returnTo)}`
+    return redirect(location, [], 303)
+  }
+
   // The requested scopes `authorize` lets this account receive, or nothing when it refuses the account.
   async function allowedScopes(
     account: McpAccount,
@@ -786,13 +585,13 @@ function endpointServer(
 
   // Issues the code. Reached only after this browser approved the client for this account.
   async function complete(
-    signedIn: SignedIn,
+    account: McpAccount,
     authorization: AuthorizationRequest,
     event: H3Event,
     extraCookies: string[] = [],
   ): Promise<Response> {
     const request = event.req
-    const scope = await allowedScopes(signedIn.account, authorization.scope, event)
+    const scope = await allowedScopes(account, authorization.scope, event)
     if (!scope) {
       return redirect(
         clientRedirect(authorization, { error: 'access_denied', error_description: NOT_ALLOWED }),
@@ -800,10 +599,10 @@ function endpointServer(
       )
     }
     const grant: Grant = {
-      ...signedIn,
+      account,
       client_id: authorization.client_id,
       scope,
-      expires_at: signedIn.upstream?.refreshExpiresAt ?? now() + GRANT_TTL,
+      expires_at: now() + GRANT_TTL,
     }
     const code = await seal(
       'code',
@@ -814,7 +613,7 @@ function endpointServer(
       },
       CODE_TTL,
     )
-    const pair = `${signedIn.account.sub} ${authorization.client_id}`
+    const pair = `${account.sub} ${authorization.client_id}`
     const remembered = await consented(request)
     const before = remembered.find((entry) => entry.pair === pair)?.scope ?? []
     const approved = [
@@ -829,47 +628,71 @@ function endpointServer(
         CONSENT_TTL,
       ),
       setCookie(APPROVED_COOKIE, '', 0),
-      ...(source.signedOut ?? []),
     ])
   }
 
-  function consentPage(
+  function consentDetails(
     client: Client,
     request: AuthorizationRequest,
-    sealed: string,
-    csrf: string,
     account: McpAccount | undefined,
-  ) {
-    const redirectHost = new URL(request.redirect_uri).host
-    const loopback = client.redirectUris.every((uri) => {
-      const url = parseUrl(uri)
-      return !url || url.protocol !== 'https:' || LOOPBACK_HOSTS.has(url.hostname)
-    })
-    const identity = client.metadataDocument
-      ? `<dt>Client</dt><dd>${escapeHtml(new URL(client.clientId).host)}</dd>`
-      : '<dt>Client</dt><dd>Registered itself; its name is not verified</dd>'
+  ): Omit<McpConsentRequest, 'form'> {
+    return {
+      clientName: client.clientName,
+      ...(client.metadataDocument ? { clientHost: new URL(client.clientId).host } : {}),
+      redirectHost: new URL(request.redirect_uri).host,
+      localOnly: client.redirectUris.every((uri) => {
+        const url = parseUrl(uri)
+        return !url || url.protocol !== 'https:' || LOOPBACK_HOSTS.has(url.hostname)
+      }),
+      resource,
+      scopes: request.scope,
+      ...(account ? { account: { sub: account.sub, name: displayName(account) } } : {}),
+    }
+  }
+
+  function consentForm(sealed: string, csrf: string): McpConsentRequest['form'] {
+    return { action: `${base}/oauth/authorize`, request: sealed, csrf }
+  }
+
+  function consentPage(details: Omit<McpConsentRequest, 'form'>, sealed: string, csrf: string) {
+    const name = escapeHtml(details.clientName)
     const rows = [
-      identity,
-      `<dt>Sends you back to</dt><dd>${escapeHtml(redirectHost)}</dd>`,
-      `<dt>Server</dt><dd>${escapeHtml(resource)}</dd>`,
-      request.scope.length ? `<dt>Access</dt><dd>${escapeHtml(request.scope.join(', '))}</dd>` : '',
-      account ? `<dt>Signed in as</dt><dd>${escapeHtml(displayName(account))}</dd>` : '',
-      source.permissions?.length
-        ? `<dt>${escapeHtml(source.name ?? 'Upstream')} access</dt><dd>${escapeHtml(source.permissions.join(', '))}</dd>`
+      `<dt>Client</dt><dd>${details.clientHost ? escapeHtml(details.clientHost) : 'Registered itself; its name is not verified'}</dd>`,
+      `<dt>Sends you back to</dt><dd>${escapeHtml(details.redirectHost)}</dd>`,
+      `<dt>Server</dt><dd>${escapeHtml(details.resource)}</dd>`,
+      details.scopes.length
+        ? `<dt>Access</dt><dd>${escapeHtml(details.scopes.join(', '))}</dd>`
         : '',
+      details.account ? `<dt>Signed in as</dt><dd>${escapeHtml(details.account.name)}</dd>` : '',
     ].join('')
-    const warning = loopback
+    const warning = details.localOnly
       ? '<p class="warn">This client only receives sign-ins on this computer. Any program running locally can claim its name, so approve only if you started this sign-in yourself.</p>'
       : ''
-    const next = account
-      ? ''
-      : ` You will sign in${source.name ? ` with ${escapeHtml(source.name)}` : ''} next.`
+    const next = details.account ? '' : ' You will sign in next.'
+    const form = consentForm(sealed, csrf)
     return page(
-      `Connect ${client.clientName}`,
-      `<h1>Connect ${escapeHtml(client.clientName)}?</h1><p>${escapeHtml(client.clientName)} wants to use this MCP server as you.${next}</p><dl>${rows}</dl>${warning}<form method="post" action="${escapeHtml(base)}/oauth/authorize"><input type="hidden" name="request" value="${escapeHtml(sealed)}"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button name="action" value="approve">Approve</button><button name="action" value="deny">Cancel</button></form>`,
+      `Connect ${details.clientName}`,
+      `<h1>Connect ${name}?</h1><p>${name} wants to use this MCP server as you.${next}</p><dl>${rows}</dl>${warning}<form method="post" action="${escapeHtml(form.action)}"><input type="hidden" name="request" value="${escapeHtml(form.request)}"><input type="hidden" name="csrf" value="${escapeHtml(form.csrf)}"><button name="action" value="approve">Approve</button><button name="action" value="deny">Cancel</button></form>`,
       200,
       { 'set-cookie': setCookie(CSRF_COOKIE, csrf, FLOW_TTL) },
     )
+  }
+
+  // Read by the app's own consent page. The request is sealed, so its details can't be forged.
+  async function consentRequest(event: H3Event): Promise<Response> {
+    const sealed = new URL(event.req.url).searchParams.get('request')
+    const consent = await open<ConsentPayload>('consent', sealed)
+    if (!consent || !sealed) {
+      return Response.json(
+        {
+          error: 'invalid_request',
+          error_description: 'This consent request expired. Start again from your MCP client.',
+        },
+        { status: 400, headers: { 'cache-control': 'no-store' } },
+      )
+    }
+    const body: McpConsentRequest = { ...consent.details, form: consentForm(sealed, consent.csrf) }
+    return Response.json(body, { headers: { 'cache-control': 'no-store' } })
   }
 
   async function authorize(event: H3Event): Promise<Response> {
@@ -911,9 +734,9 @@ function endpointServer(
     const resourceParam = params.get('resource')
     if (resourceParam !== null && normalizeResourceParam(resourceParam) !== resource)
       return refuse('invalid_target', `This server only issues tokens for ${resource}.`)
-    const signedIn = await source.current(event)
-    const scope = signedIn
-      ? await allowedScopes(signedIn.account, grantedScopes(params.get('scope')), event)
+    const account = await currentAccount(event)
+    const scope = account
+      ? await allowedScopes(account, grantedScopes(params.get('scope')), event)
       : grantedScopes(params.get('scope'))
     if (!scope) return refuse('access_denied', NOT_ALLOWED)
 
@@ -926,7 +749,7 @@ function endpointServer(
       ...(state === undefined ? {} : { state }),
     }
 
-    if (signedIn) {
+    if (account) {
       const approval = await open<ApprovedPayload>(
         'approved',
         cookies(event.req).get(APPROVED_COOKIE),
@@ -939,25 +762,32 @@ function endpointServer(
         approval.redirect_uri === redirectUri &&
         approval.code_challenge === challenge &&
         covers(approval.scope)
-      const pair = `${signedIn.account.sub} ${client.clientId}`
+      const pair = `${account.sub} ${client.clientId}`
       const remembered = (await consented(event.req)).find((entry) => entry.pair === pair)
       if (approvedNow || (remembered && covers(remembered.scope))) {
-        return complete(signedIn, authorization, event)
+        return complete(account, authorization, event)
       }
     }
 
     const csrf = randomToken()
+    const details = consentDetails(client, authorization, account)
     const sealed = await seal(
       'consent',
       {
         request: authorization,
+        details,
         csrf,
         query: url.search,
-        ...(signedIn ? { account: signedIn.account.sub } : {}),
+        ...(account ? { account: account.sub } : {}),
       },
       FLOW_TTL,
     )
-    return consentPage(client, authorization, sealed, csrf, signedIn?.account)
+    if (!options.consent) return consentPage(details, sealed, csrf)
+    const { consent } = options
+    return redirect(
+      `${consent}${consent.includes('?') ? '&' : '?'}request=${encodeURIComponent(sealed)}`,
+      [setCookie(CSRF_COOKIE, csrf, FLOW_TTL)],
+    )
   }
 
   async function decide(event: H3Event): Promise<Response> {
@@ -985,15 +815,15 @@ function endpointServer(
       )
     }
 
-    const signedIn = await source.current(event)
-    if (signedIn) {
-      if (consent.account !== undefined && consent.account !== signedIn.account.sub) {
+    const account = await currentAccount(event)
+    if (account) {
+      if (consent.account !== undefined && consent.account !== account.sub) {
         return errorPage(
           'You signed in as someone else while this page was open. Start again from your MCP client.',
           403,
         )
       }
-      return complete(signedIn, consent.request, event, [clearCsrf])
+      return complete(account, consent.request, event, [clearCsrf])
     }
 
     // Approved before signing in: the approval waits in this browser for this exact request.
@@ -1007,22 +837,18 @@ function endpointServer(
       },
       FLOW_TTL,
     )
-    const response = await source.login(event, `${base}/oauth/authorize${consent.query}`)
+    const response = signIn(`${base}/oauth/authorize${consent.query}`)
     response.headers.append('set-cookie', clearCsrf)
     response.headers.append('set-cookie', setCookie(APPROVED_COOKIE, approval, FLOW_TTL))
     return response
   }
 
   async function issue(grant: Grant): Promise<Response> {
-    const remaining = grant.upstream?.accessExpiresAt
-      ? grant.upstream.accessExpiresAt - now()
-      : ACCESS_TTL
-    const ttl = Math.max(1, Math.min(ACCESS_TTL, remaining))
+    const ttl = ACCESS_TTL
     const access: JWTPayload = {
       sub: grant.account.sub,
       client_id: grant.client_id,
       account: grant.account,
-      ...(grant.upstream ? { upstream: grant.upstream.accessToken } : {}),
       ...(grant.scope.length ? { scope: grant.scope.join(' ') } : {}),
     }
     return json({
@@ -1066,15 +892,7 @@ function endpointServer(
       if (!refresh || refresh.grant.client_id !== clientId) {
         return oauthError('invalid_grant', 'The refresh token is invalid or expired.')
       }
-      const { grant } = refresh
-      const next = source.refresh ? await source.refresh(grant) : grant
-      if (!next) return oauthError('invalid_grant', 'This sign-in is no longer valid.')
-      return issue({
-        ...grant,
-        account: next.account,
-        ...(next.upstream ? { upstream: next.upstream } : {}),
-        expires_at: next.upstream?.refreshExpiresAt ?? grant.expires_at,
-      })
+      return issue(refresh.grant)
     }
 
     return oauthError('unsupported_grant_type', 'Use `authorization_code` or `refresh_token`.')
@@ -1130,28 +948,11 @@ function endpointServer(
     )
   }
 
-  async function revoke(event: H3Event): Promise<Response> {
-    const form = await formBody(event.req)
-    if (!form) return oauthError('invalid_request', 'Send a form-encoded body.')
-    const value = form.get('token')
-    const refresh = await open<RefreshPayload>('refresh', value)
-    const access = refresh ? undefined : await open<AccessPayload>('access', value, resource)
-    const upstream = refresh?.grant.upstream?.accessToken ?? access?.upstream
-    if (upstream && source.revoke) await source.revoke(upstream)
-    return new Response(null, { status: 200, headers: { ...CORS, 'cache-control': 'no-store' } })
-  }
-
   const routes: Record<string, Partial<Record<string, (event: H3Event) => Promise<Response>>>> = {
     [`${base}/oauth/register`]: { POST: register },
     [`${base}/oauth/authorize`]: { GET: authorize, POST: decide },
     [`${base}/oauth/token`]: { POST: token },
-    [`${base}/oauth/revoke`]: { POST: revoke },
-    ...Object.fromEntries(
-      Object.entries(source.callbacks ?? {}).map(([path, handle]) => [
-        `${base}${path}`,
-        { GET: handle },
-      ]),
-    ),
+    ...(options.consent ? { [`${base}/oauth/consent`]: { GET: consentRequest } } : {}),
   }
 
   const metadata = {
@@ -1159,12 +960,10 @@ function endpointServer(
     authorization_endpoint: `${issuer}/oauth/authorize`,
     token_endpoint: `${issuer}/oauth/token`,
     registration_endpoint: `${issuer}/oauth/register`,
-    revocation_endpoint: `${issuer}/oauth/revoke`,
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
-    revocation_endpoint_auth_methods_supported: ['none'],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
     ...(supported.length ? { scopes_supported: supported } : {}),
@@ -1194,7 +993,6 @@ function endpointServer(
         ...(access.exp === undefined ? {} : { exp: access.exp }),
         ...(access.scope ? { scope: access.scope } : {}),
       }
-      if (access.upstream) upstreamByEvent.set(event, access.upstream)
       return true
     },
     async authorizationServerHandler(event) {

@@ -71,10 +71,6 @@
       "types": "./dist/runtime/oauth/accounts.d.mts",
       "import": "./dist/runtime/oauth/accounts.mjs"
     },
-    "./oauth/github": {
-      "types": "./dist/runtime/oauth/github.d.mts",
-      "import": "./dist/runtime/oauth/github.mjs"
-    },
     "./servers": {
       "types": "./dist/runtime/servers.d.mts",
       "import": "./dist/runtime/servers.mjs"
