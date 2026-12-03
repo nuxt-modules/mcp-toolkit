@@ -92,6 +92,14 @@ export const mcpErrors = defineErrorCatalog(
       why: 'The tool declares an outputSchema, and the MCP specification requires its structured results to conform to it.',
       fix: 'Return data that matches the outputSchema from the handler, or change the schema to describe what it returns.',
     },
+    TOOL_FAILED: {
+      status: 500,
+      meta: { jsonrpc: INTERNAL_ERROR },
+      message: ({ tool }: { tool: string }) =>
+        `The tool ${JSON.stringify(tool)} failed on the server.`,
+      why: 'The tool threw an error that is not meant for the client, so its details stay in the server logs.',
+      fix: 'Try again later, or continue without this tool. Server developers: throw an H3 or evlog error for a message the client should read.',
+    },
     INPUT_UNAVAILABLE: {
       status: 500,
       meta: { jsonrpc: INTERNAL_ERROR },

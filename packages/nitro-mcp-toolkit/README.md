@@ -343,7 +343,8 @@ Return whatever is natural; the toolkit builds the protocol result.
 | `string`                    | one text block                      |
 | `number`, `boolean`         | one text block, stringified         |
 | `null`, `undefined`         | no content                          |
-| object, array               | one text block of pretty JSON       |
+| object                      | `structuredContent` and its JSON    |
+| array                       | one text block of JSON              |
 | a full `CallToolResult`     | used as-is without an output schema |
 | `imageResult(base64, mime)` | an image block                      |
 | `audioResult(base64, mime)` | an audio block                      |
@@ -382,7 +383,7 @@ A return that doesn't actually satisfy a declared `outputSchema` is a protocol e
 
 ### Errors
 
-Throw. A thrown error becomes an `isError` result rather than a transport failure, so the session survives and the model can read what went wrong. `HTTPError` from h3 keeps its status and data.
+Throw. A thrown error becomes an `isError` result rather than a transport failure, so the session survives. `HTTPError` from h3 keeps its message, status and data, at any status. Any other error is logged and answers the toolkit's evlog error `mcp.TOOL_FAILED` (`The tool "<name>" failed on the server.`, with its why and fix), so a failed query or a missing secret never reaches the model; with `NODE_ENV=development` the client gets its message instead.
 
 ```ts
 import { HTTPError } from 'h3'

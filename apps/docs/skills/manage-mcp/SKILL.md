@@ -61,7 +61,7 @@ With input, callbacks receive `(args, event)`; without input, they receive `even
 
 ## Results, resources, and prompts
 
-Tool values are normalized automatically. `outputSchema` narrows and validates the return type: return schema data directly. Use `toolResult()` for a full protocol envelope alongside an output schema. `imageResult` and `audioResult` produce media blocks. Thrown application errors become `isError` tool results; do not leak private diagnostics.
+Tool values are normalized automatically. `outputSchema` narrows and validates the return type: return schema data directly. Use `toolResult()` for a full protocol envelope alongside an output schema. `imageResult` and `audioResult` produce media blocks. Thrown H3 and evlog errors become `isError` tool results with their message; any other thrown error answers `The tool "<name>" failed on the server.` outside development. Plain object returns also carry `structuredContent`.
 
 Resources use `uri` or `uriTemplate`, top-level `mimeType`, and a handler returning text or a contents result. Template callbacks receive `(uri, variables, event)`. `list` returns descriptors directly. See [resources](references/resources.md).
 

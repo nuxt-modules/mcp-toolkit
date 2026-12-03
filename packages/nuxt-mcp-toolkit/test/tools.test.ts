@@ -141,7 +141,7 @@ describe('Tools', async () => {
     expect(text).toContain('"fields"')
   })
 
-  it('should convert a thrown plain Error into an isError result', async () => {
+  it('should keep the message of a thrown plain Error on the server', async () => {
     const client = getMcpClient()
 
     const result = await client.callTool({
@@ -151,7 +151,8 @@ describe('Tools', async () => {
 
     expect(result.isError).toBe(true)
     const content = result.content as Array<{ type: string, text?: string }>
-    expect(content[0]?.text).toBe('Something went wrong')
+    expect(content[0]?.text).toContain('[500] mcp.TOOL_FAILED: The tool "error_tool" failed on the server.')
+    expect(content[0]?.text).not.toContain('Something went wrong')
   })
 
   it('limits tools/list to names in the X-MCP-Tools header', async () => {

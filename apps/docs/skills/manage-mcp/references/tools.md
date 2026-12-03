@@ -122,9 +122,9 @@ MCP `_meta` is a separate extension-metadata field. `_meta.inputExamples` is a c
 
 ## Results and errors
 
-Use `toolResult({ content, structuredContent })` for a full protocol envelope alongside an output schema. Without it, objects with fields named `content` or `isError` still mean schema data when an output schema exists. `imageResult` and `audioResult` create media blocks.
+Without an output schema, a plain object return is sent as `structuredContent` plus compact JSON text; arrays stay text only. Use `toolResult({ content, structuredContent })` for a full protocol envelope alongside an output schema. Without it, objects with fields named `content` or `isError` still mean schema data when an output schema exists. `imageResult` and `audioResult` create media blocks.
 
-Thrown application errors become `isError` results; numeric HTTP error status and data are included in the public error text. Arguments that fail input validation produce an `isError` result without invoking the handler. Unknown tools and invalid advertised output produce protocol errors. Keep private diagnostics in application logging.
+Thrown H3 and evlog errors become `isError` results with their message, status and data, at any status. Any other thrown error is logged and answers the `mcp.TOOL_FAILED` evlog error (`The tool "<name>" failed on the server.`), except with `NODE_ENV=development`, where its message is sent. Throw evlog's `createError` (with `why` and `fix`) for anything the model should read. Arguments that fail input validation produce an `isError` result without invoking the handler. Unknown tools and invalid advertised output produce protocol errors. Keep private diagnostics in application logging.
 
 Annotations describe behavior but never grant authorization. Use typed `group`, `tags`, and `scopes` properties; do not hand-build their generated `_meta` entries. For private catalog metadata, use independently authenticated endpoints.
 
