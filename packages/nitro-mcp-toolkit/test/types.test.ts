@@ -211,6 +211,7 @@ it('exposes the OAuth fields', () => {
     | 'auth'
     | 'metadataHandler'
     | 'authorizationServerHandler'
+    | 'routesHandler'
     | 'scopes'
     | 'metadata'
   >()

@@ -296,6 +296,22 @@ export default mcpAiCatalogHandler(${JSON.stringify(routes)})
 `
 }
 
+/** `<route>/oauth/*` and the endpoint's RFC 8414 document, for an endpoint that issues its own tokens. */
+export function renderOAuthServer(handlerId: string, part: 'routes' | 'metadata'): string {
+  const call =
+    part === 'routes'
+      ? 'handler.oauth.routesHandler(event)'
+      : 'handler.oauth.authorizationServerHandler(event)'
+  return `${BANNER}
+import handler from ${JSON.stringify(handlerId)}
+
+export default (event) => {
+  if (!handler.oauth?.routesHandler) return new Response(null, { status: 404 })
+  return ${call}
+}
+`
+}
+
 export function renderRuntimeOAuthMetadata(handlerId: string): string {
   return `${BANNER}
 import handler from ${JSON.stringify(handlerId)}

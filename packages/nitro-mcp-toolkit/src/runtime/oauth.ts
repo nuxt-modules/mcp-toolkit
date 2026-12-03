@@ -11,6 +11,8 @@ import { envValue } from './oauth/env.ts'
 import type { H3Event } from 'h3/generic'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpDefinition } from './definition.ts'
+import type { McpHandlerOptions } from './handler.ts'
+import type { McpNodeEvent } from './node-event.ts'
 
 export { authorizationServerMetadataUrl, protectedResourceMetadataUrl } from './oauth-url.ts'
 
@@ -99,7 +101,7 @@ export interface McpOAuthOptions {
    *
    * @example 'https://auth.example.com'
    */
-  issuer: string | string[]
+  issuer?: string | string[]
   /**
    * Scopes advertised in the resource metadata and the `401` challenge.
    * Defaults to every scope the endpoint's definitions declare, plus
@@ -138,6 +140,8 @@ export interface McpOAuthOptions {
    * ```
    */
   serviceTokens?: McpOAuthServiceToken[]
+  /** @internal Set by `accounts()`, which issues tokens itself. */
+  readonly [oauthServer]?: McpOAuthServerFactory
 }
 
 export interface McpOAuthServiceToken {
@@ -174,9 +178,32 @@ export const oauthChallenge: unique symbol = Symbol.for('nitro-mcp-toolkit.oauth
  */
 export const oauthBuild: unique symbol = Symbol.for('nitro-mcp-toolkit.oauth-build')
 
+/**
+ * Key of the authorization server an endpoint runs itself, such as
+ * `accounts()`. It is built once `resource` and the advertised scopes are known.
+ *
+ * @internal
+ */
+export const oauthServer: unique symbol = Symbol.for('nitro-mcp-toolkit.oauth-server')
+
+/** @internal */
+export interface McpOAuthServerParts {
+  verify: (token: string, event: H3Event) => Promise<boolean>
+  authorizationServerHandler: (event: McpMetadataEvent) => Promise<Response>
+  routesHandler: (event: H3Event | McpNodeEvent) => Promise<Response>
+}
+
+/** @internal */
+export type McpOAuthServerFactory = (context: {
+  resource: string
+  scopes: readonly string[]
+  authorize?: McpHandlerOptions['authorize']
+}) => McpOAuthServerParts
+
 /** @internal */
 export type McpOAuthBuild = (
   definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
+  authorize?: McpHandlerOptions['authorize'],
 ) => McpOAuth
 
 /** @internal */
@@ -199,6 +226,11 @@ export interface McpOAuth {
    * document is the resource origin's own site-root route, which would proxy itself.
    */
   authorizationServerHandler: (event: McpMetadataEvent) => Promise<Response>
+  /**
+   * Serves `<resource path>/oauth/*` when this endpoint is its own
+   * authorization server, as with `accounts()`.
+   */
+  routesHandler?: (event: H3Event | McpNodeEvent) => Promise<Response>
   /**
    * Every advertised or declared scope, mapped to the names of the definitions
    * that require it, such as for a consent page. Empty lists for scopes no
@@ -411,6 +443,7 @@ export function isMcpOAuth(oauth: McpOAuthOptions | McpOAuth): oauth is McpOAuth
 export function buildMcpOAuth(
   options: McpOAuthOptions,
   definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
+  authorize?: McpHandlerOptions['authorize'],
 ): McpOAuth {
   if (!options.resource) {
     throw configError(
@@ -420,9 +453,13 @@ export function buildMcpOAuth(
   }
   const resource = normalizeResource(onSiteOrigin(options.resource))
 
-  const issuers = (
-    typeof options.issuer === 'string' ? [options.issuer] : (options.issuer ?? [])
-  ).map((issuer) => normalizeIssuer(onSiteOrigin(issuer), '`issuer`'))
+  const ownServer = options[oauthServer]
+  // An endpoint that issues its own tokens is its own issuer.
+  const issuers = ownServer
+    ? [resource]
+    : (typeof options.issuer === 'string' ? [options.issuer] : (options.issuer ?? [])).map(
+        (issuer) => normalizeIssuer(onSiteOrigin(issuer), '`issuer`'),
+      )
 
   if (issuers.length === 0) {
     throw configError('mcp.INVALID_OAUTH', '`issuer` needs at least one authorization server.')
@@ -441,8 +478,13 @@ export function buildMcpOAuth(
     )
   }
 
+  const declared = definitions.flatMap((definition) => definition.scopes ?? [])
+  const scopes = options.scopes ?? [...new Set([...declared, ...(options.extraScopes ?? [])])]
+  const server = ownServer?.({ resource, scopes, ...(authorize ? { authorize } : {}) })
+  const verifyToken = server?.verify ?? options.verify
+
   // JWT verification is the default; `verify` alone replaces it.
-  const configuredJwt = options.jwt ?? (options.verify ? undefined : {})
+  const configuredJwt = server ? undefined : (options.jwt ?? (options.verify ? undefined : {}))
   const jwt =
     configuredJwt?.jwks === undefined
       ? configuredJwt
@@ -467,8 +509,6 @@ export function buildMcpOAuth(
       ? issuers[0]
       : undefined
 
-  const declared = definitions.flatMap((definition) => definition.scopes ?? [])
-  const scopes = options.scopes ?? [...new Set([...declared, ...(options.extraScopes ?? [])])]
   const required: Record<string, string[]> = {}
   for (const scope of new Set([...scopes, ...declared])) required[scope] = []
   for (const { name, scopes: needed = [] } of definitions)
@@ -494,7 +534,7 @@ export function buildMcpOAuth(
         return true
       }
       if (verifyJwt && !(await verifyJwt(credential.token, event))) return false
-      if (options.verify && !(await options.verify(credential.token, event)))
+      if (verifyToken && !(await verifyToken(credential.token, event)))
         return refuse(event, 'verify_rejected')
       return true
     },
@@ -508,18 +548,22 @@ export function buildMcpOAuth(
     metadataPath: metadataUrl.pathname,
     auth,
     metadataHandler: (event) => {
-      if (!checked && envValue(['NODE_ENV']) === 'development') {
+      // The check is for an external authorization server; one the endpoint runs itself always agrees.
+      if (!server && !checked && envValue(['NODE_ENV']) === 'development') {
         checked = true
         void checkAuthorizationServer(issuers[0]!)
       }
       return serveMetadata(event)
     },
-    authorizationServerHandler: proxied
-      ? authorizationServerHandlerFor(proxied)
-      : async () => new Response(null, { status: 404 }),
+    authorizationServerHandler:
+      server?.authorizationServerHandler ??
+      (proxied
+        ? authorizationServerHandlerFor(proxied)
+        : async () => new Response(null, { status: 404 })),
+    ...(server ? { routesHandler: server.routesHandler } : {}),
     scopes: Object.freeze(required),
     metadata,
-    [oauthBuild]: (declaring) => buildMcpOAuth(options, declaring),
+    [oauthBuild]: (declaring, authorize) => buildMcpOAuth(options, declaring, authorize),
     [oauthChallenge]: { resourceMetadataUrl: metadataUrl.href, ...(scope ? { scope } : {}) },
   }
 }

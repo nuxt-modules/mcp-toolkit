@@ -66,6 +66,10 @@
       "types": "./dist/runtime/oauth/workos.d.ts",
       "import": "./dist/runtime/oauth/workos.js"
     },
+    "./oauth/accounts": {
+      "types": "./dist/runtime/oauth/accounts.d.ts",
+      "import": "./dist/runtime/oauth/accounts.js"
+    },
     "./oauth/better-auth": {
       "types": "./dist/runtime/oauth/better-auth.d.ts",
       "import": "./dist/runtime/oauth/better-auth.js"
