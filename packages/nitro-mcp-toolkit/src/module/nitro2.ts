@@ -47,6 +47,11 @@ export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
     handlerId: module.handlerId,
     exportName: module.exportName,
     setup(nitro) {
+      // Generated modules import `nitro-mcp-toolkit` by name, which a host that only
+      // depends on it through another package, such as Nuxt under pnpm, cannot resolve.
+      nitro.options.nodeModulesDirs.push(
+        dirname(dirname(normalize(require.resolve('nitro-mcp-toolkit/package.json')))),
+      )
       nitro.options.alias.h3 ??= normalize(
         createRequire(require.resolve('nitropack/package.json')).resolve('h3'),
       )

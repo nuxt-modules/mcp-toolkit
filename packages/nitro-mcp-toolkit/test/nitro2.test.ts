@@ -411,6 +411,52 @@ export default defineNitroPlugin(app => {
   )
 })
 
+// Nuxt under pnpm: the app depends on the toolkit only through another package.
+// The published module, so the generated imports resolve to the package it ships in.
+describe('a Nitro 2 app without the toolkit in its node_modules', () => {
+  it('resolves the toolkit imports of generated modules', async () => {
+    const { default: published } = await import('nitro-mcp-toolkit/module/nitro2')
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'nitro2-mcp-indirect-')))
+    await mkdir(join(root, 'server/mcp/tools'), { recursive: true })
+    await writeFile(
+      join(root, 'server/mcp/tools/ping.ts'),
+      `import { defineMcpTool } from 'nitro-mcp-toolkit'
+export default defineMcpTool({ handler: () => 'pong' })
+`,
+    )
+    const app = await createNitro({
+      rootDir: root,
+      srcDir: 'server',
+      dev: false,
+      preset: 'node-listener',
+      modules: [published()],
+    })
+
+    try {
+      await build(app)
+      const entry: { listener: (request: IncomingMessage, response: ServerResponse) => void } =
+        await import(`${app.options.output.serverDir}/index.mjs`)
+      const server = createServer(entry.listener)
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Expected a TCP test server.')
+      try {
+        await using client = await createMcpTestClient(
+          { fetch: (request: Request) => fetch(request) },
+          { url: `http://127.0.0.1:${address.port}/mcp` },
+        )
+        expect(textOf(await client.callTool({ name: 'ping' }))).toBe('pong')
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    } finally {
+      await app.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 60_000)
+})
+
 // Nitro 3 release candidates generate no types, so only Nitro 2 hosts type the extra names.
 describe('Nitro 2 generated types', () => {
   it("declares each extra export name next to Nitro's own types", async () => {
