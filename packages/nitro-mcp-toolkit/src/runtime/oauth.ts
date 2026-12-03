@@ -7,6 +7,7 @@ import {
   onSiteOrigin,
   protectedResourceMetadataUrl,
 } from './oauth-url.ts'
+import { envValue } from './oauth/env.ts'
 import type { H3Event } from 'h3/generic'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpDefinition } from './definition.ts'
@@ -346,6 +347,45 @@ function authorizationServerHandlerFor(issuer: string) {
 }
 
 /**
+ * What a client finds when it follows `authorization_servers`, checked once in
+ * development: setups that verify locally still fail discovery or refresh there.
+ */
+async function checkAuthorizationServer(issuer: string): Promise<void> {
+  const urls = [
+    authorizationServerMetadataUrl(issuer).href,
+    `${issuer}/.well-known/openid-configuration`,
+  ]
+  for (const url of urls) {
+    const response = await fetch(url, { headers: { accept: 'application/json' } }).catch(
+      () => undefined,
+    )
+    if (!response?.ok || !response.headers.get('content-type')?.includes('json')) continue
+    const metadata: unknown = await response.json()
+    if (typeof metadata !== 'object' || metadata === null) continue
+    const advertised: unknown = Reflect.get(metadata, 'issuer')
+    const grants: unknown = Reflect.get(metadata, 'grant_types_supported')
+    const scopes: unknown = Reflect.get(metadata, 'scopes_supported')
+    if (advertised !== issuer)
+      console.warn(
+        `[nitro-mcp-toolkit] ${url} names the issuer ${JSON.stringify(advertised)}, but this endpoint expects ${issuer}: access tokens will be refused. Set \`issuer\` to the authorization server's issuer.`,
+      )
+    if (
+      Array.isArray(grants) &&
+      grants.includes('refresh_token') &&
+      Array.isArray(scopes) &&
+      !scopes.includes('offline_access')
+    )
+      console.warn(
+        `[nitro-mcp-toolkit] ${issuer} offers refresh tokens but not the \`offline_access\` scope, so MCP clients never request one and must sign in again when their access token expires. Add \`offline_access\` to the authorization server's scopes.`,
+      )
+    return
+  }
+  console.warn(
+    `[nitro-mcp-toolkit] MCP clients cannot discover the authorization server: no JSON metadata at ${urls.join(' or ')}.`,
+  )
+}
+
+/**
  * Wire this MCP endpoint as an OAuth 2.1 resource server: RFC 9728 metadata,
  * a `401` that points at it, and JWT or `verify` on every bearer token.
  *
@@ -461,11 +501,19 @@ export function buildMcpOAuth(
   }
 
   const scope = challengeScopes(scopes)
+  const serveMetadata = metadataHandlerFor(metadata)
+  let checked = false
 
   return {
     metadataPath: metadataUrl.pathname,
     auth,
-    metadataHandler: metadataHandlerFor(metadata),
+    metadataHandler: (event) => {
+      if (!checked && envValue(['NODE_ENV']) === 'development') {
+        checked = true
+        void checkAuthorizationServer(issuers[0]!)
+      }
+      return serveMetadata(event)
+    },
     authorizationServerHandler: proxied
       ? authorizationServerHandlerFor(proxied)
       : async () => new Response(null, { status: 404 }),

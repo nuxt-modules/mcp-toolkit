@@ -77,7 +77,7 @@ import { betterAuth } from '@nuxtjs/mcp-toolkit/oauth/better-auth'
 export default defineMcpServer({ oauth: betterAuth() })
 ```
 
-Better Auth on the same site needs no options: the issuer is the site origin and the JWKS is `/api/auth/jwks`. Tokens must be `at+jwt` with `azp`, bound to the resource.
+Better Auth on the same site needs no options: the issuer is `/api/auth` on the site origin (Better Auth's base URL, unless its JWT plugin sets `jwt.issuer`; then pass the same `issuer`) and the JWKS is `/api/auth/jwks`. Tokens must be `at+jwt` with `azp`, bound to the resource. On the Better Auth side: mount `oauthProviderAuthServerMetadata(auth)` at `server/routes/.well-known/oauth-authorization-server/api/auth.get.ts`, since Nuxt only routes `/api/auth/**` to Better Auth, and keep `offline_access` in the `mcp()` plugin's `scopes`, since a custom list replaces Better Auth's defaults and clients then get no refresh token. In development the server warns once when the issuer's metadata is missing, names another issuer, or offers refresh tokens without `offline_access`.
 
 ```ts [server/mcp/index.ts]
 import { defineMcpServer } from '@nuxtjs/mcp-toolkit/server'

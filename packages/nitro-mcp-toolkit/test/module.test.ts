@@ -497,6 +497,32 @@ describe('the mcp() module', () => {
     await rm(root, { recursive: true, force: true })
   })
 
+  it.each([
+    ['its index', 'index.get.ts', false],
+    ['a path-inserted issuer route only', 'api/auth.get.ts', true],
+  ])('decides RFC 8414 ownership from a directory with %s', async (_label, file, mounted) => {
+    const root = await tempApp('mcp-as-dir-')
+    const path = join(root, 'server/routes/.well-known/oauth-authorization-server', file)
+    await mkdir(join(path, '..'), { recursive: true })
+    await writeFile(path, 'export default () => ({})\n')
+    const app = await createNitro({
+      rootDir: root,
+      serverDir: 'server',
+      dev: false,
+      preset: 'standard',
+      modules: [mcp()],
+    })
+
+    expect(
+      app.options.handlers.some(
+        (handler) => handler.route === '/.well-known/oauth-authorization-server',
+      ),
+    ).toBe(mounted)
+
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+
   it('mounts a route written without its leading slash', async () => {
     const relaxed = await createNitro({
       rootDir: fixtureDir,
