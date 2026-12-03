@@ -140,6 +140,26 @@ export interface McpOAuthOptions {
    * ```
    */
   serviceTokens?: McpOAuthServiceToken[]
+  /**
+   * API keys accepted beside OAuth access tokens, such as keys an app stores
+   * per organization. `verify` runs on every request and returns the key's
+   * claims, which land on `event.context.oauth` as a token's would, so
+   * `authorize`, `scopes` and handlers read people and keys the same way.
+   * Return `null` to refuse the key, or throw `mcpRefusal()` to refuse it with
+   * your own status and body, such as `429` with `retryAfter`.
+   *
+   * @example
+   * ```ts
+   * apiKeys: {
+   *   bearerPrefix: 'sk_',
+   *   verify: async (key) => {
+   *     const row = await findApiKey(key)
+   *     return row && { sub: `key:${row.id}`, org_id: row.orgId, scope: row.scopes.join(' ') }
+   *   },
+   * }
+   * ```
+   */
+  apiKeys?: McpOAuthApiKeys
   /** @internal Set by `accounts()`, which issues tokens itself. */
   readonly [oauthServer]?: McpOAuthServerFactory
 }
@@ -149,12 +169,43 @@ export interface McpOAuthServiceToken {
   claims: McpOAuthClaims & { sub: string }
 }
 
+export interface McpOAuthApiKeys {
+  /**
+   * Header carrying the key.
+   *
+   * @default 'x-api-key'
+   */
+  header?: string
+  /**
+   * Bearer tokens that start with this prefix are API keys, checked by
+   * `verify` instead of as OAuth access tokens, for clients that can only send
+   * `Authorization: Bearer`.
+   *
+   * @example 'sk_'
+   */
+  bearerPrefix?: string
+  verify: (
+    key: string,
+    event: H3Event,
+  ) =>
+    | McpApiKeyClaims
+    | null
+    | undefined
+    | false
+    | Promise<McpApiKeyClaims | null | undefined | false>
+}
+
+export type McpApiKeyClaims = McpOAuthClaims & { sub: string }
+
 /**
  * The JSON-serializable subset of `McpOAuthOptions`, which `mcp({ oauth })`
  * accepts. JWT connectors return it. Opaque tokens need `verify` in the
  * server index instead.
  */
-export type McpOAuthSetup = Omit<McpOAuthOptions, 'jwt' | 'verify' | 'serviceTokens'> & {
+export type McpOAuthSetup = Omit<
+  McpOAuthOptions,
+  'jwt' | 'verify' | 'serviceTokens' | 'apiKeys'
+> & {
   jwt?: Omit<McpOAuthJwtOptions, 'audience'> & { audience?: string | string[] }
 }
 
@@ -294,6 +345,7 @@ export type McpAuthFailure =
   | 'proof_bound'
   | 'unauthorized_party'
   | 'verify_rejected'
+  | 'api_key_rejected'
 
 /** The reason a request's token was refused, read by observers and the `401` challenge. @internal */
 export const authFailures = new WeakMap<object, McpAuthFailure>()
@@ -312,6 +364,7 @@ export const authFailureDescriptions: Record<McpAuthFailure, string> = {
   proof_bound: 'Proof-of-possession access tokens are not supported.',
   unauthorized_party: 'The access token was issued to a client this resource does not accept.',
   verify_rejected: 'The access token was rejected.',
+  api_key_rejected: 'The API key was rejected.',
 }
 
 /** @internal */
@@ -471,6 +524,19 @@ export function buildMcpOAuth(
     }
   }
 
+  const { apiKeys } = options
+  if (
+    apiKeys &&
+    (typeof apiKeys.verify !== 'function' ||
+      (apiKeys.bearerPrefix !== undefined &&
+        (typeof apiKeys.bearerPrefix !== 'string' || apiKeys.bearerPrefix === '')))
+  ) {
+    throw configError(
+      'mcp.INVALID_OAUTH',
+      '`apiKeys` needs a `verify` function, and `bearerPrefix` must be a non-empty string.',
+    )
+  }
+
   if (options.jwt?.audience === false && !options.verify) {
     throw configError(
       'mcp.INVALID_OAUTH',
@@ -522,17 +588,31 @@ export function buildMcpOAuth(
   })
 
   const auth: McpAuthOptions = {
-    schemes: ['bearer'],
+    schemes: apiKeys ? ['bearer', 'api-key'] : ['bearer'],
+    ...(apiKeys ? { header: apiKeys.header ?? 'x-api-key' } : {}),
     resourceMetadataUrl: metadataUrl.href,
     validate: async (credential, event) => {
       delete event.context.oauth
       authFailures.delete(event)
-      if (credential.scheme !== 'bearer') return false
-      const service = matchServiceToken(options.serviceTokens, credential.token)
+      const service =
+        credential.scheme === 'bearer'
+          ? matchServiceToken(options.serviceTokens, credential.token)
+          : undefined
       if (service) {
         stashClaims(event, { ...service.claims })
         return true
       }
+      if (
+        apiKeys &&
+        (credential.scheme === 'api-key' ||
+          (apiKeys.bearerPrefix !== undefined && credential.token.startsWith(apiKeys.bearerPrefix)))
+      ) {
+        const claims = await apiKeys.verify(credential.token, event)
+        if (!claims) return refuse(event, 'api_key_rejected')
+        stashClaims(event, { ...claims })
+        return true
+      }
+      if (credential.scheme !== 'bearer') return false
       if (verifyJwt && !(await verifyJwt(credential.token, event))) return false
       if (verifyToken && !(await verifyToken(credential.token, event)))
         return refuse(event, 'verify_rejected')

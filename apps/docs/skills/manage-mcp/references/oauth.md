@@ -130,6 +130,12 @@ export default defineMcpServer({
 
 Connectors configure verification and discovery. Provider login and client registration still need provider-side setup and testing with the intended MCP clients.
 
+## Accept API keys beside OAuth
+
+For keys the app stores (per organization, revocable, rate limited), add `apiKeys: { header?: 'x-api-key', bearerPrefix?: 'sk_', verify(key, event) }` to the OAuth options, adapter, or `accounts()`, in the server `index.ts`. `verify` runs on every request and returns claims with a non-empty `sub` (prefix it, such as `key:<id>`), or `null` to refuse. The claims land on `event.context.oauth`, so `authorize`, `scopes`, and handlers treat keys and people alike; do not add a second endpoint for keys. With `bearerPrefix`, `Authorization: Bearer sk_…` is checked as a key instead of an access token. `serviceTokens` stays for static secrets with fixed claims.
+
+Refusals before the definitions run (`401`, and `403` from `authorize`) answer a JSON-RPC error with a stable `data.code` and the `WWW-Authenticate` challenge. Throw `mcpRefusal({ status, code, message, fix?, retryAfter? })` from `verify`, `apiKeys.verify`, or `authorize` for an app-specific refusal such as a `429`; `retryAfter` also sets `Retry-After`. `onRefused(refusal, event)` on `defineMcpServer` returns fields to replace, such as a translated `message`; the status and challenge stay, and scope refusals keep their `-32003` error. Full guide: [refusals](https://mcp-toolkit.nuxt.dev/1.x/authentication/hardening#refusals).
+
 ## Support enterprise-managed authorization
 
 [Enterprise-Managed Authorization](https://modelcontextprotocol.io/extensions/auth/enterprise-managed-authorization) needs no toolkit code. The client trades an IdP-issued ID-JAG for an access token at the authorization server, and the MCP endpoint verifies that access token as usual.

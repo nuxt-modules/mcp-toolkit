@@ -6,6 +6,14 @@ export type { McpEngine, McpEngineHandler, McpEngineSpec, McpEngineSupport } fro
 export { defineMcpServer } from './server.ts'
 export type { McpServerConfig } from './server.ts'
 export { defineMcpAuth } from './auth.ts'
+export { mcpRefusal } from './refusal.ts'
+export type {
+  McpRefusal,
+  McpRefusalBody,
+  McpRefusalHook,
+  McpRefusalOptions,
+  McpRefusalOverride,
+} from './refusal.ts'
 export type { McpAuthCredentials, McpAuthOptions, McpAuthScheme } from './auth.ts'
 export {
   createMcpOAuth,
@@ -100,6 +108,8 @@ export type {
   McpMetadataEvent,
   McpOAuthOptions,
   McpOAuthServiceToken,
+  McpOAuthApiKeys,
+  McpApiKeyClaims,
   McpOAuthSetup,
   McpProtectedResourceMetadata,
 } from './oauth.ts'

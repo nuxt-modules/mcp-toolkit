@@ -1,7 +1,12 @@
 import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
 import { assertAbsoluteHttpUrl } from '../oauth-url.ts'
-import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
+import type {
+  McpOAuthApiKeys,
+  McpOAuthOptions,
+  McpOAuthServiceToken,
+  McpOAuthSetup,
+} from '../oauth.ts'
 
 export interface WorkOSOAuthOptions {
   /**
@@ -17,12 +22,14 @@ export interface WorkOSOAuthOptions {
   extraScopes?: string[]
   /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
   serviceTokens?: McpOAuthServiceToken[]
+  /** API keys accepted beside access tokens. Runtime only: not in module options. */
+  apiKeys?: McpOAuthApiKeys
 }
 
 /** WorkOS Connect access tokens bound to this MCP resource. */
 export function workos(
   options: WorkOSOAuthOptions,
-): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'> {
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens' | 'apiKeys'> {
   const value = options.issuer ?? envValue(['WORKOS_AUTHKIT_ISSUER'])
   if (!value) {
     throw configError(
@@ -38,5 +45,6 @@ export function workos(
     ...(options.scopes ? { scopes: options.scopes } : {}),
     ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
     ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
+    ...(options.apiKeys ? { apiKeys: options.apiKeys } : {}),
   }
 }

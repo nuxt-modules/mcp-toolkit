@@ -2,7 +2,12 @@ import { configError } from '../errors.ts'
 import { decodeJwt } from 'jose'
 import { envValue } from './env.ts'
 import { normalizeResource, onSiteOrigin } from '../oauth-url.ts'
-import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
+import type {
+  McpOAuthApiKeys,
+  McpOAuthOptions,
+  McpOAuthServiceToken,
+  McpOAuthSetup,
+} from '../oauth.ts'
 
 const KEY_PREFIX = /^pk_(test|live)_/
 const CLERK_SCOPES = ['openid', 'profile', 'email']
@@ -37,6 +42,8 @@ export interface ClerkOAuthOptions {
   extraScopes?: string[]
   /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
   serviceTokens?: McpOAuthServiceToken[]
+  /** API keys accepted beside access tokens. Runtime only: not in module options. */
+  apiKeys?: McpOAuthApiKeys
 }
 
 /** Structural subset of the Clerk backend client's public request API. */
@@ -106,7 +113,7 @@ function frontendApiFromPublishableKey(key: string): string {
 export function clerk(options: ClerkRuntimeOAuthOptions): McpOAuthOptions
 export function clerk(
   options: ClerkOAuthOptions,
-): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'>
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens' | 'apiKeys'>
 export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): McpOAuthOptions {
   const key = options.publishableKey ?? envValue(CLERK_ENV)
 
@@ -123,6 +130,7 @@ export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): Mc
     ...(options.scopes ? { scopes: options.scopes } : {}),
     extraScopes: options.extraScopes ?? CLERK_SCOPES,
     ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
+    ...(options.apiKeys ? { apiKeys: options.apiKeys } : {}),
   }
 
   if ('client' in options) {

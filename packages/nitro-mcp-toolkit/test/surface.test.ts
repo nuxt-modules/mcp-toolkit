@@ -42,6 +42,7 @@ describe('public exports', () => {
         "mcpElicit",
         "mcpElicitUrl",
         "mcpHooksObserver",
+        "mcpRefusal",
         "mcpTask",
         "mcpTasks",
         "protectedResourceMetadataUrl",

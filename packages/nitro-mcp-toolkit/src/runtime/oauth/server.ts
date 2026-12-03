@@ -23,6 +23,7 @@ import type {
   McpOAuthServerFactory,
   McpOAuthServerParts,
   McpOAuthServiceToken,
+  McpOAuthApiKeys,
 } from '../oauth.ts'
 
 /** Who is signed in: `sub` plus any claims `authorize` and tools read from `event.context.oauth`. */
@@ -43,6 +44,8 @@ export interface AccountsOptions {
   extraScopes?: string[]
   /** Static bearer tokens for callers that cannot sign in, such as a scheduled job. */
   serviceTokens?: McpOAuthServiceToken[]
+  /** API keys accepted beside the tokens this server issues. */
+  apiKeys?: McpOAuthApiKeys
   /**
    * The app's sign-in page, for someone who is not signed in. A path gets
    * `?redirect=<path to resume>` appended; a function builds the URL from that path.
@@ -97,7 +100,7 @@ export interface McpConsentRequest {
 /** OAuth options for an endpoint that issues its own tokens. Pass them to `defineMcpServer({ oauth })`. */
 export type McpOAuthServer = Pick<
   AccountsOptions,
-  'resource' | 'scopes' | 'extraScopes' | 'serviceTokens'
+  'resource' | 'scopes' | 'extraScopes' | 'serviceTokens' | 'apiKeys'
 > & {
   readonly [oauthServer]: McpOAuthServerFactory
 }
@@ -493,12 +496,13 @@ export function accounts(options: AccountsOptions): McpOAuthServer {
       '`accounts.consent` must be a path on this site, such as `/oauth/consent`.',
     )
   }
-  const { resource, scopes, extraScopes, serviceTokens } = options
+  const { resource, scopes, extraScopes, serviceTokens, apiKeys } = options
   return {
     ...(resource ? { resource } : {}),
     ...(scopes ? { scopes } : {}),
     ...(extraScopes ? { extraScopes } : {}),
     ...(serviceTokens ? { serviceTokens } : {}),
+    ...(apiKeys ? { apiKeys } : {}),
     [oauthServer]: (context) => endpointServer(secret, options, context),
   }
 }

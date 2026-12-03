@@ -80,12 +80,20 @@ describe('a bearer/api-key gate', () => {
     expect(response.status).toBe(401)
   })
 
-  it('carries no JSON-RPC body on a refusal', async () => {
+  it('answers a refusal with a JSON-RPC error a client can branch on', async () => {
     const handler = createMcpHandler({ auth: { tokens: ['secret'] } })
     const response = await handler.fetch(request())
-    const body = JSON.parse(await response.text()) as { jsonrpc?: string }
 
-    expect(body.jsonrpc).toBeUndefined()
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32000,
+        message: 'Unauthorized',
+        data: { code: 'unauthorized', fix: 'Send a valid credential.' },
+      },
+    })
   })
 
   it('accepts a listed bearer token', async () => {

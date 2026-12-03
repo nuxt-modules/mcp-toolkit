@@ -1,6 +1,11 @@
 import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
-import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
+import type {
+  McpOAuthApiKeys,
+  McpOAuthOptions,
+  McpOAuthServiceToken,
+  McpOAuthSetup,
+} from '../oauth.ts'
 
 const DEFAULT_AUTH_SERVER = 'default'
 
@@ -39,6 +44,8 @@ export interface OktaOAuthOptions {
   extraScopes?: string[]
   /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
   serviceTokens?: McpOAuthServiceToken[]
+  /** API keys accepted beside access tokens. Runtime only: not in module options. */
+  apiKeys?: McpOAuthApiKeys
 }
 
 function issuerFromDomain(domain: string, authorizationServerId: string): string {
@@ -61,7 +68,7 @@ function issuerFromDomain(domain: string, authorizationServerId: string): string
  */
 export function okta(
   options: OktaOAuthOptions,
-): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'> {
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens' | 'apiKeys'> {
   if (options.issuer && options.domain) {
     throw configError('mcp.INVALID_OKTA_CONFIG', '`okta` takes `issuer` or `domain`, not both.')
   }
@@ -100,5 +107,6 @@ export function okta(
     ...(options.scopes ? { scopes: options.scopes } : {}),
     ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
     ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
+    ...(options.apiKeys ? { apiKeys: options.apiKeys } : {}),
   }
 }
