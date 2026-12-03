@@ -32,11 +32,11 @@ export interface AccountsOptions {
   /** This MCP endpoint, which is also the token issuer. Defaults to the route of the `mcp()` serving it. */
   resource?: string
   /**
-   * Key material for everything this server issues, at least 32 characters.
-   * Defaults to `NUXT_MCP_OAUTH_SECRET` or `NITRO_MCP_OAUTH_SECRET`. Changing it
-   * signs every client out.
+   * Key material for everything this server issues, at least 32 characters,
+   * or a function that returns it on first use. Defaults to `NITRO_MCP_OAUTH_SECRET`;
+   * the Nuxt module derives it from `appSecret`. Changing it signs every client out.
    */
-  secret?: string
+  secret?: string | (() => string | Promise<string>)
   /** Replaces the granted and advertised scopes, which default to those the definitions declare. */
   scopes?: string[]
   /** Granted and advertised beside the scopes the definitions declare. */
@@ -206,12 +206,31 @@ async function s256(verifier: string): Promise<string> {
   )
 }
 
+function secretTooShort() {
+  return configError(
+    'mcp.INVALID_ACCOUNTS_CONFIG',
+    '`accounts.secret` must be at least 32 characters.',
+  )
+}
+
 // One key per purpose, so a value sealed for one use never opens as another.
-function keyring(secret: string): (purpose: Purpose) => Promise<Uint8Array> {
-  const base = crypto.subtle.importKey('raw', encoder.encode(secret), 'HKDF', false, ['deriveBits'])
+// A secret given as a function is read on first use; a failed read is retried.
+function keyring(
+  secret: string | (() => string | Promise<string>),
+): (purpose: Purpose) => Promise<Uint8Array> {
+  let base: Promise<CryptoKey> | undefined
+  const root = () =>
+    (base ??= (async () => {
+      const value = typeof secret === 'function' ? await secret() : secret
+      if (value.length < 32) throw secretTooShort()
+      return crypto.subtle.importKey('raw', encoder.encode(value), 'HKDF', false, ['deriveBits'])
+    })().catch((error: unknown) => {
+      base = undefined
+      throw error
+    }))
   const keys: Partial<Record<Purpose, Promise<Uint8Array>>> = {}
   return (purpose) =>
-    (keys[purpose] ??= base.then(
+    (keys[purpose] ??= root().then(
       async (key) =>
         new Uint8Array(
           await crypto.subtle.deriveBits(
@@ -237,7 +256,7 @@ interface Sealer {
   ) => Promise<T | undefined>
 }
 
-function createSealer(secret: string, issuer: string): Sealer {
+function createSealer(secret: NonNullable<AccountsOptions['secret']>, issuer: string): Sealer {
   const keyFor = keyring(secret)
   return {
     async seal(purpose, payload, ttl, audience) {
@@ -460,19 +479,14 @@ async function formBody(request: Request): Promise<URLSearchParams | undefined> 
  * issues is sealed under `secret`.
  */
 export function accounts(options: AccountsOptions): McpOAuthServer {
-  const secret = options.secret ?? envValue(['NUXT_MCP_OAUTH_SECRET', 'NITRO_MCP_OAUTH_SECRET'])
+  const secret = options.secret ?? envValue(['NITRO_MCP_OAUTH_SECRET'])
   if (!secret) {
     throw configError(
       'mcp.INVALID_ACCOUNTS_CONFIG',
-      '`accounts` needs a `secret`, or `NUXT_MCP_OAUTH_SECRET`.',
+      '`accounts` needs a `secret`, or `NITRO_MCP_OAUTH_SECRET`.',
     )
   }
-  if (secret.length < 32) {
-    throw configError(
-      'mcp.INVALID_ACCOUNTS_CONFIG',
-      '`accounts.secret` must be at least 32 characters.',
-    )
-  }
+  if (typeof secret === 'string' && secret.length < 32) throw secretTooShort()
   if (options.consent !== undefined && !/^\/(?!\/)/.test(options.consent)) {
     throw configError(
       'mcp.INVALID_ACCOUNTS_CONFIG',
@@ -500,7 +514,7 @@ function displayName(account: McpAccount): string {
 // Each endpoint is its own issuer, with its routes under its own path, so two
 // endpoints on one site never accept each other's codes, clients or tokens.
 function endpointServer(
-  secret: string,
+  secret: NonNullable<AccountsOptions['secret']>,
   options: AccountsOptions,
   context: Parameters<McpOAuthServerFactory>[0],
 ): McpOAuthServerParts {

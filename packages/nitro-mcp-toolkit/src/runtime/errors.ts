@@ -171,7 +171,7 @@ export const mcpConfigErrorCatalog = {
   'mcp.INVALID_WORKOS_CONFIG':
     'Pass `issuer`, or set `WORKOS_AUTHKIT_ISSUER`, to your AuthKit domain.',
   'mcp.INVALID_ACCOUNTS_CONFIG':
-    'Pass `secret`, or set `NUXT_MCP_OAUTH_SECRET`, to a random value of at least 32 characters, such as the output of `openssl rand -base64 32`. Set `consent` to a path such as `/oauth/consent`, and have `user` return an object with a non-empty `sub` for a signed-in user.',
+    'In Nuxt, set `NUXT_APP_SECRET`, from which the secret is derived. Elsewhere, pass `secret`, or set `NITRO_MCP_OAUTH_SECRET`, to a random value of at least 32 characters, such as the output of `openssl rand -base64 32`. Set `consent` to a path such as `/oauth/consent`, and have `user` return an object with a non-empty `sub` for a signed-in user.',
   'mcp.INVALID_FEEDBACK_SECRET':
     "Pass `{ env: 'VARIABLE' }` or a function that reads the secret at runtime, so it is never written into the build.",
   'mcp.INVALID_REQUEST_STATE_OPTIONS':

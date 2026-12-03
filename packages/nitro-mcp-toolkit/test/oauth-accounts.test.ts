@@ -856,13 +856,30 @@ describe('accounts()', () => {
     })
   })
 
+  it('reads a secret given as a function once, on first use, and refuses a short one then', async () => {
+    const read = vi.fn(async () => SECRET)
+    const lazy = app(undefined, { secret: read })
+    expect(read).not.toHaveBeenCalled()
+    const { body } = await tokensFor(lazy)
+    expect(await (await lazy.fetch(mcpCall(body.access_token))).text()).toContain('alice')
+    expect(read).toHaveBeenCalledTimes(1)
+    // The same secret opens what another instance sealed.
+    const other = app(undefined, { secret: () => SECRET })
+    expect((await other.fetch(mcpCall(body.access_token))).status).toBe(200)
+
+    const short = app(undefined, { secret: () => 'short' })
+    await expect(register(short)).rejects.toMatchObject({
+      id: 'mcp.INVALID_ACCOUNTS_CONFIG',
+      message: expect.stringContaining('32 characters'),
+    })
+  })
+
   it('needs a secret of at least 32 characters and an account with a sub', async () => {
-    vi.stubEnv('NUXT_MCP_OAUTH_SECRET', '')
     vi.stubEnv('NITRO_MCP_OAUTH_SECRET', '')
     const options = { resource: RESOURCE, login: '/login', user: () => undefined }
     expect(() => accounts(options)).toThrow(/mcp.INVALID_ACCOUNTS_CONFIG|secret/)
     expect(() => accounts({ ...options, secret: 'short' })).toThrow(/32 characters/)
-    vi.stubEnv('NUXT_MCP_OAUTH_SECRET', SECRET)
+    vi.stubEnv('NITRO_MCP_OAUTH_SECRET', SECRET)
     const broken = serve(accounts({ ...options, user: () => ({ sub: '' }) }))
     const { body } = await register(broken)
     await expect(

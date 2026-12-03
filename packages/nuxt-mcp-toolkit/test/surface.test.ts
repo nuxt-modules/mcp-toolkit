@@ -16,6 +16,8 @@ const read = async (path: string): Promise<Manifest> =>
 
 // Build-time entries: Nuxt installs the modules itself, and `servers` is a Nitro virtual.
 const NITRO_ONLY = ['./package.json', './module', './module/nitro2', './servers']
+// Subpaths whose Nuxt mirror sets a Nuxt default; they still re-export the Nitro subpath.
+const WRAPPED = ['./oauth/accounts']
 
 describe('@nuxtjs/mcp-toolkit import surface', async () => {
   const nuxt = await read('../package.json')
@@ -33,7 +35,9 @@ describe('@nuxtjs/mcp-toolkit import surface', async () => {
     const built = typeof entry === 'string' ? entry : entry!.import
     const source = built.replace('./dist/runtime/', '../src/runtime/').replace(/\.js$/, '.ts')
     const specifier = `nitro-mcp-toolkit${key.slice(1)}`
-    expect(await readFile(new URL(source, import.meta.url), 'utf8')).toBe(`export * from '${specifier}'\n`)
+    const text = await readFile(new URL(source, import.meta.url), 'utf8')
+    if (WRAPPED.includes(key)) expect(text).toContain(`from '${specifier}'`)
+    else expect(text).toBe(`export * from '${specifier}'\n`)
   })
 
   it('lists the optional peers its subpaths need', () => {
