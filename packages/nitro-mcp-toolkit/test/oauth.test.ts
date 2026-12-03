@@ -790,3 +790,89 @@ describe('OAuth URLs on the site origin', () => {
     )
   })
 })
+
+describe('the authorization server check in development', () => {
+  let origin: string
+  let requests: string[]
+  const server = createServer((request, response) => {
+    requests.push(request.url!)
+    const issuer = `${origin}${request.url!.replace('/.well-known/oauth-authorization-server', '')}`
+    const documents: Record<string, object> = {
+      '/refresh': {
+        issuer,
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        scopes_supported: ['openid', 'mcp:read'],
+      },
+      '/offline': {
+        issuer,
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        scopes_supported: ['openid', 'offline_access'],
+      },
+      '/elsewhere': { issuer: origin, grant_types_supported: ['authorization_code'] },
+    }
+    const document = documents[request.url!.replace('/.well-known/oauth-authorization-server', '')]
+    response.writeHead(document ? 200 : 404, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(document ?? {}))
+  })
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  async function warningsFor(path: string, env = 'development') {
+    vi.stubEnv('NODE_ENV', env)
+    requests = []
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const oauth = createMcpOAuth({
+      resource: 'http://localhost/mcp',
+      issuer: `${origin}${path}`,
+      jwt: { jwks: `${origin}/jwks` },
+    })
+    oauth.metadataHandler({ req: { method: 'GET' } })
+    oauth.metadataHandler({ req: { method: 'GET' } })
+    if (env === 'development')
+      await vi.waitFor(() => expect(warn.mock.calls.length + requests.length).toBeGreaterThan(0))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // Earlier suites stub development too, and their checks settle in the background.
+    return warn.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.includes(origin))
+  }
+
+  it('warns once when refresh tokens are offered without offline_access', async () => {
+    const warnings = await warningsFor('/refresh')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('not the `offline_access` scope')
+    expect(requests).toEqual(['/.well-known/oauth-authorization-server/refresh'])
+  })
+
+  it('stays quiet when the authorization server offers offline_access', async () => {
+    expect(await warningsFor('/offline')).toEqual([])
+  })
+
+  it('warns when the metadata names another issuer', async () => {
+    const [warning] = await warningsFor('/elsewhere')
+    expect(warning).toContain(`names the issuer "${origin}"`)
+    expect(warning).toContain(`expects ${origin}/elsewhere`)
+  })
+
+  it('warns when clients would find no metadata', async () => {
+    const [warning] = await warningsFor('/api/auth')
+    expect(warning).toContain('cannot discover the authorization server')
+    expect(requests).toEqual([
+      '/.well-known/oauth-authorization-server/api/auth',
+      '/api/auth/.well-known/openid-configuration',
+    ])
+  })
+
+  it('reads nothing outside development', async () => {
+    expect(await warningsFor('/refresh', 'production')).toEqual([])
+    expect(requests).toEqual([])
+  })
+})

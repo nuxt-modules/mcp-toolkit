@@ -1,4 +1,6 @@
-import { rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'pathe'
 import { build, createNitro } from 'nitro/builder'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
@@ -311,4 +313,40 @@ describe('a built Nitro app using the module', () => {
       expect((await server.fetch(new Request(`https://mcp.example.com${path}`))).status).toBe(404)
     }
   })
+})
+
+// Nuxt under pnpm: the app depends on the toolkit only through another package.
+// The published module, so the generated imports resolve to the package it ships in.
+describe('a Nitro app without the toolkit in its node_modules', () => {
+  it('resolves the toolkit imports of generated modules', async () => {
+    const { default: published } = await import('nitro-mcp-toolkit/module')
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'nitro-mcp-indirect-')))
+    await mkdir(join(root, 'server/mcp/tools'), { recursive: true })
+    await writeFile(
+      join(root, 'server/mcp/tools/ping.ts'),
+      `import { defineMcpTool } from 'nitro-mcp-toolkit'
+export default defineMcpTool({ handler: () => 'pong' })
+`,
+    )
+    const app = await createNitro({
+      rootDir: root,
+      dev: false,
+      preset: 'standard',
+      modules: [published()],
+    })
+
+    try {
+      await build(app)
+      const entry = (await import(
+        /* @vite-ignore */ `${app.options.output.serverDir}/index.mjs`
+      )) as { default: StandardServerEntry }
+      await using client = await createMcpTestClient({
+        fetch: (request: Request) => Promise.resolve(entry.default.fetch(request)),
+      })
+      expect(textOf(await client.callTool({ name: 'ping' }))).toBe('pong')
+    } finally {
+      await app.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

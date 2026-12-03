@@ -728,7 +728,7 @@ import { betterAuth } from 'nitro-mcp-toolkit/oauth/better-auth'
 mcp({ oauth: betterAuth() })
 ```
 
-The issuer defaults to the site origin (Better Auth's default `iss`) and the JWKS to `/api/auth/jwks`; `issuer`, `basePath` and `jwks` override them. Tokens must be `at+jwt` with `azp`, bound to the resource. `better-auth` itself is not needed on the MCP side.
+The issuer defaults to `/api/auth` on the site origin, the `iss` Better Auth's OAuth provider writes unless its JWT plugin sets `jwt.issuer`, and the JWKS to `/api/auth/jwks`; `issuer`, `basePath` and `jwks` override them. Clients discover that issuer at `/.well-known/oauth-authorization-server/api/auth`, which the app serves with Better Auth's `oauthProviderAuthServerMetadata`. List `offline_access` in the Better Auth plugin's `scopes`, or clients get no refresh token. Tokens must be `at+jwt` with `azp`, bound to the resource. `better-auth` itself is not needed on the MCP side.
 
 #### Clerk
 

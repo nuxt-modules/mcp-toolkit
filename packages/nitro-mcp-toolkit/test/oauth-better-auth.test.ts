@@ -65,24 +65,28 @@ describe('betterAuth', () => {
     return oauth.auth.validate!({ scheme: 'bearer', token }, request)
   }
 
-  it('defaults to the provider on this site, with its keys under /api/auth', async () => {
+  it('defaults to the provider on this site, issuing and serving keys under /api/auth', async () => {
     vi.stubEnv('NUXT_PUBLIC_SITE_URL', 'https://app.example.com')
     try {
       const options = betterAuth({ resource: '/mcp', scopes: ['mcp:read'] })
       expect(options).toEqual({
         resource: '/mcp',
-        issuer: '/',
+        issuer: '/api/auth',
         jwt: { jwks: '/api/auth/jwks', typ: 'at+jwt', requiredClaims: ['azp'] },
         scopes: ['mcp:read'],
       })
       const oauth = createMcpOAuth(options)
       expect(await oauth.metadataHandler(event()).json()).toEqual({
         resource: 'https://app.example.com/mcp',
-        authorization_servers: ['https://app.example.com'],
+        authorization_servers: ['https://app.example.com/api/auth'],
         bearer_methods_supported: ['header'],
         scopes_supported: ['mcp:read'],
       })
-      expect(betterAuth({ basePath: '/auth/' }).jwt).toMatchObject({ jwks: '/auth/jwks' })
+      expect(betterAuth({ basePath: '/auth/' })).toMatchObject({
+        issuer: '/auth',
+        jwt: { jwks: '/auth/jwks' },
+      })
+      expect(betterAuth({ basePath: '/' })).toMatchObject({ issuer: '/', jwt: { jwks: '/jwks' } })
     } finally {
       vi.unstubAllEnvs()
     }

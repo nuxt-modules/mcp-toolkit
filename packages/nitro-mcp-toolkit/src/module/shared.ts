@@ -102,8 +102,12 @@ function hasRouteFile(nitro: McpNitro, route: string): boolean {
   return nitro.options.scanDirs.some((scanDir) => {
     const dir = resolve(scanDir, nitro.options.routesDir || 'routes', route.slice(1, -name.length))
     if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false
+    // A directory serves the route only through its index; `route/<path>` files are other routes.
     return readdirSync(dir, { withFileTypes: true }).some((entry) =>
-      entry.isDirectory() ? entry.name === name : entry.name.startsWith(`${name}.`),
+      entry.isDirectory()
+        ? entry.name === name &&
+          readdirSync(join(dir, name)).some((file) => file.startsWith('index.'))
+        : entry.name.startsWith(`${name}.`),
     )
   })
 }

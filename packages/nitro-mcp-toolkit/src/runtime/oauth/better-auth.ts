@@ -4,8 +4,10 @@ export interface BetterAuthOAuthOptions {
   /** This MCP endpoint. Defaults to the route of the `mcp()` serving it. */
   resource?: string
   /**
-   * The `iss` Better Auth's JWT plugin writes. Defaults to this site's origin,
-   * which is also Better Auth's default.
+   * The `iss` of Better Auth's access tokens: its JWT plugin's `jwt.issuer`
+   * when set, otherwise its base URL, which includes `basePath`.
+   *
+   * @default basePath on this site
    */
   issuer?: string
   /**
@@ -39,7 +41,7 @@ export function betterAuth(
 
   return {
     ...(options.resource ? { resource: options.resource } : {}),
-    issuer: options.issuer ?? '/',
+    issuer: options.issuer ?? (basePath || '/'),
     jwt: { jwks: options.jwks ?? `${basePath}/jwks`, typ: 'at+jwt', requiredClaims: ['azp'] },
     ...(options.scopes ? { scopes: options.scopes } : {}),
     ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
