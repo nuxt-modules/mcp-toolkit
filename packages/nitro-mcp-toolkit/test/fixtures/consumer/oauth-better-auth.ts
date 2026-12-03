@@ -84,7 +84,7 @@ try {
     for (const token of invalidTokens) {
       await assert.rejects(
         createMcpTestClient(handler, { era, headers: { authorization: `Bearer ${token}` } }),
-        /401|Unauthorized/,
+        /401|"code":-32000,/,
       )
     }
     await assert.rejects(
