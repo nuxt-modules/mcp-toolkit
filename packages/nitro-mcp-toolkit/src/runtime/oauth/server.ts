@@ -1,4 +1,14 @@
-import { EncryptJWT, base64url, errors, jwtDecrypt } from 'jose'
+import {
+  EncryptJWT,
+  base64url,
+  createLocalJWKSet,
+  createRemoteJWKSet,
+  customFetch,
+  decodeJwt,
+  errors,
+  jwtDecrypt,
+  jwtVerify,
+} from 'jose'
 import { configError } from '../errors.ts'
 import { H3Event as Event } from 'h3'
 import { isNodeEvent, serveNodeEvent } from '../node-event.ts'
@@ -6,7 +16,7 @@ import { oauthServer } from '../oauth.ts'
 import { normalizeResource } from '../oauth-url.ts'
 import { envValue } from './env.ts'
 import type { H3Event } from 'h3/generic'
-import type { JWTPayload } from 'jose'
+import type { JWK, JWTPayload, JWTVerifyGetKey } from 'jose'
 import type { McpNodeEvent } from '../node-event.ts'
 import type {
   McpOAuthClaims,
@@ -51,6 +61,13 @@ export interface AccountsOptions {
    * @example '/oauth/consent'
    */
   consent?: string
+  /**
+   * Fetches client metadata documents and their `jwks_uri`. The toolkit refuses
+   * private address literals but does not resolve hostnames: pass a `fetch` that
+   * resolves and pins public addresses, such as one built on an undici dispatcher,
+   * where the runtime allows it.
+   */
+  fetch?: typeof globalThis.fetch
 }
 
 /** What the user is asked to approve, for an app's own consent page. */
@@ -93,6 +110,8 @@ interface Client {
   redirectUris: string[]
   /** CIMD clients are identified by an HTTPS URL; DCR clients registered themselves. */
   metadataDocument: boolean
+  /** Keys a `private_key_jwt` client signs its token requests with; absent for public clients. */
+  keys?: JWTVerifyGetKey
 }
 
 interface AuthorizationRequest {
@@ -153,7 +172,7 @@ const ACCESS_TTL = 600
 const CODE_TTL = 60
 const FLOW_TTL = 600
 const CONSENT_TTL = 60 * 60 * 24 * 365
-// The grant ends here and the user signs in again.
+// A grant unused for this long ends, and the user signs in again.
 const GRANT_TTL = 60 * 60 * 24 * 30
 const MAX_CONSENTED_CLIENTS = 20
 const MAX_BODY = 8192
@@ -161,6 +180,10 @@ const CIMD_MAX_BYTES = 5120
 const CIMD_TIMEOUT = 10_000
 const CIMD_CACHE_TTL = 300_000
 const CIMD_CACHE_SIZE = 100
+const JWT_BEARER = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+const ASSERTION_ALGORITHMS = ['RS256', 'PS256', 'ES256', 'EdDSA']
+// Nothing records a used `jti`, so an assertion must expire soon after it is made.
+const ASSERTION_MAX_TTL = 300
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const DANGEROUS_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:', 'file:', 'blob:'])
@@ -291,10 +314,26 @@ const IP_LITERAL = /^(?:\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i
 // A CIMD client ID is an HTTPS URL with a path. The runtime cannot resolve DNS,
 // so only hosts that are visibly private are refused.
 function metadataDocumentUrl(clientId: string): URL | undefined {
-  const url = parseUrl(clientId)
-  if (!url || url.protocol !== 'https:' || url.pathname === '/') return undefined
-  if (url.username || url.password || url.hash) return undefined
-  if (/(?:^|\/)\.{1,2}(?:\/|$)/.test(url.pathname)) return undefined
+  const url = publicHttpsUrl(clientId)
+  if (!url || url.pathname === '/' || /(?:^|\/)\.{1,2}(?:\/|$)/.test(url.pathname)) return undefined
+  return url
+}
+
+// The client an assertion names, read before its signature is checked against that client's keys.
+function assertedClient(assertion: string): string | undefined {
+  try {
+    const { iss } = decodeJwt(assertion)
+    return typeof iss === 'string' ? iss : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// HTTPS on a host that isn't visibly private, for documents and key sets the server fetches.
+function publicHttpsUrl(value: string): URL | undefined {
+  const url = parseUrl(value)
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash)
+    return undefined
   const host = url.hostname.toLowerCase()
   if (IP_LITERAL.test(host) || host === 'localhost' || host.endsWith('.localhost')) return undefined
   return url
@@ -471,12 +510,13 @@ function endpointServer(
   const supported = [...context.scopes]
   const { seal, open } = createSealer(secret, issuer)
   const metadataDocuments = new Map<string, { client: Client; expires: number }>()
+  const send = options.fetch ?? fetch
 
   async function fetchMetadataDocument(url: URL): Promise<Client | undefined> {
     const cached = metadataDocuments.get(url.href)
     if (cached && cached.expires > Date.now()) return cached.client
 
-    const response = await fetch(url, {
+    const response = await send(url, {
       redirect: 'error',
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(CIMD_TIMEOUT),
@@ -503,11 +543,33 @@ function endpointServer(
     if (Array.isArray(keys) && keys.some((key) => isRecord(key) && ('d' in key || 'k' in key)))
       return undefined
 
+    const method = document.token_endpoint_auth_method ?? 'none'
+    let verifyKeys: JWTVerifyGetKey | undefined
+    if (method === 'private_key_jwt') {
+      const jwksUri =
+        typeof document.jwks_uri === 'string' ? publicHttpsUrl(document.jwks_uri) : undefined
+      if (jwksUri) {
+        verifyKeys = createRemoteJWKSet(jwksUri, {
+          timeoutDuration: CIMD_TIMEOUT,
+          [customFetch]: send,
+        })
+      } else if (Array.isArray(keys) && keys.length) {
+        verifyKeys = createLocalJWKSet({
+          keys: keys.filter((key): key is JWK => isRecord(key) && typeof key.kty === 'string'),
+        })
+      } else {
+        return undefined
+      }
+    } else if (method !== 'none') {
+      return undefined
+    }
+
     const client: Client = {
       clientId: url.href,
       clientName: document.client_name,
       redirectUris,
       metadataDocument: true,
+      ...(verifyKeys ? { keys: verifyKeys } : {}),
     }
     if (metadataDocuments.size >= CIMD_CACHE_SIZE) {
       metadataDocuments.delete(metadataDocuments.keys().next().value!)
@@ -860,11 +922,40 @@ function endpointServer(
     })
   }
 
+  async function validAssertion(assertion: string, client: Client): Promise<boolean> {
+    try {
+      const { payload } = await jwtVerify(assertion, client.keys!, {
+        issuer: client.clientId,
+        subject: client.clientId,
+        audience: [issuer, `${issuer}/oauth/token`],
+        algorithms: ASSERTION_ALGORITHMS,
+        requiredClaims: ['exp', 'jti'],
+        clockTolerance: 5,
+      })
+      return payload.exp! <= now() + ASSERTION_MAX_TTL
+    } catch (error) {
+      if (error instanceof errors.JOSEError) return false
+      throw error
+    }
+  }
+
   async function token(event: H3Event): Promise<Response> {
     const form = await formBody(event.req)
     if (!form) return oauthError('invalid_request', 'Send a form-encoded body.')
-    const clientId = form.get('client_id')
+    const assertion =
+      form.get('client_assertion_type') === JWT_BEARER ? form.get('client_assertion') : null
+    const clientId = form.get('client_id') ?? (assertion ? assertedClient(assertion) : undefined)
     if (!clientId) return oauthError('invalid_client', '`client_id` is required.', 401)
+    // A client that publishes keys proves every token request with them (RFC 7523 §2.2).
+    // Unreadable metadata fails closed: it may be what declares the keys.
+    const metadata = metadataDocumentUrl(clientId)
+    const client = metadata ? await resolveClient(clientId) : undefined
+    if (metadata && !client) {
+      return oauthError('invalid_client', 'The client metadata document could not be read.', 401)
+    }
+    if (client?.keys && !(assertion && (await validAssertion(assertion, client)))) {
+      return oauthError('invalid_client', 'A signed `client_assertion` is required.', 401)
+    }
     const resourceParam = form.get('resource')
     if (resourceParam !== null && normalizeResourceParam(resourceParam) !== resource)
       return oauthError('invalid_target', `This server only issues tokens for ${resource}.`)
@@ -892,7 +983,8 @@ function endpointServer(
       if (!refresh || refresh.grant.client_id !== clientId) {
         return oauthError('invalid_grant', 'The refresh token is invalid or expired.')
       }
-      return issue(refresh.grant)
+      // Each refresh extends the grant, so a client in use stays connected; `authorize` still runs on every call.
+      return issue({ ...refresh.grant, expires_at: now() + GRANT_TTL })
     }
 
     return oauthError('unsupported_grant_type', 'Use `authorization_code` or `refresh_token`.')
@@ -963,7 +1055,8 @@ function endpointServer(
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none'],
+    token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+    token_endpoint_auth_signing_alg_values_supported: ASSERTION_ALGORITHMS,
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
     ...(supported.length ? { scopes_supported: supported } : {}),
@@ -985,8 +1078,10 @@ function endpointServer(
     async verify(value, event) {
       const access = await open<AccessPayload>('access', value, resource)
       if (!access) return false
+      // The grant alone decides the scopes; any the session carried were never consented to.
+      const { scope: _scope, scp: _scp, ...account } = access.account
       event.context.oauth = {
-        ...access.account,
+        ...account,
         iss: issuer,
         aud: resource,
         client_id: access.client_id,

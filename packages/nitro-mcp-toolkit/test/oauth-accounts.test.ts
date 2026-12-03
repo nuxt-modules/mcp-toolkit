@@ -1,4 +1,5 @@
 import { H3Event } from 'h3'
+import { SignJWT, exportJWK, generateKeyPair } from 'jose'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
 import { accounts } from '../src/runtime/oauth/accounts.ts'
@@ -224,6 +225,7 @@ describe('accounts()', () => {
       token_endpoint: 'https://example.com/mcp/oauth/token',
       registration_endpoint: 'https://example.com/mcp/oauth/register',
       code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
       client_id_metadata_document_supported: true,
       scopes_supported: ['read', 'admin'],
     })
@@ -336,6 +338,19 @@ describe('accounts()', () => {
       scope: 'read admin',
     })
     expect((await signedOut.send(server, new Request(resumed))).status).toBe(200)
+  })
+
+  it("grants only the token's scopes when the session carries scope claims", async () => {
+    const server = app(undefined, {
+      user: (event) =>
+        event.req.headers.get('cookie')?.includes('app-session=alice')
+          ? { sub: 'alice', scope: 'admin', scp: ['admin'] }
+          : undefined,
+    })
+    const { body } = await tokensFor(server)
+    expect(body.scope).toBe('read')
+    const refused = await server.fetch(mcpCall(body.access_token!, '2025-11-25', 'admin'))
+    expect(await refused.text()).toContain('-32003')
   })
 
   it('refuses an approval when the signed-in account changed after the page was shown', async () => {
@@ -585,6 +600,155 @@ describe('accounts()', () => {
     })
     expect(privateHost.status).toBe(400)
     expect(fetched).toEqual([])
+  })
+
+  describe('with a private_key_jwt client', () => {
+    const JWKS_URI = 'https://client.example/jwks.json'
+    const TOKEN_ENDPOINT = 'https://example.com/mcp/oauth/token'
+
+    async function keyPair() {
+      const { privateKey, publicKey } = await generateKeyPair('RS256')
+      return { privateKey, jwk: { ...(await exportJWK(publicKey)), alg: 'RS256', kid: 'k1' } }
+    }
+
+    function serveDocument(document: Record<string, unknown>, jwks?: unknown) {
+      const fetched: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string | URL | Request) => {
+          const url = String(input instanceof Request ? input.url : input)
+          fetched.push(url)
+          if (url === JWKS_URI) return Response.json(jwks)
+          return Response.json({
+            client_id: CIMD,
+            client_name: 'Connect',
+            redirect_uris: [REDIRECT],
+            token_endpoint_auth_method: 'private_key_jwt',
+            ...document,
+          })
+        }),
+      )
+      return fetched
+    }
+
+    function assertion(
+      key: CryptoKey,
+      { aud = TOKEN_ENDPOINT, ttl = 60 }: { aud?: string; ttl?: number } = {},
+    ) {
+      return new SignJWT({})
+        .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+        .setIssuer(CIMD)
+        .setSubject(CIMD)
+        .setAudience(aud)
+        .setJti(crypto.randomUUID())
+        .setIssuedAt()
+        .setExpirationTime(Math.floor(Date.now() / 1000) + ttl)
+        .sign(key)
+    }
+
+    const signed = async (key: CryptoKey, options?: { aud?: string; ttl?: number }) => ({
+      client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+      client_assertion: await assertion(key, options),
+    })
+
+    it('exchanges and refreshes only with an assertion signed by its published key', async () => {
+      const { privateKey, jwk } = await keyPair()
+      const other = await keyPair()
+      serveDocument({ jwks: { keys: [jwk] } })
+      const server = app()
+      const { location } = await signIn(server, 'alice', CIMD)
+      const code = {
+        grant_type: 'authorization_code',
+        code: location.searchParams.get('code')!,
+        redirect_uri: REDIRECT,
+        code_verifier: VERIFIER,
+      }
+
+      for (const proof of [
+        { client_id: CIMD },
+        { client_id: CIMD, ...(await signed(other.privateKey)) },
+        { client_id: CIMD, ...(await signed(privateKey, { aud: 'https://other.example/token' })) },
+        { client_id: CIMD, ...(await signed(privateKey, { ttl: 3600 })) },
+      ]) {
+        expect(await exchange(server, { ...code, ...proof })).toMatchObject({
+          status: 401,
+          body: { error: 'invalid_client' },
+        })
+      }
+
+      // The client is named by the assertion when `client_id` is left out, and the issuer is an accepted audience.
+      const tokens = await exchange(server, {
+        ...code,
+        ...(await signed(privateKey, { aud: RESOURCE })),
+      })
+      expect(tokens.status).toBe(200)
+      expect(await (await server.fetch(mcpCall(tokens.body.access_token))).text()).toContain(
+        'alice',
+      )
+
+      const refresh = { grant_type: 'refresh_token', refresh_token: tokens.body.refresh_token }
+      expect(await exchange(server, { ...refresh, client_id: CIMD })).toMatchObject({
+        status: 401,
+        body: { error: 'invalid_client' },
+      })
+      expect((await exchange(server, { ...refresh, ...(await signed(privateKey)) })).status).toBe(
+        200,
+      )
+    })
+
+    it('reads keys from a public jwks_uri and refuses one on a private host', async () => {
+      const { privateKey, jwk } = await keyPair()
+      const fetched = serveDocument({ jwks_uri: JWKS_URI }, { keys: [jwk] })
+      const server = app()
+      const { location } = await signIn(server, 'alice', CIMD)
+      const tokens = await exchange(server, {
+        grant_type: 'authorization_code',
+        code: location.searchParams.get('code')!,
+        redirect_uri: REDIRECT,
+        code_verifier: VERIFIER,
+        ...(await signed(privateKey)),
+      })
+      expect(tokens.status).toBe(200)
+      expect(fetched).toContain(JWKS_URI)
+
+      serveDocument({ jwks_uri: 'https://10.0.0.1/jwks.json' })
+      const refused = await routes(app(), {
+        req: new Request(authorizeUrl(CIMD, await challengeOf(VERIFIER))),
+      })
+      expect(refused.status).toBe(400)
+    })
+
+    it('fetches the document and its key set through the fetch it is given', async () => {
+      const { privateKey, jwk } = await keyPair()
+      const fetched = serveDocument({ jwks_uri: JWKS_URI }, { keys: [jwk] })
+      const pinned = globalThis.fetch
+      vi.stubGlobal('fetch', () => Promise.reject(new Error('global fetch')))
+      const server = app(undefined, { fetch: pinned })
+      const { location } = await signIn(server, 'alice', CIMD)
+      const tokens = await exchange(server, {
+        grant_type: 'authorization_code',
+        code: location.searchParams.get('code')!,
+        redirect_uri: REDIRECT,
+        code_verifier: VERIFIER,
+        ...(await signed(privateKey)),
+      })
+      expect(tokens.status).toBe(200)
+      expect(fetched).toEqual([CIMD, JWKS_URI])
+    })
+
+    it('refuses a document with an unknown method or private_key_jwt without keys', async () => {
+      const challenge = await challengeOf(VERIFIER)
+      for (const document of [
+        { token_endpoint_auth_method: 'client_secret_basic' },
+        { token_endpoint_auth_method: 'private_key_jwt' },
+      ]) {
+        serveDocument(document)
+        const response = await routes(app(), {
+          req: new Request(authorizeUrl(CIMD, challenge)),
+        })
+        expect(response.status).toBe(400)
+      }
+    })
   })
 
   describe("with the app's own consent page", () => {
