@@ -72,7 +72,7 @@ function textBlock(text: string): ContentBlock[] {
  */
 export function toCallToolResult(value: unknown, hasOutputSchema: boolean): CallToolResult {
   if (isExplicitResult(value)) return toCallToolResult(value.result, false)
-  if (hasOutputSchema && isObject(value)) {
+  if (hasOutputSchema && value !== undefined) {
     return { content: textBlock(JSON.stringify(value)), structuredContent: value }
   }
   if (typeof value === 'string') {

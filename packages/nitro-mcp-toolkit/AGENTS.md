@@ -56,6 +56,8 @@ The runtime is written against a pinned `h3-mcp` (currently 0.2.0). That release
 
 For Nitro tools with `outputSchema`, plain objects are schema data; full protocol envelopes must use `toolResult()`.
 
+**2025-era clients only accept object `outputSchema` and `structuredContent`.** For them, a schema whose JSON root is not `type: 'object'`, and any non-object structured value, is wrapped in `{ result }`, the official SDK's envelope. The SDK engine gets this from `server.projectCallToolResult` (its own listing wraps the schema). h3-mcp 0.2.0 does neither, so `engines/h3-mcp.ts` wraps results on legacy calls and, per request, advertises such a schema through a converter that reads `event.context.mcp.era` lazily, since h3-mcp settles the era after resolving options. Drop that once h3-mcp projects legacy results itself.
+
 The toolkit notifier lives at `event.context.mcp.notifier`. Preserve the engine's callable `event.context.mcp.notify`, which progress and logging use. `handler.notify` continues to broadcast catalog changes.
 
 `createMcpHandler` accepts readonly tool, resource and prompt collections. Export definitions directly and keep business logic in application services; definition factories are optional. Shared definitions receive the current request context and the serving endpoint's notifier. Never capture a user's identity in a definition shared across requests.
