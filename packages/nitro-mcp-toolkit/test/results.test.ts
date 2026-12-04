@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { HTTPError } from 'h3'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   audioResult,
   createMcpHandler,
@@ -22,6 +22,32 @@ async function callReturning(value: McpToolReturn<undefined>) {
 }
 
 describe('result coercion', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it.each(['modern', 'legacy'] as const)(
+    'keeps results that are not JSON objects out of structuredContent on %s',
+    async (era) => {
+      const handler = createMcpHandler({
+        tools: [
+          defineMcpTool({ name: 'list', handler: () => [{ id: 1 }] }),
+          defineMcpTool({ name: 'date', handler: () => new Date(0) as never }),
+        ],
+      })
+      await using client = await createMcpTestClient(handler, { era })
+      const list = await client.callTool({ name: 'list' })
+      expect(list.content).toEqual([{ type: 'text', text: '[{"id":1}]' }])
+      expect(list.structuredContent).toBeUndefined()
+      const date = await client.callTool({ name: 'date' })
+      expect(date.content).toEqual([{ type: 'text', text: '"1970-01-01T00:00:00.000Z"' }])
+      expect(date.structuredContent).toBeUndefined()
+    },
+  )
+
   it('answers with no content for null', async () => {
     await expect(callReturning(null)).resolves.toMatchObject({ content: [] })
   })
@@ -74,11 +100,29 @@ describe('result coercion', () => {
       { type: 'text', text: expect.stringContaining('[404] Not found') },
     ])
     expect(result.content).toMatchObject([
-      { type: 'text', text: expect.stringContaining('"id": "x"') },
+      { type: 'text', text: expect.stringContaining('{"id":"x"}') },
     ])
   })
 
-  it('reports a thrown non-error value', async () => {
+  it('keeps the message of an HTTP error at any status', async () => {
+    const handler = createMcpHandler({
+      tools: [
+        defineMcpTool({
+          name: 'billing',
+          handler: () => {
+            throw new HTTPError({ status: 503, message: 'Billing is down. Retry in a minute.' })
+          },
+        }),
+      ],
+    })
+    await using client = await createMcpTestClient(handler)
+    expect(await client.callTool({ name: 'billing' })).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: '[503] Billing is down. Retry in a minute.' }],
+    })
+  })
+
+  it('keeps a thrown non-error value on the server', async () => {
     const handler = createMcpHandler({
       tools: [
         defineMcpTool({
@@ -93,7 +137,9 @@ describe('result coercion', () => {
 
     await expect(client.callTool({ name: 'boom' })).resolves.toMatchObject({
       isError: true,
-      content: [{ type: 'text', text: 'plain string' }],
+      content: [
+        { type: 'text', text: expect.stringContaining('The tool "boom" failed on the server.') },
+      ],
     })
   })
 
@@ -116,11 +162,11 @@ describe('result coercion', () => {
     await using client = await createMcpTestClient(handler)
     expect(await client.callTool({ name: 'missing' })).toMatchObject({
       isError: true,
-      content: [{ type: 'text', text: '[404] Not found\n{\n  "id": "demo"\n}' }],
+      content: [{ type: 'text', text: '[404] Not found\n{"id":"demo"}' }],
     })
   })
 
-  it('keeps upstream response bodies of other errors from the client', async () => {
+  it('keeps upstream errors, body and message, from the client', async () => {
     // The shape of ofetch's FetchError when an upstream API refuses a `$fetch` call.
     class FetchError extends Error {
       status = 401
@@ -140,7 +186,12 @@ describe('result coercion', () => {
     await using client = await createMcpTestClient(handler)
     expect(await client.callTool({ name: 'upstream' })).toMatchObject({
       isError: true,
-      content: [{ type: 'text', text: '[GET] "https://api.example.com": 401 Unauthorized' }],
+      content: [
+        {
+          type: 'text',
+          text: expect.stringMatching(/^\[500\] mcp\.TOOL_FAILED: The tool "upstream"/),
+        },
+      ],
     })
   })
 })

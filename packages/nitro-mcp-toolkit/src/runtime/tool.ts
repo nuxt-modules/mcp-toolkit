@@ -95,6 +95,7 @@ export interface McpToolCall {
 async function settle(
   run: () => Awaitable<unknown>,
   hasOutputSchema: boolean,
+  name: string,
 ): Promise<CallToolResult | InputRequiredResult | McpExtensionResult> {
   try {
     const result = await run()
@@ -103,7 +104,7 @@ async function settle(
       : toCallToolResult(result, hasOutputSchema)
   } catch (error) {
     if (asProtocolError(error)) throw error
-    return toErrorResult(error)
+    return toErrorResult(error, name)
   }
 }
 
@@ -195,10 +196,14 @@ export function defineMcpTool(
       }
 
       const run = async (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) => {
-        const result = await settle(() => {
-          requireScopes(event, scopes, 'tool', identity.name)
-          return invoke(attachNotify(event, notify))
-        }, hasOutputSchema)
+        const result = await settle(
+          () => {
+            requireScopes(event, scopes, 'tool', identity.name)
+            return invoke(attachNotify(event, notify))
+          },
+          hasOutputSchema,
+          identity.name,
+        )
         if (outputSchema) await checkOutput(outputSchema, result, identity.name)
         return result
       }

@@ -1,5 +1,6 @@
 import { formatError } from 'evlog/catalog'
-import { errorGuidance } from './errors.ts'
+import { errorGuidance, mcpErrors } from './errors.ts'
+import { envValue } from './oauth/env.ts'
 import type { CallToolResult, ContentBlock, InputRequiredResult } from './spec.ts'
 
 const TOOL_RESULT = Symbol.for('nitro-mcp-toolkit.toolResult')
@@ -64,13 +65,15 @@ function textBlock(text: string): ContentBlock[] {
  * value goes straight to `structuredContent` for the engine to validate.
  * Sniffing it for protocol keys instead would break any schema that happens
  * to describe a `content` array, and the schema could never be satisfied.
+ * Without a schema, an object result is structured content too, but only when
+ * it serializes to a JSON object: 2025 revisions refuse anything else there.
  *
  * @internal
  */
 export function toCallToolResult(value: unknown, hasOutputSchema: boolean): CallToolResult {
   if (isExplicitResult(value)) return toCallToolResult(value.result, false)
   if (hasOutputSchema && isObject(value)) {
-    return { content: textBlock(JSON.stringify(value, null, 2)), structuredContent: value }
+    return { content: textBlock(JSON.stringify(value)), structuredContent: value }
   }
   if (typeof value === 'string') {
     return { content: textBlock(value) }
@@ -86,7 +89,10 @@ export function toCallToolResult(value: unknown, hasOutputSchema: boolean): Call
   }
 
   if (!isCallToolResult(value)) {
-    return { content: textBlock(JSON.stringify(value, null, 2)) }
+    const text = JSON.stringify(value)
+    return text.startsWith('{')
+      ? { content: textBlock(text), structuredContent: value }
+      : { content: textBlock(text) }
   }
 
   if (value.isError && !value.content?.length) {
@@ -111,24 +117,38 @@ export function toCallToolResult(value: unknown, hasOutputSchema: boolean): Call
  */
 export const thrownErrors = new WeakMap<object, unknown>()
 
-function errorResult(error: unknown): CallToolResult {
-  if (!(error instanceof Error)) return { content: textBlock(String(error)), isError: true }
+function guidedText(error: Error): string | undefined {
   const guidance = errorGuidance(error)
-  if (!guidance) return { content: textBlock(error.message), isError: true }
-
+  if (!guidance) return undefined
   const lines = [formatError(error)]
-  if (guidance.data !== undefined) lines.push(JSON.stringify(guidance.data, null, 2))
-  return { content: textBlock(lines.join('\n')), isError: true }
+  if (guidance.data !== undefined) lines.push(JSON.stringify(guidance.data))
+  return lines.join('\n')
+}
+
+function errorResult(error: unknown, tool: string): CallToolResult {
+  const guided = error instanceof Error ? guidedText(error) : undefined
+  if (guided) return { content: textBlock(guided), isError: true }
+
+  console.error(`[nitro-mcp-toolkit] The tool ${JSON.stringify(tool)} failed:`, error)
+  const text =
+    envValue(['NODE_ENV']) === 'development'
+      ? error instanceof Error
+        ? error.message
+        : String(error)
+      : formatError(mcpErrors.TOOL_FAILED({ tool }))
+  return { content: textBlock(text), isError: true }
 }
 
 /**
  * Turn a thrown value into an error result, so a throwing handler answers the
- * client in-band instead of failing the whole request.
+ * client in-band instead of failing the whole request. Only H3, Nitro, Nuxt and
+ * evlog errors, which exist to reach a client, keep their message; any other
+ * error is logged and stays on the server outside development.
  *
  * @internal
  */
-export function toErrorResult(error: unknown): CallToolResult {
-  const result = errorResult(error)
+export function toErrorResult(error: unknown, tool: string): CallToolResult {
+  const result = errorResult(error, tool)
   thrownErrors.set(result, error)
   return result
 }

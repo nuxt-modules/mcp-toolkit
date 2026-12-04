@@ -124,7 +124,7 @@ describe('feedback', () => {
     const missing = await client.callTool({ name: 'get-order' })
     const fine = await client.callTool({ name: 'ping' })
 
-    expect(textOf(failed)).toMatch(/database unavailable[\s\S]*report it with `send-feedback`/)
+    expect(textOf(failed)).toMatch(/failed on the server\.[\s\S]*report it with `send-feedback`/)
     expect(textOf(missing)).not.toMatch(/send-feedback/)
     expect(textOf(fine)).toBe('pong')
     const observed = outcomes.find((outcome) => outcome.name === 'refund-order')
