@@ -1,5 +1,72 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.2
+
+### Minor Changes
+
+- [#542](https://github.com/nuxt-modules/mcp-toolkit/pull/542) [`7f1d76f`](https://github.com/nuxt-modules/mcp-toolkit/commit/7f1d76f16c3aa5c998d6a652ac9a144bbae9f187) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `betterAuth()` now defaults `issuer` to Better Auth's base path on the site origin, such as `https://example.com/api/auth`. That is the `iss` Better Auth's OAuth provider writes unless its JWT plugin sets `jwt.issuer`. The old default, the bare origin, advertised the wrong authorization server and refused every token. Apps that set `jwt.issuer` to the origin in Better Auth must now pass the same value:
+
+  ```ts
+  export default defineMcpServer({ oauth: betterAuth({ issuer: '/' }) })
+  ```
+
+  Generated server code imports `nitro-mcp-toolkit` by name. A Nuxt app installed with pnpm without hoisting only has the toolkit as an indirect dependency, so every route answered `500 Cannot find package 'nitro-mcp-toolkit'`. The modules now resolve it from their own install on Nitro 2 and Nitro 3.
+
+  A route file under `server/routes/.well-known/oauth-authorization-server/`, such as the path-inserted `api/auth.get.ts`, no longer turns off the toolkit's root `/.well-known/oauth-authorization-server` route. Only an `index` file there replaces it.
+
+  In development, the first request for the protected-resource metadata reads the issuer's authorization-server metadata once and warns when clients cannot find it, when it names another issuer, or when it offers refresh tokens without the `offline_access` scope.
+
+- [#540](https://github.com/nuxt-modules/mcp-toolkit/pull/540) [`c97f751`](https://github.com/nuxt-modules/mcp-toolkit/commit/c97f7512de1e1c5884be23b26aa7b0adc634e2ae) Thanks [@async](https://github.com/async)! - Add `accounts()` (`nitro-mcp-toolkit/oauth/accounts`, re-exported as `@nuxtjs/mcp-toolkit/oauth/accounts`) to sign MCP clients in with the app's own users.
+
+  The endpoint becomes a small OAuth 2.1 authorization server: RFC 8414 metadata, client ID metadata documents, dynamic registration, PKCE S256, a consent page per client, and access tokens bound to the endpoint's URL. It reads the signed-in user from the app's session and sends signed-out users to its login page, so any provider the app already signs in with, such as GitHub through `nuxt-auth-utils` or Better Auth, works here too. It keeps no storage: everything it issues is encrypted under a key that the Nuxt module derives from `appSecret` (`NUXT_APP_SECRET`), so it needs no new environment variable. With bare Nitro, pass `secret` or set `NITRO_MCP_OAUTH_SECRET`; `secret` may also be a function that returns it on first use. The scopes a client can receive are the ones definitions declare, and `authorize` applies to these tokens as to any other.
+
+  ```ts
+  import { defineMcpServer } from 'nitro-mcp-toolkit'
+  import { accounts } from 'nitro-mcp-toolkit/oauth/accounts'
+
+  // server/mcp/index.ts
+  export default defineMcpServer({
+    oauth: accounts({
+      login: '/login',
+   (event) => (await getUserSession(event)).user, // any session, with a `sub`
+      consent: '/oauth/consent', // optional: your own consent page
+    }),
+  })
+  ```
+
+  Without `consent`, the endpoint serves a plain built-in consent page. With it, the browser goes to the app's page, which reads an `McpConsentRequest` from `<route>/oauth/consent?request=<id>` and posts the decision back as a form. `mcp()` mounts the authorization server under the endpoint's route (`/mcp/oauth/*`), with its RFC 8414 document at `/.well-known/oauth-authorization-server/mcp`. Each endpoint is its own issuer, so tokens, codes and registered clients never carry over between endpoints. Clients whose metadata document declares `token_endpoint_auth_method: private_key_jwt`, such as agents connected through Vercel Connect, sign every token request with a key from their `jwks` or `jwks_uri`. A grant lasts 30 days from the client's last refresh. Consent is remembered per account, client and scope, so a client asking for more scopes sees the consent page again, and tokens carry only the scopes granted, never scope claims from the session. Pass `fetch` to fetch metadata documents and `jwks_uri` through a client that resolves and pins public addresses. `McpOAuth` gains an optional `routesHandler` for composed routes that mount it themselves.
+
+- [#540](https://github.com/nuxt-modules/mcp-toolkit/pull/540) [`c97f751`](https://github.com/nuxt-modules/mcp-toolkit/commit/c97f7512de1e1c5884be23b26aa7b0adc634e2ae) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `authorize` can return the scopes a user may use instead of `true`. A call then needs its scopes in both the token and that list, so a demoted user loses a scope on their next request even with an unexpired token. `event.context.oauth.scope` holds only the scopes in both, and a scope `authorize` leaves out is refused without an `insufficient_scope` challenge, since signing in again can't grant it.
+
+  ```ts
+  export default defineMcpServer({
+    oauth: accounts({ login: '/login', user }),
+    authorize: async ({ sub }) => ((await isAdmin(sub)) ? ['read', 'admin'] : ['read']),
+  })
+  ```
+
+  With `accounts()`, the consent page also shows and grants only those scopes. Such an endpoint logs a warning at startup when definitions declare scopes and `authorize` is missing, because every signed-in user can then receive every scope.
+
+- [#547](https://github.com/nuxt-modules/mcp-toolkit/pull/547) [`0353426`](https://github.com/nuxt-modules/mcp-toolkit/commit/0353426f4cb8865a1c2f3af4d5196a0b4e786540) Thanks [@HugoRCD](https://github.com/HugoRCD)! - A tool that throws an error other than an H3, Nitro, Nuxt or evlog error no longer sends its message to the client. The result is the toolkit's evlog error `mcp.TOOL_FAILED` (`The tool "<name>" failed on the server.`, with a why, a fix and a docs link), the original is logged with `console.error`, and observers still receive it. With `NODE_ENV=development` the message is sent as before. Throw evlog's `createError` for a message the model should read; evlog and H3 errors keep their message, status and details at any status.
+
+  ```ts
+  import { createError } from 'evlog'
+
+  throw createError({
+    status: 400,
+    message: 'The denominator must not be zero.',
+    fix: 'Ask the user for another value.',
+  })
+  ```
+
+  A plain object returned without an `outputSchema` is now sent as `structuredContent` too. Tool results and error data are serialized as compact JSON instead of indented JSON. Arrays stay text only, since 2025 protocol revisions require `structuredContent` to be an object.
+
+### Patch Changes
+
+- [#550](https://github.com/nuxt-modules/mcp-toolkit/pull/550) [`bead913`](https://github.com/nuxt-modules/mcp-toolkit/commit/bead913463c9d0dcf847f642aca2d37fd049f2ca) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Tools whose `outputSchema` is not an object, such as `z.array(item)` or `z.number()`, now work. A primitive return is sent as `structuredContent` on every revision. On 2025 revisions, which only accept objects, the result reaches the client as `structuredContent: { result: value }` and the schema is advertised wrapped the same way, as the official MCP SDK does. Before, one such tool made `tools/list` fail for every 2025-era client on the default engine.
+
+- [#554](https://github.com/nuxt-modules/mcp-toolkit/pull/554) [`ba9f2dd`](https://github.com/nuxt-modules/mcp-toolkit/commit/ba9f2dd1721ead1a66a745a2f3ace1df7c82cb89) Thanks [@HugoRCD](https://github.com/HugoRCD)! - A definition whose `inputSchema`, `outputSchema` or `payloadSchema` is not a Standard Schema, such as a 0.x raw Zod shape `{ text: z.string() }`, now fails with `mcp.INVALID_DEFINITIONS`, naming the definition, its file and the field, and pointing to `z.object()`. Before, it failed with `TypeError: Cannot read properties of undefined (reading 'vendor')`, which named neither, and an event type with such a `payloadSchema` failed as soon as its file was imported.
+
 ## 1.0.0-beta.1
 
 ### Major Changes
