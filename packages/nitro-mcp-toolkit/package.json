@@ -1,6 +1,6 @@
 {
   "name": "nitro-mcp-toolkit",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "description": "MCP server toolkit for Nitro 2 and Nitro 3, built on h3-mcp.",
   "keywords": [
     "ai",
