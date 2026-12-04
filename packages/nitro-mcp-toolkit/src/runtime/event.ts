@@ -1,5 +1,5 @@
 import { attachNotify } from './context.ts'
-import { buildDefinition } from './definition.ts'
+import { buildDefinition, definitionSchemas } from './definition.ts'
 import { McpError } from './errors.ts'
 import { describeIssues, resolveSchema, validate } from './schema.ts'
 import { requireScopes } from './scopes.ts'
@@ -99,7 +99,7 @@ export function defineMcpEvent<
   const { name, title, description, group, tags, scopes, _meta, authorize, check, match } =
     definition
   const pollIntervalMs = definition.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
-  const payloadSchema = resolveSchema(definition.payloadSchema)!
+  const { payloadSchema } = definition
   type Args = Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
   // One per endpoint serving this event type with webhook delivery.
   const listeners = new Set<(occurrences: McpEventOccurrence[]) => Promise<void>>()
@@ -114,6 +114,7 @@ export function defineMcpEvent<
     tags,
     scopes,
     _meta,
+    [definitionSchemas]: { inputSchema: definition.inputSchema, payloadSchema },
     async emit(occurrences) {
       const list = Array.isArray(occurrences) ? occurrences : [occurrences]
       for (const occurrence of list) {
@@ -149,7 +150,7 @@ export function defineMcpEvent<
         title: identity.title,
         description,
         inputSchema: resolveSchema(definition.inputSchema),
-        payloadSchema,
+        payloadSchema: resolveSchema(payloadSchema)!,
         pollIntervalMs,
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
         async authorize(args: Args, event) {

@@ -1,5 +1,5 @@
 import { attachNotify } from './context.ts'
-import { buildDefinition } from './definition.ts'
+import { buildDefinition, definitionSchemas } from './definition.ts'
 import { asProtocolError, mcpErrors } from './errors.ts'
 import { isExtensionResult } from './extension.ts'
 import { isInputRequired, toCallToolResult, toErrorResult } from './results.ts'
@@ -184,6 +184,7 @@ export function defineMcpTool(
     tags,
     scopes,
     _meta,
+    [definitionSchemas]: { inputSchema: definition.inputSchema, outputSchema },
     [buildDefinition](identity, into, notify) {
       const advertised = {
         name: identity.name,

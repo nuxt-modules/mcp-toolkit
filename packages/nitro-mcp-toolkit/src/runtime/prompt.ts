@@ -1,5 +1,5 @@
 import { attachNotify } from './context.ts'
-import { buildDefinition } from './definition.ts'
+import { buildDefinition, definitionSchemas } from './definition.ts'
 import { asRequestError } from './errors.ts'
 import { resolveSchema } from './schema.ts'
 import { requireScopes } from './scopes.ts'
@@ -97,6 +97,9 @@ export function defineMcpPrompt(
     tags,
     scopes,
     _meta,
+    [definitionSchemas]: {
+      inputSchema: 'inputSchema' in definition ? definition.inputSchema : undefined,
+    },
     [buildDefinition](identity, into, notify) {
       const advertised = {
         name: identity.name,
