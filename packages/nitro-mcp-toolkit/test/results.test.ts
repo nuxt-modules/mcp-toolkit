@@ -196,6 +196,36 @@ describe('result coercion', () => {
   })
 })
 
+it.each([
+  ['modern', [1, 2], 3, 'array'],
+  ['legacy', { result: [1, 2] }, { result: 3 }, 'object'],
+] as const)('serves non-object output schemas on %s', async (era, list, count, listedType) => {
+  const handler = createMcpHandler({
+    tools: [
+      defineMcpTool({ name: 'list', outputSchema: z.array(z.number()), handler: () => [1, 2] }),
+      defineMcpTool({ name: 'count', outputSchema: z.number(), handler: () => 3 }),
+      defineMcpTool({
+        name: 'object',
+        outputSchema: z.object({ n: z.number() }),
+        handler: () => ({ n: 1 }),
+      }),
+    ],
+  })
+  await using client = await createMcpTestClient(handler, { era })
+  const { tools } = await client.listTools()
+  expect(tools.map((tool) => [tool.name, tool.outputSchema?.type])).toEqual([
+    ['list', listedType],
+    ['count', era === 'legacy' ? 'object' : 'number'],
+    ['object', 'object'],
+  ])
+  expect(await client.callTool({ name: 'list' })).toMatchObject({
+    content: [{ type: 'text', text: '[1,2]' }],
+    structuredContent: list,
+  })
+  expect((await client.callTool({ name: 'count' })).structuredContent).toEqual(count)
+  expect((await client.callTool({ name: 'object' })).structuredContent).toEqual({ n: 1 })
+})
+
 it.each(['modern', 'legacy'] as const)(
   'preserves an explicit protocol result with an output schema on %s',
   async (era) => {

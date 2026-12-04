@@ -304,7 +304,8 @@ export const sdkEngine: McpEngine<never> = {
               ProtocolErrorCode.InternalError,
               'Invalid input_required result',
             )
-          return { ...result }
+          // Wraps a non-object structured result in `{ result }` for 2025-era clients.
+          return server.projectCallToolResult({ ...result }, listedTools.get(tool)!.outputSchema)
         })
       }
 

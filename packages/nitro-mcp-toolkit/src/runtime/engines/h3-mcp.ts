@@ -8,15 +8,20 @@ import {
   findCancellation,
 } from '../cancellation.ts'
 import { asProtocolError, protocolData } from '../errors.ts'
+import { jsonSchema } from '../schema.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { ExtensionPlugin, HandlerOptions, PluginOptions, Subscription } from 'h3-mcp'
 import type { McpNotifier } from '../context.ts'
 import type { McpEngine, McpEngineSpec } from '../engine.ts'
 import type { McpCatalog, McpCatalogTool } from '../definition.ts'
+import type { StandardJSONSchemaV1 } from '../spec.ts'
 import type { McpExtension } from '../extension.ts'
 
-type EngineTool = NonNullable<HandlerOptions['tools']>[number]
+type EngineTool = Exclude<
+  NonNullable<HandlerOptions['tools']>[number],
+  (...args: never[]) => unknown
+>
 
 /** The one place a toolkit error becomes h3-mcp's, carrying its guidance in `data`. */
 function toEngineError(error: unknown): unknown {
@@ -85,17 +90,80 @@ function toPlugin({ id, settings = {}, methods, results }: McpExtension): Extens
   }
 }
 
-function toEngineTool({ call: run, inputSchema, ...tool }: McpCatalogTool): EngineTool {
-  const call = relay(run)
+// h3-mcp 0.2.0 sends 2025-era clients a non-object outputSchema or
+// structuredContent, which those revisions forbid. Like the MCP SDK, wrap both in
+// `{ result }` for them; drop this once h3-mcp projects legacy results itself.
+function isLegacy(event: H3Event): boolean {
+  return event.context.mcp?.era === 'legacy'
+}
+
+function nonObjectRoot(tool: McpCatalogTool): Record<string, unknown> | undefined {
+  if (!tool.outputSchema) return undefined
+  const natural = jsonSchema(tool.outputSchema, 'output')
+  return natural.type === 'object' ? undefined : natural
+}
+
+function legacyEnvelope({ $schema, $defs, ...natural }: Record<string, unknown>) {
+  return {
+    ...($schema !== undefined ? { $schema } : {}),
+    type: 'object',
+    properties: { result: natural },
+    required: ['result'],
+    // Kept at the root, where the schema's own `#/$defs/...` references point.
+    ...($defs !== undefined ? { $defs } : {}),
+  }
+}
+
+/** The advertised schema for one request, read once h3-mcp has settled its era. */
+function eraOutputSchema(natural: Record<string, unknown>, event: H3Event): StandardJSONSchemaV1 {
+  const envelope = legacyEnvelope(natural)
+  return {
+    '~standard': {
+      version: 1,
+      vendor: 'nitro-mcp-toolkit',
+      jsonSchema: {
+        input: () => natural,
+        output: () => (isLegacy(event) ? envelope : natural),
+      },
+    },
+  }
+}
+
+function toEngineTool(
+  { call: run, inputSchema, ...tool }: McpCatalogTool,
+  wrapsSchema: boolean,
+): EngineTool {
+  const call = relay(async (args: unknown, event: H3Event) => {
+    const result = await run(args, event)
+    if ('resultType' in result || !isLegacy(event)) return result
+    const value = result.structuredContent
+    const isObject = typeof value === 'object' && value !== null && !Array.isArray(value)
+    if (value === undefined || (isObject && !wrapsSchema)) return result
+    return { ...result, structuredContent: { result: value } }
+  })
   return inputSchema
     ? { ...tool, inputSchema, handler: (args: unknown, event: H3Event) => call(args, event) }
     : { ...tool, handler: (event: H3Event) => call(undefined, event) }
 }
 
 function toEngine(catalog: McpCatalog) {
+  const byEntry = new Map<McpCatalogTool, EngineTool>()
+  const perEra = new Map<EngineTool, (event: H3Event) => EngineTool>()
+  for (const tool of catalog.tools) {
+    const natural = nonObjectRoot(tool)
+    const engineTool = toEngineTool(tool, natural !== undefined)
+    byEntry.set(tool, engineTool)
+    // The engine validates against the toolkit's own schema; `checkOutput` already ran it.
+    if (natural)
+      perEra.set(engineTool, (event) => ({
+        ...engineTool,
+        outputSchema: eraOutputSchema(natural, event),
+      }))
+  }
   return {
     // Keyed by the catalog's own objects, which `selectTools` returns.
-    byEntry: new Map(catalog.tools.map((tool) => [tool, toEngineTool(tool)])),
+    byEntry,
+    perEra,
     resources: catalog.resources.map(({ read, ...resource }) => ({
       ...resource,
       handler: relay((uri: URL, event: H3Event) => read(uri, event)),
@@ -200,7 +268,9 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
         lastSelection = selection
         lastTools = selection.map((tool) => engine.byEntry.get(tool)!)
       }
-      return lastTools
+      return engine.perEra.size
+        ? lastTools.map((tool) => engine.perEra.get(tool)?.(event) ?? tool)
+        : lastTools
     }
 
     const guardCancellation = exposesCancellation(era, session)

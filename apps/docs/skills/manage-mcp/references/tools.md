@@ -41,7 +41,7 @@ export default defineMcpTool({
 })
 ```
 
-`outputSchema` infers the callback's return shape and validates the result. Return its data directly: the toolkit emits `structuredContent` and a JSON text fallback. A return value that violates the advertised output schema is a protocol error.
+`outputSchema` infers the callback's return shape and validates the result. Return its data directly: the toolkit emits `structuredContent` and a JSON text fallback. A return value that violates the advertised output schema is a protocol error. A non-object schema, such as `z.array(item)`, reaches 2025-era clients wrapped as `{ result }`; use an object schema when every client should see the same shape.
 
 ## Tool with no arguments
 
