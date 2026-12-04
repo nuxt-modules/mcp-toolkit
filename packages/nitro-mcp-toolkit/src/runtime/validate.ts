@@ -1,3 +1,4 @@
+import { definitionSchemas } from './definition.ts'
 import { configError } from './errors.ts'
 import type { McpDefinition, McpDefinitionSummary, McpIdentity, McpResource } from './definition.ts'
 
@@ -17,6 +18,13 @@ function fail(problems: string[]): never {
 /** Where a definition came from, for error messages that must be actionable. */
 function locate(definition: McpDefinition): string {
   return definition.source ? ` (${definition.source.file})` : ''
+}
+
+// ArkType schemas are functions.
+function isStandardSchema(value: unknown): boolean {
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return false
+  const standard: unknown = Reflect.get(value, '~standard')
+  return typeof standard === 'object' && standard !== null
 }
 
 function duplicates(values: string[]): string[] {
@@ -93,8 +101,18 @@ export function resolveDefinitions(definitions: readonly McpDefinition[]): McpRe
 
   for (const definition of definitions) {
     const { name, title } = definition
+    const named = typeof name === 'string' && name.trim() !== ''
 
-    if (typeof name !== 'string' || name.trim() === '') {
+    for (const [field, schema] of Object.entries(definition[definitionSchemas] ?? {})) {
+      if (schema === undefined || isStandardSchema(schema)) continue
+      problems.push(
+        `In ${named ? `the ${definition.kind} ${JSON.stringify(name)}` : `a ${definition.kind}`}` +
+          `${locate(definition)}, \`${field}\` is not a Standard Schema.` +
+          ' Wrap a raw shape such as `{ text: z.string() }` in `z.object()`.',
+      )
+    }
+
+    if (!named) {
       problems.push(`A ${definition.kind} was defined without a name${locate(definition)}.`)
       continue
     }

@@ -161,6 +161,14 @@ export interface McpCatalog {
  */
 export const buildDefinition: unique symbol = Symbol.for('nitro-mcp-toolkit.build')
 
+/**
+ * Key of the schemas a definition was given, so `createMcpHandler` can refuse
+ * one that is not a Standard Schema before anything reads it.
+ *
+ * @internal
+ */
+export const definitionSchemas: unique symbol = Symbol.for('nitro-mcp-toolkit.schemas')
+
 /** @internal */
 export type McpDefinitionBuild = (
   identity: McpIdentity,
@@ -211,6 +219,8 @@ export interface McpDefinition {
   readonly source?: McpDefinitionSource
   /** @internal */
   readonly [buildDefinition]: McpDefinitionBuild
+  /** @internal */
+  readonly [definitionSchemas]?: Readonly<Record<string, unknown>>
 }
 
 /**

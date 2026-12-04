@@ -146,7 +146,7 @@ export const mcpConfigErrorCatalog = {
   'mcp.INVALID_SERVER_CONFIG':
     'Default-export `defineMcpServer({ ... })` from the definitions directory index file.',
   'mcp.INVALID_DEFINITIONS':
-    'Fix each definition the message lists: give every tool, resource and prompt a name, and keep names and resource URIs unique per endpoint.',
+    'Fix each definition the message lists: give every tool, resource and prompt a name, keep names and resource URIs unique per endpoint, and pass complete Standard Schemas, such as `z.object({ ... })` rather than a raw Zod shape.',
   'mcp.NO_MCP_REQUEST':
     'Call definitions through the handler `createMcpHandler` returns, or through `createMcpTestClient` in tests.',
   'mcp.INVALID_ENGINE': "Set `engine` to `'h3-mcp'` (the default) or `'sdk'`.",

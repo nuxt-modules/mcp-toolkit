@@ -17,7 +17,7 @@ Contents:
 
 ## Schemas and callbacks
 
-Wrap raw Zod shapes with `z.object(...)`. Use a supported complete Standard Schema implementation. With an input schema, callbacks receive `(args, event)`; without one, they receive `event`.
+Wrap raw Zod shapes with `z.object(...)`; with a raw shape, the endpoint fails each request with `mcp.INVALID_DEFINITIONS`, which names the definition and file. Use a supported complete Standard Schema implementation. With an input schema, callbacks receive `(args, event)`; without one, they receive `event`.
 
 ```diff
 -inputSchema: { id: z.string() },
