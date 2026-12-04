@@ -1,6 +1,6 @@
 import { configError } from './errors.ts'
 import type { H3Event } from 'h3'
-import type { McpAuthOptions } from './auth.ts'
+import type { McpEngineAuthOptions } from './auth.ts'
 import type { McpNotifier } from './context.ts'
 import type { McpCatalog, McpCatalogTool } from './definition.ts'
 import type { McpExtension } from './extension.ts'
@@ -35,7 +35,7 @@ export interface McpEngineSpec {
         allowMissing?: boolean
         validate: (origin: string, event: H3Event) => boolean | Promise<boolean>
       }
-  auth?: false | McpAuthOptions
+  auth?: false | McpEngineAuthOptions
   catalog: McpCatalog
   /** Protocol extensions to advertise and serve, already set up. */
   extensions?: readonly McpExtension[]

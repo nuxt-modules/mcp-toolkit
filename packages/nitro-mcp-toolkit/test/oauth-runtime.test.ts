@@ -131,7 +131,7 @@ describe('runtime OAuth server configuration', () => {
     expect(() => defineMcpServer({ oauth: createMcpOAuth(provider), auth: false })).toThrow(
       'cannot both',
     )
-    expect(() => createMcpHandler({ authorize: () => true })).toThrow('requires OAuth')
+    expect(() => createMcpHandler({ authorize: () => true })).toThrow('requires `oauth` or `auth`')
     expect(() => createMcpHandler({ oauth: createMcpOAuth(provider), auth: false })).toThrow(
       'cannot both',
     )

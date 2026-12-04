@@ -1,7 +1,7 @@
 import { configError } from './errors.ts'
 import type { H3Event } from 'h3/generic'
 import { isMcpOAuth, oauthBuild, oauthServer } from './oauth.ts'
-import type { McpOAuth, McpOAuthOptions } from './oauth.ts'
+import type { McpOAuth, McpOAuthClaims, McpOAuthOptions } from './oauth.ts'
 
 export type McpAuthScheme = 'bearer' | 'api-key'
 
@@ -9,6 +9,14 @@ export type McpAuthScheme = 'bearer' | 'api-key'
 export interface McpAuthCredentials {
   scheme: McpAuthScheme
   token: string
+}
+
+/** What `validate` returns: the caller's claims, `true` to accept without them, or a refusal. */
+export type McpAuthResult = boolean | (McpOAuthClaims & { sub: string }) | null | undefined
+
+/** Authentication as an engine receives it: `validate` has already stored the caller's claims. */
+export type McpEngineAuthOptions = Omit<McpAuthOptions, 'validate'> & {
+  validate?: (credentials: McpAuthCredentials, event: H3Event) => boolean | Promise<boolean>
 }
 
 /** Bearer token or API key authentication for an endpoint. */
@@ -19,8 +27,16 @@ export interface McpAuthOptions {
   schemes?: McpAuthScheme[]
   /** Static tokens accepted as-is. */
   tokens?: string[]
-  /** Return `true` to accept the credential. Runs when no static token matched. */
-  validate?: (credentials: McpAuthCredentials, event: H3Event) => boolean | Promise<boolean>
+  /**
+   * Accept the credential: return the caller's claims, with a non-empty `sub`,
+   * or `true`. Claims land on `event.context.oauth` as an OAuth token's would,
+   * so `authorize`, `scopes` and handlers read them the same way. Return
+   * `false` or nothing to refuse. Runs when no static token matched.
+   */
+  validate?: (
+    credentials: McpAuthCredentials,
+    event: H3Event,
+  ) => McpAuthResult | Promise<McpAuthResult>
   /** Header carrying an API key. */
   header?: string
   /** RFC 9728 metadata URL carried on the `401` challenge. */

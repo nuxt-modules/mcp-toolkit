@@ -1,6 +1,6 @@
 import { configError } from '../errors.ts'
 import type { H3Event } from 'h3'
-import type { McpAuthCredentials, McpAuthOptions } from '../auth.ts'
+import type { McpAuthCredentials, McpEngineAuthOptions } from '../auth.ts'
 import type { McpEngineSpec } from '../engine.ts'
 
 const MAX_TOKEN_LENGTH = 4096
@@ -67,7 +67,7 @@ function isValidToken(token: string): boolean {
  *
  * @internal
  */
-export function authChallenge(auth: McpAuthOptions | undefined): string {
+export function authChallenge(auth: McpEngineAuthOptions | undefined): string {
   const schemes = new Set(auth?.schemes ?? ['bearer', 'api-key'])
   const header = (auth?.header ?? 'x-api-key').trim().toLowerCase()
   const metadataUrl = auth?.resourceMetadataUrl && challengeUrl(auth.resourceMetadataUrl)

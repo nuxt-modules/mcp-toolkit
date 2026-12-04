@@ -16,6 +16,7 @@ import {
 import type { McpScopedCall } from './scopes.ts'
 import {
   OAuthUnavailable,
+  stashClaims,
   authFailureDescriptions,
   authFailures,
   challengeScopes,
@@ -44,7 +45,7 @@ import { assertSupported } from './engine.ts'
 import { isExtensionResult, isMcpExtension, servedExtensions } from './extension.ts'
 import type { McpExtension } from './extension.ts'
 import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
-import type { McpAuthOptions } from './auth.ts'
+import type { McpAuthOptions, McpEngineAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims, McpOAuthOptions } from './oauth.ts'
 import type { McpNotifier } from './context.ts'
 import {
@@ -350,20 +351,44 @@ const authorizing = new WeakSet<H3Event>()
 /** Requests whose credential reached authentication, so a `401` without one is reported apart. */
 const authenticated = new WeakSet<H3Event>()
 
-// Static tokens move into `validate`: the engine would accept a match without calling it.
+/**
+ * Authentication as engines run it. Claims `validate` returns go on
+ * `event.context.oauth`, and static tokens move into `validate`, which the
+ * engine would otherwise skip, so `authorize` and observers see every
+ * accepted request.
+ */
+function resolveAuth(
+  auth: false | McpAuthOptions | undefined,
+): false | McpEngineAuthOptions | undefined {
+  if (!auth) return auth
+  const { tokens, validate, ...rest } = auth
+  const known = tokens?.map((token) => token.trim()).filter(Boolean)
+  // Without either, the engine refuses the options when it is created.
+  if (auth.enabled === false || (!known?.length && !validate))
+    return { ...rest, ...(tokens ? { tokens } : {}) }
+  return {
+    ...rest,
+    async validate(credentials, event) {
+      if (known?.some((token) => constantTimeEqual(token, credentials.token))) return true
+      const result = await validate?.(credentials, event)
+      if (typeof result !== 'object' || result === null) return result === true
+      if (typeof result.sub !== 'string' || result.sub === '') return false
+      stashClaims(event, { ...result })
+      return true
+    },
+  }
+}
+
 function observeAuthentication(
-  { tokens, validate, ...auth }: McpAuthOptions,
+  { validate, ...auth }: McpEngineAuthOptions,
   observers: readonly McpObserver[],
   requireSubject: boolean,
-): McpAuthOptions {
-  const known = tokens?.map((token) => token.trim()).filter(Boolean)
+): McpEngineAuthOptions {
   return {
     ...auth,
     async validate(credentials, event) {
       authenticated.add(event)
-      const granted =
-        known?.some((token) => constantTimeEqual(token, credentials.token)) ||
-        (validate !== undefined && (await validate(credentials, event)))
+      const granted = validate !== undefined && (await validate(credentials, event))
       const subject = subjectOf(event)
       notifyAuth(observers, {
         stage: 'authenticate',
@@ -525,7 +550,7 @@ export function serveWithEngine<Plugins>(
       : isMcpOAuth(configuredOAuth)
         ? configuredOAuth[oauthBuild](declaring, authorize)
         : buildMcpOAuth(configuredOAuth, declaring, authorize)
-  const configured = oauth?.auth ?? configuredAuth
+  const configured = resolveAuth(oauth?.auth ?? configuredAuth)
   const tracing =
     tracingOptions === false
       ? undefined
@@ -534,8 +559,11 @@ export function serveWithEngine<Plugins>(
 
   if (oauth !== undefined && configuredAuth !== undefined)
     throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
-  if (authorize && !oauth)
-    throw configError('mcp.AUTHORIZE_WITHOUT_OAUTH', 'MCP authorize requires OAuth.')
+  if (authorize && !(configured && configured.enabled !== false))
+    throw configError(
+      'mcp.AUTHORIZE_WITHOUT_AUTH',
+      'MCP authorize requires `oauth` or `auth` to identify the caller.',
+    )
   if (
     oauth?.routesHandler &&
     !authorize &&
@@ -548,7 +576,7 @@ export function serveWithEngine<Plugins>(
     observers.some((observer) => observer.auth) &&
     configured &&
     configured.enabled !== false &&
-    (configured.validate || configured.tokens?.some((token) => token.trim()))
+    configured.validate
       ? configured
       : undefined
   const authentication = observedAuth

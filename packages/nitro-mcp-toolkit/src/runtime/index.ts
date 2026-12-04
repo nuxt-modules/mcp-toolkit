@@ -14,7 +14,13 @@ export type {
   McpRefusalOptions,
   McpRefusalOverride,
 } from './refusal.ts'
-export type { McpAuthCredentials, McpAuthOptions, McpAuthScheme } from './auth.ts'
+export type {
+  McpAuthCredentials,
+  McpAuthOptions,
+  McpAuthResult,
+  McpAuthScheme,
+  McpEngineAuthOptions,
+} from './auth.ts'
 export {
   createMcpOAuth,
   authorizationServerMetadataUrl,
