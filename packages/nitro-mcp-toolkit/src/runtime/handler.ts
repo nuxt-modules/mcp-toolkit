@@ -2,7 +2,9 @@ import { configError } from './errors.ts'
 import { H3Event, HTTPError, toResponse } from 'h3'
 import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
-import { constantTimeEqual } from './engines/gate.ts'
+import { authChallenge, constantTimeEqual } from './engines/gate.ts'
+import { refusalOptions, refusalResponse } from './refusal.ts'
+import type { McpRefusal, McpRefusalHook } from './refusal.ts'
 import { assertMcpOAuth } from './auth.ts'
 import {
   ScopeRefusal,
@@ -14,6 +16,7 @@ import {
 import type { McpScopedCall } from './scopes.ts'
 import {
   OAuthUnavailable,
+  stashClaims,
   authFailureDescriptions,
   authFailures,
   challengeScopes,
@@ -42,7 +45,7 @@ import { assertSupported } from './engine.ts'
 import { isExtensionResult, isMcpExtension, servedExtensions } from './extension.ts'
 import type { McpExtension } from './extension.ts'
 import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
-import type { McpAuthOptions } from './auth.ts'
+import type { McpAuthOptions, McpEngineAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims, McpOAuthOptions } from './oauth.ts'
 import type { McpNotifier } from './context.ts'
 import {
@@ -168,6 +171,14 @@ export interface McpHandlerOptions {
     identity: McpOAuthClaims & { sub: string },
     event: McpRequestEvent,
   ) => boolean | readonly string[] | Promise<boolean | readonly string[]>
+  /**
+   * Rewrites the JSON-RPC error body of a request refused before it reached
+   * the endpoint: a missing or refused credential (`401`), a user `authorize`
+   * refused (`403`), or an `mcpRefusal()` thrown from `verify`, `apiKeys.verify`
+   * or `authorize`. Return the fields to replace, such as a localized
+   * `message` and a `fix`; the status and `WWW-Authenticate` stay.
+   */
+  onRefused?: McpRefusalHook
 
   /** Advertised to clients during initialization. */
   name?: string
@@ -288,7 +299,8 @@ function withOAuthChallenge(response: Response, event: H3Event, oauth: McpOAuth)
     // RFC 6750 §3: a presented but refused token gets `invalid_token`; a missing one gets no error.
     const params = [
       ...(challengeScope ? [`scope="${challengeScope}"`] : []),
-      ...(failure
+      // An API key is not a bearer token, so its refusal leaves the Bearer challenge plain.
+      ...(failure && failure !== 'api_key_rejected'
         ? [`error="invalid_token"`, `error_description="${authFailureDescriptions[failure]}"`]
         : []),
     ]
@@ -333,23 +345,50 @@ function resolveOrigin(origin: McpHandlerOptions['origin']): McpEngineSpec['orig
   return { ...origin, validate: origin?.validate ?? sameLoopbackOrigin }
 }
 
+/** Requests whose user reached `authorize`, so a refusal thrown there is reported as that stage. */
+const authorizing = new WeakSet<H3Event>()
+
 /** Requests whose credential reached authentication, so a `401` without one is reported apart. */
 const authenticated = new WeakSet<H3Event>()
 
-// Static tokens move into `validate`: the engine would accept a match without calling it.
+/**
+ * Authentication as engines run it. Claims `validate` returns go on
+ * `event.context.oauth`, and static tokens move into `validate`, which the
+ * engine would otherwise skip, so `authorize` and observers see every
+ * accepted request.
+ */
+function resolveAuth(
+  auth: false | McpAuthOptions | undefined,
+): false | McpEngineAuthOptions | undefined {
+  if (!auth) return auth
+  const { tokens, validate, ...rest } = auth
+  const known = tokens?.map((token) => token.trim()).filter(Boolean)
+  // Without either, the engine refuses the options when it is created.
+  if (auth.enabled === false || (!known?.length && !validate))
+    return { ...rest, ...(tokens ? { tokens } : {}) }
+  return {
+    ...rest,
+    async validate(credentials, event) {
+      if (known?.some((token) => constantTimeEqual(token, credentials.token))) return true
+      const result = await validate?.(credentials, event)
+      if (typeof result !== 'object' || result === null) return result === true
+      if (typeof result.sub !== 'string' || result.sub === '') return false
+      stashClaims(event, { ...result })
+      return true
+    },
+  }
+}
+
 function observeAuthentication(
-  { tokens, validate, ...auth }: McpAuthOptions,
+  { validate, ...auth }: McpEngineAuthOptions,
   observers: readonly McpObserver[],
   requireSubject: boolean,
-): McpAuthOptions {
-  const known = tokens?.map((token) => token.trim()).filter(Boolean)
+): McpEngineAuthOptions {
   return {
     ...auth,
     async validate(credentials, event) {
       authenticated.add(event)
-      const granted =
-        known?.some((token) => constantTimeEqual(token, credentials.token)) ||
-        (validate !== undefined && (await validate(credentials, event)))
+      const granted = validate !== undefined && (await validate(credentials, event))
       const subject = subjectOf(event)
       notifyAuth(observers, {
         stage: 'authenticate',
@@ -496,6 +535,7 @@ export function serveWithEngine<Plugins>(
     auth: configuredAuth,
     oauth: configuredOAuth,
     authorize,
+    onRefused,
     observers: configuredObservers = [],
     tracing: tracingOptions,
     feedback,
@@ -510,7 +550,7 @@ export function serveWithEngine<Plugins>(
       : isMcpOAuth(configuredOAuth)
         ? configuredOAuth[oauthBuild](declaring, authorize)
         : buildMcpOAuth(configuredOAuth, declaring, authorize)
-  const configured = oauth?.auth ?? configuredAuth
+  const configured = resolveAuth(oauth?.auth ?? configuredAuth)
   const tracing =
     tracingOptions === false
       ? undefined
@@ -519,8 +559,11 @@ export function serveWithEngine<Plugins>(
 
   if (oauth !== undefined && configuredAuth !== undefined)
     throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
-  if (authorize && !oauth)
-    throw configError('mcp.AUTHORIZE_WITHOUT_OAUTH', 'MCP authorize requires OAuth.')
+  if (authorize && !(configured && configured.enabled !== false))
+    throw configError(
+      'mcp.AUTHORIZE_WITHOUT_AUTH',
+      'MCP authorize requires `oauth` or `auth` to identify the caller.',
+    )
   if (
     oauth?.routesHandler &&
     !authorize &&
@@ -533,7 +576,7 @@ export function serveWithEngine<Plugins>(
     observers.some((observer) => observer.auth) &&
     configured &&
     configured.enabled !== false &&
-    (configured.validate || configured.tokens?.some((token) => token.trim()))
+    configured.validate
       ? configured
       : undefined
   const authentication = observedAuth
@@ -551,6 +594,7 @@ export function serveWithEngine<Plugins>(
               return false
             const identity = event.context.oauth
             if (!identity || typeof identity.sub !== 'string' || !identity.sub) return false
+            authorizing.add(event)
             const granted = await authorize({ ...identity, sub: identity.sub }, event)
             const scopes = typeof granted === 'object' && granted !== null ? granted : undefined
             notifyAuth(observers, {
@@ -754,19 +798,73 @@ export function serveWithEngine<Plugins>(
       : response
   }
 
+  // What a request refused during authentication or `authorize` tells the client.
+  function refusedBy(error: unknown, event: H3Event): McpRefusal | undefined {
+    const subject = event.context.oauth?.sub
+    const identified = subject ? { subject } : {}
+    if (error instanceof AccessDenied)
+      return {
+        status: 403,
+        code: 'forbidden',
+        message: 'Forbidden',
+        fix: 'Sign in with an account this server allows.',
+        stage: 'authorize',
+        ...identified,
+      }
+    const thrown = refusalOptions(error)
+    if (!thrown) return undefined
+    const stage = authorizing.has(event) ? 'authorize' : 'authenticate'
+    notifyAuth(observers, { stage, outcome: 'denied', event, ...identified })
+    return { ...thrown, stage, ...identified }
+  }
+
   const answer = async (event: H3Event): Promise<Response> => {
     let response: Response
+    let refusal: McpRefusal | undefined
     try {
       response = await execute(event)
     } catch (error) {
       if (error instanceof ScopeRefusal) response = error.response
-      else if (error instanceof AccessDenied || error instanceof OAuthUnavailable)
-        response = await toResponse(error, event)
-      else throw error
+      else if (error instanceof OAuthUnavailable) response = await toResponse(error, event)
+      else {
+        refusal = refusedBy(error, event)
+        if (!refusal) throw error
+        response = await refusalResponse(
+          refusal,
+          event,
+          onRefused,
+          refusal.status === 401
+            ? { 'www-authenticate': authChallenge(configured || undefined) }
+            : {},
+        )
+      }
     }
     // The engine refuses a missing or malformed credential before `validate` runs.
     if (observedAuth && response.status === 401 && !authenticated.has(event))
       notifyAuth(observers, { stage: 'authenticate', outcome: 'denied', event })
+    // The engine's own `401`, which carries its challenge, gets the same JSON-RPC body.
+    if (!refusal && response.status === 401 && response.headers.has('www-authenticate')) {
+      const reason = authFailures.get(event)
+      await response.body?.cancel()
+      response = await refusalResponse(
+        {
+          status: 401,
+          code: reason ?? 'unauthorized',
+          message: reason ? authFailureDescriptions[reason] : 'Unauthorized',
+          fix:
+            reason === 'api_key_rejected'
+              ? 'Send a valid API key.'
+              : oauth
+                ? 'Sign in again to get a new access token.'
+                : 'Send a valid credential.',
+          stage: 'authenticate',
+          ...(reason ? { reason } : {}),
+        },
+        event,
+        onRefused,
+        response.headers,
+      )
+    }
     return oauth ? withOAuthChallenge(response, event, oauth) : response
   }
 

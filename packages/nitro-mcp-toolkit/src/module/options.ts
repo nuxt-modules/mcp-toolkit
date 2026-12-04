@@ -125,7 +125,7 @@ export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'
 
 /**
  * JWT resource-server config for `mcp()`. JSON-serializable, so it can cross
- * into generated code. Configure `verify` and `serviceTokens` in the MCP
+ * into generated code. Configure `verify`, `serviceTokens` and `apiKeys` in the MCP
  * directory index instead.
  */
 export type McpModuleOAuthOptions = McpOAuthSetup
@@ -269,7 +269,7 @@ export function resolveOAuthOptions(
       '`oauth.issuer` needs at least one authorization server.',
     )
   }
-  for (const key of ['verify', 'serviceTokens'] as const) {
+  for (const key of ['verify', 'serviceTokens', 'apiKeys'] as const) {
     if (key in oauth)
       throw configError(
         'mcp.INVALID_OAUTH',

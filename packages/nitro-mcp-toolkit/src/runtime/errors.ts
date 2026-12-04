@@ -162,10 +162,10 @@ export const mcpConfigErrorCatalog = {
     'List each allowed origin as `scheme://host[:port]`, such as `https://app.example.com`.',
   'mcp.AUTH_CONFLICT':
     'Configure either `auth` or `oauth`, and in one place: the module options or the definitions directory index file. `oauth` already requires a bearer token.',
-  'mcp.AUTHORIZE_WITHOUT_OAUTH':
-    'Configure `oauth`, or check the caller in `auth.validate` instead of `authorize`.',
+  'mcp.AUTHORIZE_WITHOUT_AUTH':
+    "Configure `oauth`, or `auth` whose `validate` returns the caller's claims with a `sub`.",
   'mcp.INVALID_OAUTH':
-    'Pass `oauth` options with `resource` and at least one `issuer`, or a provider adapter (`betterAuth`, `clerk`, `okta`, `workos`). Keep `verify` and `serviceTokens` in the server index, not in module options.',
+    'Pass `oauth` options with `resource` and at least one `issuer`, or a provider adapter (`betterAuth`, `clerk`, `okta`, `workos`). Keep `verify`, `serviceTokens` and `apiKeys` in the server index, not in module options.',
   'mcp.OAUTH_RESOURCE_MISMATCH':
     "Set the index file's OAuth `resource` to the endpoint's own URL, so its metadata is served where `mcp()` mounts it.",
   'mcp.INVALID_OAUTH_URL':

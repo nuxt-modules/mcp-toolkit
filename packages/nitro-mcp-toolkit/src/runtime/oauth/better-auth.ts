@@ -1,4 +1,9 @@
-import type { McpOAuthOptions, McpOAuthServiceToken, McpOAuthSetup } from '../oauth.ts'
+import type {
+  McpOAuthApiKeys,
+  McpOAuthOptions,
+  McpOAuthServiceToken,
+  McpOAuthSetup,
+} from '../oauth.ts'
 
 export interface BetterAuthOAuthOptions {
   /** This MCP endpoint. Defaults to the route of the `mcp()` serving it. */
@@ -28,6 +33,8 @@ export interface BetterAuthOAuthOptions {
   extraScopes?: string[]
   /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
   serviceTokens?: McpOAuthServiceToken[]
+  /** API keys accepted beside access tokens. Runtime only: not in module options. */
+  apiKeys?: McpOAuthApiKeys
 }
 
 /**
@@ -36,7 +43,7 @@ export interface BetterAuthOAuthOptions {
  */
 export function betterAuth(
   options: BetterAuthOAuthOptions = {},
-): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'> {
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens' | 'apiKeys'> {
   const basePath = (options.basePath ?? '/api/auth').replace(/\/+$/, '')
 
   return {
@@ -46,5 +53,6 @@ export function betterAuth(
     ...(options.scopes ? { scopes: options.scopes } : {}),
     ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
     ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
+    ...(options.apiKeys ? { apiKeys: options.apiKeys } : {}),
   }
 }

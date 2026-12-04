@@ -1,6 +1,6 @@
 import { configError } from '../errors.ts'
 import type { H3Event } from 'h3'
-import type { McpAuthCredentials } from '../auth.ts'
+import type { McpAuthCredentials, McpEngineAuthOptions } from '../auth.ts'
 import type { McpEngineSpec } from '../engine.ts'
 
 const MAX_TOKEN_LENGTH = 4096
@@ -62,6 +62,28 @@ function isValidToken(token: string): boolean {
 }
 
 /**
+ * The `WWW-Authenticate` challenge a `401` carries for these options, as
+ * h3-mcp writes it.
+ *
+ * @internal
+ */
+export function authChallenge(auth: McpEngineAuthOptions | undefined): string {
+  const schemes = new Set(auth?.schemes ?? ['bearer', 'api-key'])
+  const header = (auth?.header ?? 'x-api-key').trim().toLowerCase()
+  const metadataUrl = auth?.resourceMetadataUrl && challengeUrl(auth.resourceMetadataUrl)
+  return [
+    ...(schemes.has('bearer')
+      ? [
+          metadataUrl
+            ? `Bearer realm="mcp", resource_metadata="${metadataUrl}"`
+            : 'Bearer realm="mcp"',
+        ]
+      : []),
+    ...(schemes.has('api-key') ? [`ApiKey realm="mcp", header="${header}"`] : []),
+  ].join(', ')
+}
+
+/**
  * Origin allow-listing and bearer / API key authentication, answered the way
  * h3-mcp answers them, for engines that have no such gate of their own.
  * Resolves to `undefined` when the request may proceed.
@@ -101,16 +123,7 @@ export function createGate(
       'mcp.INVALID_AUTH_OPTIONS',
       'Auth requires at least one token or validate callback',
     )
-  const challenge = [
-    ...(schemes.has('bearer')
-      ? [
-          metadataUrl
-            ? `Bearer realm="mcp", resource_metadata="${metadataUrl}"`
-            : 'Bearer realm="mcp"',
-        ]
-      : []),
-    ...(schemes.has('api-key') ? [`ApiKey realm="mcp", header="${header}"`] : []),
-  ].join(', ')
+  const challenge = authChallenge(auth)
 
   function credentials(event: H3Event): McpAuthCredentials | undefined {
     if (schemes.has('bearer')) {

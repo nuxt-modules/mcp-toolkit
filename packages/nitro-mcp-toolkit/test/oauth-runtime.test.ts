@@ -6,7 +6,9 @@ import {
   createMcpOAuth,
   defineMcpServer,
   defineMcpTool,
+  mcpRefusal,
 } from '../src/runtime/index.ts'
+import type { McpRefusal } from '../src/runtime/index.ts'
 import { onSdk } from './helpers/engine.ts'
 
 const resource = 'https://example.com/mcp'
@@ -129,7 +131,7 @@ describe('runtime OAuth server configuration', () => {
     expect(() => defineMcpServer({ oauth: createMcpOAuth(provider), auth: false })).toThrow(
       'cannot both',
     )
-    expect(() => createMcpHandler({ authorize: () => true })).toThrow('requires OAuth')
+    expect(() => createMcpHandler({ authorize: () => true })).toThrow('requires `oauth` or `auth`')
     expect(() => createMcpHandler({ oauth: createMcpOAuth(provider), auth: false })).toThrow(
       'cannot both',
     )
@@ -249,5 +251,174 @@ describe('OAuth challenges and service tokens', () => {
         serviceTokens: [{ token: 'x', claims: { sub: '' } }],
       }),
     ).toThrow(/claims\.sub/)
+  })
+})
+
+describe('API keys beside OAuth', () => {
+  const envelope = 'io.modelcontextprotocol/'
+  const call = (headers: Record<string, string>, name = 'whoami') =>
+    new Request(resource, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+        'mcp-method': 'tools/call',
+        'mcp-name': name,
+        ...headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name,
+          arguments: {},
+          _meta: {
+            [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
+            [`${envelope}clientCapabilities`]: {},
+          },
+        },
+      }),
+    })
+
+  const keys: Record<string, { org: string; scope: string } | 'limited'> = {
+    sk_reader: { org: 'acme', scope: 'read' },
+    sk_writer: { org: 'acme', scope: 'read write' },
+    sk_busy: 'limited',
+  }
+  const authorized: string[] = []
+  const refusals: McpRefusal[] = []
+  const handler = createMcpHandler({
+    oauth: createMcpOAuth({
+      ...provider,
+      scopes: ['read', 'write'],
+      apiKeys: {
+        bearerPrefix: 'sk_',
+        verify: (key) => {
+          const row = keys[key]
+          if (row === 'limited')
+            throw mcpRefusal({
+              status: 429,
+              code: 'rate_limited',
+              message: 'Too many requests for this key.',
+              fix: 'Wait before calling again.',
+              retryAfter: 30,
+            })
+          return row ? { sub: `key:${key}`, org_id: row.org, scope: row.scope } : null
+        },
+      },
+    }),
+    authorize: ({ sub, org_id }) => {
+      authorized.push(`${sub}@${org_id ?? '-'}`)
+      if (sub === 'outsider')
+        throw mcpRefusal({ status: 403, code: 'org_suspended', message: 'Organization suspended.' })
+      return true
+    },
+    onRefused: (refusal) => {
+      refusals.push(refusal)
+      return refusal.code === 'unauthorized' ? { message: 'Non autorisé' } : undefined
+    },
+    tools: [
+      defineMcpTool({
+        name: 'whoami',
+        scopes: ['read'],
+        handler: (event) => `${event.context.oauth?.sub} ${event.context.oauth?.org_id}`,
+      }),
+      defineMcpTool({ name: 'write', scopes: ['write'], handler: () => 'written' }),
+    ],
+  })
+
+  it('resolves a key in x-api-key to the identity tools and authorize read', async () => {
+    authorized.length = 0
+    const response = await handler.fetch(call({ 'x-api-key': 'sk_reader' }))
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('key:sk_reader acme')
+    expect(authorized).toEqual(['key:sk_reader@acme'])
+  })
+
+  it('applies definition scopes to a key as to a token', async () => {
+    expect((await handler.fetch(call({ 'x-api-key': 'sk_reader' }, 'write'))).status).toBe(403)
+    expect((await handler.fetch(call({ 'x-api-key': 'sk_writer' }, 'write'))).status).toBe(200)
+  })
+
+  it('sends bearer tokens with the prefix to the key verifier and others to OAuth', async () => {
+    const key = await handler.fetch(call({ authorization: 'Bearer sk_writer' }))
+    expect(key.status).toBe(200)
+    expect(await key.text()).toContain('key:sk_writer acme')
+    const person = await handler.fetch(call({ authorization: 'Bearer member' }))
+    expect(person.status).toBe(200)
+    expect(await person.text()).toContain('member undefined')
+    // A key header is always a key, never an OAuth access token.
+    expect((await handler.fetch(call({ 'x-api-key': 'member' }))).status).toBe(401)
+  })
+
+  it('refuses an unknown key with both challenges and no invalid_token error', async () => {
+    const response = await handler.fetch(call({ 'x-api-key': 'sk_revoked' }))
+    expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe(
+      'Bearer realm="mcp", resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp", scope="read write", ApiKey realm="mcp", header="x-api-key"',
+    )
+    expect(await response.json()).toMatchObject({
+      error: {
+        message: 'The API key was rejected.',
+        data: { code: 'api_key_rejected', fix: 'Send a valid API key.' },
+      },
+    })
+  })
+
+  it('answers an mcpRefusal from the key verifier with its status, body and Retry-After', async () => {
+    const response = await handler.fetch(call({ 'x-api-key': 'sk_busy' }))
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).toBe('30')
+    expect(response.headers.has('www-authenticate')).toBe(false)
+    expect(await response.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32013,
+        message: 'Too many requests for this key.',
+        data: { code: 'rate_limited', fix: 'Wait before calling again.', retryAfter: 30 },
+      },
+    })
+  })
+
+  it('lets onRefused rewrite a refusal and reports the stage it came from', async () => {
+    refusals.length = 0
+    const missing = await handler.fetch(call({}))
+    expect(missing.status).toBe(401)
+    expect(missing.headers.get('www-authenticate')).toContain('Bearer realm="mcp"')
+    expect(await missing.json()).toMatchObject({
+      error: { message: 'Non autorisé', data: { code: 'unauthorized' } },
+    })
+
+    const suspended = await handler.fetch(call({ authorization: 'Bearer outsider' }))
+    expect(suspended.status).toBe(403)
+    expect(await suspended.json()).toMatchObject({
+      error: { code: -32003, data: { code: 'org_suspended' } },
+    })
+    expect(refusals.map(({ stage, code, subject }) => [stage, code, subject])).toEqual([
+      ['authenticate', 'unauthorized', undefined],
+      ['authorize', 'org_suspended', 'outsider'],
+    ])
+  })
+
+  it('gives an authorize denial a forbidden body', async () => {
+    const denying = createMcpHandler({
+      oauth: createMcpOAuth({ ...provider, scopes: ['read'] }),
+      authorize: () => false,
+    })
+    const response = await denying.fetch(call({ authorization: 'Bearer member' }))
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({
+      error: { code: -32003, message: 'Forbidden', data: { code: 'forbidden' } },
+    })
+  })
+
+  it('refuses apiKeys without a verifier or with an empty prefix', () => {
+    expect(() =>
+      createMcpOAuth({ ...provider, apiKeys: { bearerPrefix: '', verify: () => null } }),
+    ).toThrow(/bearerPrefix/)
+    expect(() => mcpRefusal({ status: 500, code: 'x', message: 'x' })).toThrow(/4xx/)
   })
 })
