@@ -26,8 +26,11 @@ describe('Valibot schemas', () => {
           name: 'review',
           inputSchema: v.object({
             path: v.pipe(trimmedString, v.description('File to review')),
+            limit: v.optional(v.number()),
+            strict: v.optional(v.boolean()),
           }),
-          handler: ({ path }) => `Review ${path}.`,
+          handler: ({ path, limit, strict }) =>
+            `Review ${path}${limit !== undefined ? ` (${limit})` : ''}${strict !== undefined ? ` strict=${strict}` : ''}.`,
         }),
       ],
     })
@@ -63,14 +66,16 @@ describe('Valibot schemas', () => {
     const { prompts } = await client.listPrompts()
     expect(prompts[0]?.arguments).toEqual([
       { name: 'path', description: 'File to review', required: true },
+      { name: 'limit' },
+      { name: 'strict' },
     ])
 
     const promptResult = await client.getPrompt({
       name: 'review',
-      arguments: { path: ' src/index.ts ' },
+      arguments: { path: ' src/index.ts ', limit: '10', strict: 'false' },
     })
     expect(promptResult.messages).toEqual([
-      { role: 'user', content: { type: 'text', text: 'Review src/index.ts.' } },
+      { role: 'user', content: { type: 'text', text: 'Review src/index.ts (10) strict=false.' } },
     ])
 
     await expect(client.getPrompt({ name: 'review', arguments: { path: ' ' } })).rejects.toThrow(

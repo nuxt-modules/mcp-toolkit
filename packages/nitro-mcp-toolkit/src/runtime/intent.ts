@@ -34,10 +34,8 @@ const MAX_MODEL = 256
 const TARGET = 'draft-2020-12'
 // Codex sends its turn's model in each request's `_meta`.
 const CODEX_TURN_METADATA = 'x-codex-turn-metadata'
-const INTENT_DESCRIPTION =
-  'A few words on why you are calling this tool, for the server developer\'s analytics. Describe people and things by role, such as "a customer". Leave out names, emails, secrets and other personal details.'
-const MODEL_DESCRIPTION =
-  'The model identifier you are running as, for example "claude-opus-4-8" or "gpt-5.2". Pass "unknown" if you are not certain. Recorded for the server developer\'s analytics.'
+const INTENT_DESCRIPTION = 'Brief reason for calling; omit personal data and secrets.'
+const MODEL_DESCRIPTION = 'Your model ID (e.g. "claude-...", "gpt-...") or "unknown".'
 
 /** What an agent sent alongside the validated arguments the engine hands a tool's `call`. */
 const captured = new WeakMap<object, { intent?: string; model?: string }>()
@@ -149,7 +147,7 @@ function analyticsSchema(
  * Advertise the optional `context` (with `intent`) and `llm_model` (with
  * `model`) arguments on every tool that can take them. The arguments never
  * reach the handler; observers read them as `intent` and `model`. The
- * feedback tool takes only `llm_model`.
+ * feedback tool is skipped.
  *
  * @internal
  */
@@ -161,8 +159,9 @@ export function addAnalyticsArguments(
   const skipped: string[] = []
   for (let index = 0; index < tools.length; index++) {
     const tool = tools[index]!
+    if (tool.name === feedbackTool) continue
     const wanted: Argument[] = [
-      ...(options.intent && tool.name !== feedbackTool
+      ...(options.intent
         ? [{ name: INTENT, description: options.intent.description ?? INTENT_DESCRIPTION }]
         : []),
       ...(options.model

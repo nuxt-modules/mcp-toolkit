@@ -37,6 +37,7 @@ import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
 import { createEventsBinding, withSketchCapability } from './events.ts'
 import type { McpEventsOptions } from './events.ts'
+import { feedback as createFeedback } from './feedback.ts'
 import { addAnalyticsArguments } from './intent.ts'
 import type { McpIntentOptions, McpModelOptions } from './intent.ts'
 import type { McpTracingOptions } from './tracing.ts'
@@ -260,16 +261,16 @@ export interface McpHandlerOptions {
   tracing?: false | McpTracingOptions
   /**
    * Serve a tool agents call to report a missing capability or a broken or
-   * confusing tool, and point other tools' errors at it.
+   * confusing tool, and point other tools' errors at it. Pass `true` for the
+   * default tool, `false` to disable a module default, or `feedback()` from
+   * `nitro-mcp-toolkit/feedback` for options and destinations.
    *
    * @example
    * ```ts
-   * import { feedback } from 'nitro-mcp-toolkit/feedback'
-   *
-   * createMcpHandler({ tools, feedback: feedback({ webhook: { url: 'https://hooks.example.com/mcp' } }) })
+   * createMcpHandler({ tools, feedback: true })
    * ```
    */
-  feedback?: McpFeedbackFeature
+  feedback?: boolean | McpFeedbackFeature
   /**
    * Ask agents why they call each tool: every tool advertises an optional
    * `context` argument, which is removed before validation and the handler,
@@ -283,12 +284,11 @@ export interface McpHandlerOptions {
    */
   intent?: boolean | McpIntentOptions
   /**
-   * Ask agents which model they run as: every tool, the feedback tool
-   * included, advertises an optional `llm_model` argument, removed before
-   * validation and the handler, and handed to observers as `model`. A model
-   * the client sends in `_meta`, as Codex does, is read without this option
-   * and wins over the argument. Off by default, since the argument costs
-   * model context.
+   * Ask agents which model they run as: every tool advertises an optional
+   * `llm_model` argument, removed before validation and the handler, and
+   * handed to observers as `model`. A model the client sends in `_meta`, as
+   * Codex does, is read without this option and wins over the argument. Off
+   * by default, since the argument costs model context.
    *
    * @example
    * ```ts
@@ -679,7 +679,8 @@ export function serveWithEngine<Plugins>(
     prompts: [],
     events: [],
   }
-  const feedbackFeature = feedback?.build({
+  const resolvedFeedback = feedback === true ? createFeedback() : feedback || undefined
+  const feedbackFeature = resolvedFeedback?.build({
     name,
     hasTool: (toolName) => catalog.tools.some((tool) => tool.name === toolName),
     async report(report, event) {
