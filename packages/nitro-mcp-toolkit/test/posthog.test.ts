@@ -380,7 +380,7 @@ describe('posthog()', () => {
     // {"content":[{"type":"text","text":"Out of stock"}],"isError":true}
     expect(captured[0]!.properties).toMatchObject({
       $mcp_response_bytes: 66,
-      $mcp_response_estimated_tokens: 17,
+      output_tokens: 17,
     })
   })
 

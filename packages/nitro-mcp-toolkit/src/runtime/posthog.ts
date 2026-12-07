@@ -246,7 +246,7 @@ function sizeProperties(end: McpOperationEnd): Properties {
     ? {}
     : {
         $mcp_response_bytes: end.responseBytes,
-        $mcp_response_estimated_tokens: end.estimatedResponseTokens,
+        output_tokens: end.estimatedResponseTokens,
       }
 }
 
