@@ -403,7 +403,7 @@ Resources and prompts don't have an `isError` field on the wire, so a thrown err
 
 ### Tracking tool calls
 
-Every tool call that settles into a result fires `mcp:tool:called` on an endpoint `mcp()` serves, with the tool `name`, the `result` the client receives, `durationMs` and the `event`. A thrown error has already become an `isError` result, so the hook sees failures too. Subscribe from a Nitro plugin, for instance to send Vercel Custom Metrics with [`metric()`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package):
+Every tool call that settles into a result fires `mcp:tool:called` on an endpoint `mcp()` serves, with the tool `name`, the `result` the client receives, `durationMs`, `responseBytes` (the result's UTF-8 size as JSON), `estimatedResponseTokens` (that size divided by 4, rounded up) and the `event`. A thrown error has already become an `isError` result, so the hook sees failures too. Subscribe from a Nitro plugin, for instance to send Vercel Custom Metrics with [`metric()`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package):
 
 ```ts
 // server/plugins/mcp-metrics.ts

@@ -126,6 +126,13 @@ export interface McpOperationEnd {
   error?: unknown
   /** The JSON-RPC error code the client receives, when there is one. */
   code?: number
+  /** UTF-8 bytes of `result` serialized as JSON. Absent without a result. */
+  responseBytes?: number
+  /**
+   * The tokens `result` adds to the agent's context, estimated as
+   * `responseBytes / 4` rounded up. Compare tools with it; it is not a count.
+   */
+  estimatedResponseTokens?: number
 }
 
 /** An authentication or authorization decision the toolkit made. Never carries the credential. */
@@ -299,6 +306,22 @@ function settledResult(method: McpOperationInfo['method'], result: unknown): Set
     : { outcome: 'tool_error', result }
 }
 
+const encoder = new TextEncoder()
+
+/** `McpOperationEnd.estimatedResponseTokens` for a size in bytes. @internal */
+export function estimateTokens(bytes: number): number {
+  return Math.ceil(bytes / 4)
+}
+
+function responseSize(
+  result: unknown,
+): Pick<McpOperationEnd, 'responseBytes' | 'estimatedResponseTokens'> {
+  const json = result === undefined ? undefined : JSON.stringify(result)
+  if (json === undefined) return {}
+  const responseBytes = encoder.encode(json).byteLength
+  return { responseBytes, estimatedResponseTokens: estimateTokens(responseBytes) }
+}
+
 function scopeList(value: unknown): string[] | undefined {
   return Array.isArray(value)
     ? value.filter((scope): scope is string => typeof scope === 'string')
@@ -374,7 +397,8 @@ async function observe<R>(
     throw error
   } finally {
     if (info.signal?.aborted) settled = { ...settled!, outcome: 'cancelled' }
-    finish(scopes, { ...settled!, durationMs: performance.now() - startedAt })
+    const durationMs = performance.now() - startedAt
+    finish(scopes, { ...settled!, ...responseSize(settled!.result), durationMs })
   }
 }
 

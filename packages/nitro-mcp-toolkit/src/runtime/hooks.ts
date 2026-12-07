@@ -66,6 +66,8 @@ export function mcpHooksObserver(hooks: HookCaller): McpObserver {
               name: operation.name,
               result: end.result as CallToolResult | InputRequiredResult,
               durationMs: end.durationMs,
+              responseBytes: end.responseBytes,
+              estimatedResponseTokens: end.estimatedResponseTokens,
               event: operation.event,
             })
         },

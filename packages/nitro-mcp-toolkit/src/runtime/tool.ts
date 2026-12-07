@@ -89,6 +89,10 @@ export interface McpToolCall {
   /** What the client receives. A thrown error has already become an `isError` result. */
   result: CallToolResult | InputRequiredResult
   durationMs: number
+  /** UTF-8 bytes of `result` serialized as JSON. */
+  responseBytes?: number
+  /** `responseBytes / 4` rounded up: an estimate, not a token count. */
+  estimatedResponseTokens?: number
   event: H3Event
 }
 

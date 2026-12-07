@@ -1,5 +1,5 @@
 import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
-import { rejection } from './observe.ts'
+import { estimateTokens, rejection } from './observe.ts'
 import { readMessages } from './stream.ts'
 import type { H3Event } from 'h3'
 import type { McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
@@ -23,7 +23,7 @@ export interface McpSpanContext {
 
 /** @internal */
 export interface McpSpan {
-  setAttribute(key: string, value: string): unknown
+  setAttribute(key: string, value: string | number): unknown
   setStatus(status: { code: number }): unknown
   updateName(name: string): unknown
   recordException(exception: Error): unknown
@@ -247,6 +247,8 @@ interface Message {
   /** The parent context with this message's span set, once it started. */
   active?: McpTraceContext
   settled?: McpOperationEnd['outcome']
+  /** The results' size, summed over every definition callback the message ran. */
+  responseBytes?: number
   done: boolean
 }
 
@@ -393,6 +395,10 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
     }
     for (const [key, value] of Object.entries(attributes))
       if (value !== undefined) span.setAttribute(key, value)
+    if (message.responseBytes !== undefined) {
+      span.setAttribute('mcp.response.bytes', message.responseBytes)
+      span.setAttribute('mcp.response.estimated_tokens', estimateTokens(message.responseBytes))
+    }
     if (target) {
       span.setAttribute(TARGETS[message.method]!, target)
       span.updateName(`${message.method} ${target}`)
@@ -489,6 +495,8 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
           if (message.settled === undefined || message.settled === 'success')
             message.settled = end.outcome
           if (end.outcome === 'error' && end.error instanceof Error) span.recordException(end.error)
+          if (end.responseBytes !== undefined)
+            message.responseBytes = (message.responseBytes ?? 0) + end.responseBytes
           if (end.outcome !== 'success' || info.method !== 'tools/call') return
           const result = captured(options.captureResult, end.result, info)
           if (result !== undefined) span.setAttribute('gen_ai.tool.call.result', result)

@@ -367,6 +367,21 @@ describe('posthog()', () => {
 
     expect(captured[0]!.properties).not.toHaveProperty('$mcp_parameters')
     expect(captured[0]!.properties).not.toHaveProperty('$mcp_response')
+    expect(captured[0]!.properties).not.toHaveProperty('$mcp_response_truncated')
+  })
+
+  it('sends the response size of every call, without payloads', async () => {
+    const { client, captured } = await serve()
+    await using _client = client
+
+    await client.callTool({ name: 'stock' })
+    await vi.waitFor(() => expect(captured).toHaveLength(1))
+
+    // {"content":[{"type":"text","text":"Out of stock"}],"isError":true}
+    expect(captured[0]!.properties).toMatchObject({
+      $mcp_response_bytes: 66,
+      output_tokens: 17,
+    })
   })
 
   it('sends redacted arguments and results with payloads, without the intent argument', async () => {
@@ -411,6 +426,7 @@ describe('posthog()', () => {
       ],
     })
     expect(JSON.stringify(captured)).not.toContain('k_live_1234')
+    expect(properties).not.toHaveProperty('$mcp_response_truncated')
   })
 
   it('shortens payload strings to keep the event under 100 KB, never the required properties', async () => {
@@ -438,7 +454,13 @@ describe('posthog()', () => {
 
     const { properties } = captured[0]!
     expect(new TextEncoder().encode(JSON.stringify(properties)).length).toBeLessThanOrEqual(100_000)
-    expect(properties).toMatchObject({ $mcp_tool_name: 'dump', $mcp_is_error: false })
+    expect(properties).toMatchObject({
+      $mcp_tool_name: 'dump',
+      $mcp_is_error: false,
+      $mcp_response_truncated: true,
+    })
+    // The size is the full result's, not the shortened payload's.
+    expect(properties.$mcp_response_bytes).toBeGreaterThan(400_000)
     // The response's strings shrink first; the parameters keep the full 32 KB cut.
     expect(properties.$mcp_parameters).toMatchObject({
       request: { params: { arguments: { notes: expect.stringMatching(/^.{32768}$/s) } } },

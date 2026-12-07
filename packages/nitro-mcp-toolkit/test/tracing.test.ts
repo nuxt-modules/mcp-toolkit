@@ -76,6 +76,9 @@ describe.each(['modern', 'legacy'] as const)('built-in tracing, %s era', (era) =
       'vercel.rpc.outcome': 'success',
       'vercel.rpc.route': 'mcp',
       'vercel.rpc.auth.outcome': 'anonymous',
+      // {"content":[{"type":"text","text":"5"}]}
+      'mcp.response.bytes': 40,
+      'mcp.response.estimated_tokens': 10,
     })
     expect(call.attributes['jsonrpc.request.id']).toEqual(expect.any(String))
     expect(call.attributes['mcp.protocol.version']).toMatch(/^\d{4}-\d{2}-\d{2}$/)
@@ -84,6 +87,7 @@ describe.each(['modern', 'legacy'] as const)('built-in tracing, %s era', (era) =
 
     const list = await span('tools/list')
     expect(list.attributes['vercel.rpc.outcome']).toBe('success')
+    expect(list.attributes).not.toHaveProperty('mcp.response.bytes')
   })
 
   it('tells a thrown error, a tool error and a refused request apart', async () => {

@@ -135,7 +135,14 @@ describe('evlog()', () => {
 
     await expect.poll(operationEvent).toBeDefined()
     const event = operationEvent()!
-    expect(event).toMatchObject({ level: 'info', mcp: { operation: { outcome: 'tool_error' } } })
+    expect(event).toMatchObject({
+      level: 'info',
+      mcp: {
+        operation: { outcome: 'tool_error' },
+        // {"content":[{"type":"text","text":"no stock"}],"isError":true}
+        response: { bytes: 62, estimated_tokens: 16 },
+      },
+    })
     expect(event).not.toHaveProperty('error')
   })
 
