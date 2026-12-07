@@ -253,6 +253,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
       catalog,
       extensions = [],
       selectTools,
+      prepare,
     } = spec
     const installed = extensions.length
       ? { extensionPlugins: [...extensions.map(toPlugin), ...(plugins?.extensionPlugins ?? [])] }
@@ -284,12 +285,17 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
 
     const guardCancellation = exposesCancellation(era, session)
     const bodyLimit = engineBodyLimit(limits)
-    // The guard reads the body, so origin and auth must refuse a caller first,
-    // and only once: h3-mcp then serves the admitted request without them.
+    // The guard reads the body, and `prepare` needs the caller, so origin and
+    // auth must refuse a caller first, and only once: h3-mcp resolves its
+    // options before it authenticates, then serves the admitted request without them.
     const admitted = { ...server, origin: false as const }
-    const guard = guardCancellation
-      ? { admit: createGate({ origin, auth, anonymous }), acknowledge: defineMcpHandler(admitted) }
-      : undefined
+    const guard =
+      guardCancellation || prepare
+        ? {
+            admit: createGate({ origin, auth, anonymous }),
+            acknowledge: defineMcpHandler(admitted),
+          }
+        : undefined
     const sessions = withSessionLimit(session)
 
     const handler = defineMcpHandler(
@@ -317,9 +323,9 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
         ),
       async handle(event) {
         if (guard) {
-          const refused = await guard.admit(event)
+          const refused = (await guard.admit(event)) ?? (await prepare?.(event))
           if (refused) return refused
-          if (event.req.method === 'POST') {
+          if (guardCancellation && event.req.method === 'POST') {
             const cancellation = await findCancellation(event, bodyLimit)
             if (cancellation === 'batch') return batchedCancellationResponse()
             // Acknowledged without reaching anyone's in-flight request.

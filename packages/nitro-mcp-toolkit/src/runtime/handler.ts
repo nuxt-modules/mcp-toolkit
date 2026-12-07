@@ -31,7 +31,7 @@ import type { McpNodeEvent } from './node-event.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
-import { engineBatchLimit, engineBodyLimit } from './cancellation.ts'
+import { engineBatchLimit, engineBodyLimit, peekBody } from './cancellation.ts'
 import { onClose } from './stream.ts'
 import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
@@ -196,6 +196,23 @@ export interface McpHandlerOptions {
    * ```
    */
   anonymous?: boolean
+  /**
+   * Whether this request's caller has a tool, for a rule that covers the whole
+   * server, such as "tools tagged `internal` are for employees". It receives
+   * each tool as `definitions` lists it. A tool is listed and callable only
+   * when this and the tool's own `enabled` both return `true`; otherwise it is
+   * missing from `tools/list` and calling it answers `Tool not found`. Runs
+   * after authentication and `authorize`. `definitions` stays the full catalog.
+   *
+   * @example
+   * ```ts
+   * defineMcpServer({
+   *   toolEnabled: (tool, event) =>
+   *     !tool.tags?.includes('internal') || event.context.oauth?.employee === true,
+   * })
+   * ```
+   */
+  toolEnabled?: (tool: McpDefinitionSummary, event: McpRequestEvent) => boolean | Promise<boolean>
 
   /** Advertised to clients during initialization. */
   name?: string
@@ -569,6 +586,7 @@ export function serveWithEngine<Plugins>(
     authorize,
     onRefused,
     anonymous = false,
+    toolEnabled,
     observers: configuredObservers = [],
     tracing: tracingOptions,
     feedback,
@@ -657,6 +675,13 @@ export function serveWithEngine<Plugins>(
               ? await refuseOutOfScope(event, scoped, engineBodyLimit(limits))
               : undefined
             if (!refused) return true
+            // A hidden tool answers not found later; `insufficient_scope` would reveal it.
+            if (
+              perCaller &&
+              refused.call.kind === 'tool' &&
+              !(await enabledTools(event)).some((tool) => tool.name === refused.call.name)
+            )
+              return true
             notifyAuth(observers, {
               stage: 'scope',
               outcome: 'denied',
@@ -786,8 +811,7 @@ export function serveWithEngine<Plugins>(
         call: async (args, event) => {
           const result = await call(args, event)
           if (isInputRequired(result) || isExtensionResult(result) || !result.isError) return result
-          if (!target || !selectTools(event.req.headers.get('x-mcp-tools')).tools.includes(target))
-            return result
+          if (!target || !visibleTools(event).includes(target)) return result
           const text = hint(thrownErrors.get(result))
           return text ? { ...result, content: [...result.content, { type: 'text', text }] } : result
         },
@@ -825,6 +849,84 @@ export function serveWithEngine<Plugins>(
       unknownNames: requested ? unknownToolNames(toolNames, requested) : [],
     }
     return previousSelection
+  }
+
+  const definitions = Object.freeze(summarize(registrations))
+  const summaries = new Map(
+    definitions.flatMap((entry) => (entry.kind === 'tool' ? [[entry.name, entry] as const] : [])),
+  )
+  // Only an endpoint whose catalog depends on the caller pays for any of this.
+  const perCaller = toolEnabled !== undefined || catalog.tools.some((tool) => tool.enabled)
+  const enabledByEvent = new WeakMap<H3Event, Promise<readonly McpCatalogTool[]>>()
+  const selections = new WeakMap<H3Event, readonly McpCatalogTool[]>()
+
+  function visibleTools(event: H3Event): readonly McpCatalogTool[] {
+    return selections.get(event) ?? selectTools(event.req.headers.get('x-mcp-tools')).tools
+  }
+
+  function enabledTools(event: H3Event): Promise<readonly McpCatalogTool[]> {
+    let tools = enabledByEvent.get(event)
+    if (!tools) enabledByEvent.set(event, (tools = checkEnabled(event)))
+    return tools
+  }
+
+  async function checkEnabled(event: H3Event): Promise<readonly McpCatalogTool[]> {
+    const allowed = await Promise.all(
+      catalog.tools.map(
+        async (tool) =>
+          (!toolEnabled || (await toolEnabled(summaries.get(tool.name)!, event))) &&
+          (!tool.enabled || (await tool.enabled(event))),
+      ),
+    )
+    return catalog.tools.filter((_tool, index) => allowed[index])
+  }
+
+  /** The tools `tools/list` and `tools/call` name in this request's body, a legacy batch included. */
+  async function toolMessages(event: H3Event) {
+    if (event.req.method !== 'POST') return undefined
+    const body = await peekBody(event, engineBodyLimit(limits))
+    let list = false
+    const calls = new Set<string>()
+    for (const message of Array.isArray(body) ? body : [body]) {
+      if (typeof message !== 'object' || message === null || !('method' in message)) continue
+      if (message.method === 'tools/list') list = true
+      else if (
+        message.method === 'tools/call' &&
+        'params' in message &&
+        typeof message.params === 'object' &&
+        message.params !== null &&
+        'name' in message.params &&
+        typeof message.params.name === 'string'
+      )
+        calls.add(message.params.name)
+    }
+    return list || calls.size ? { calls } : undefined
+  }
+
+  // Runs once origin and authentication pass, so `enabled` and `toolEnabled` see the caller.
+  async function prepare(event: H3Event): Promise<Response | undefined> {
+    const header = event.req.headers.get('x-mcp-tools')
+    const touched = await toolMessages(event)
+    if (header === null && !touched) return undefined
+    const tools = await enabledTools(event)
+    const enabledNames = new Set(tools.map((tool) => tool.name))
+    for (const name of touched?.calls ?? [])
+      if (toolNames.has(name) && !enabledNames.has(name))
+        notifyAuth(observers, {
+          stage: 'enabled',
+          outcome: 'denied',
+          event,
+          subject: subjectOf(event),
+          kind: 'tool',
+          name,
+        })
+    const requested = parseMcpToolsHeader(header)
+    if (requested) {
+      const unknownNames = unknownToolNames(enabledNames, requested)
+      if (unknownNames.length) return unknownToolsResponse(unknownNames)
+    }
+    selections.set(event, requested ? tools.filter((tool) => requested.has(tool.name)) : tools)
+    return undefined
   }
 
   const eventsServed = catalog.events.length
@@ -866,7 +968,9 @@ export function serveWithEngine<Plugins>(
     ...(admitsAnonymous ? { anonymous: admitsAnonymous } : {}),
     catalog,
     extensions: installed,
-    selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools,
+    ...(perCaller
+      ? { selectTools: visibleTools, prepare }
+      : { selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools }),
   }
   assertSupported(engine, {
     // An h3-mcp plugin passed as an extension, as a plugins file can on the SDK engine.
@@ -1051,7 +1155,7 @@ export function serveWithEngine<Plugins>(
   return Object.assign(serve, {
     ...(oauth ? { oauth } : {}),
     fetch,
-    definitions: Object.freeze(summarize(registrations)),
+    definitions,
     notify,
     retryEvents: eventsServed?.retry ?? (async () => {}),
     server: Object.freeze<McpServerInfo>({

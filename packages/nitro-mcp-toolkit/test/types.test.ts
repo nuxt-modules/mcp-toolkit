@@ -186,6 +186,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'authorize'
     | 'onRefused'
     | 'anonymous'
+    | 'toolEnabled'
     | 'tools'
     | 'resources'
     | 'prompts'

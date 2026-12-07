@@ -34,6 +34,8 @@ export interface McpCatalogTool extends McpCatalogEntry {
   inputSchema?: StandardTypedV1
   outputSchema?: StandardTypedV1
   annotations?: ToolAnnotations
+  /** Whether this caller has the tool. Engines never call it: `selectTools` already applied it. */
+  enabled?: (event: H3Event) => Promise<boolean>
   call(
     args: unknown,
     event: H3Event,
