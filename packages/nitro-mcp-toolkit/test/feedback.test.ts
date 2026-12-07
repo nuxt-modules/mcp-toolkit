@@ -3,6 +3,7 @@ import { createHooks } from 'hookable'
 import {
   createMcpHandler,
   defineMcpObserver,
+  defineMcpServer,
   defineMcpTool,
   mcpHooksObserver,
 } from '../src/runtime/index.ts'
@@ -275,6 +276,46 @@ describe('feedback', () => {
       expect.stringMatching(/destination failed/),
       expect.objectContaining({ message: 'Sentry is not initialised.' }),
     )
+  })
+
+  it('accepts feedback: true and feedback: false on createMcpHandler and defineMcpServer', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const reports: McpFeedbackReport[] = []
+    const enabled = createMcpHandler({
+      ...defineMcpServer({ name: 'orders', feedback: true }),
+      tools,
+      observers: [
+        defineMcpObserver({ name: 'test', feedback: (report) => void reports.push(report) }),
+      ],
+    })
+    await using client = await createMcpTestClient(enabled)
+
+    const { tools: listed } = await client.listTools()
+    expect(listed.some((entry) => entry.name === 'send-feedback')).toBe(true)
+
+    const result = await client.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'idea', summary: 'Add batch refunds.' },
+    })
+    expect(result.isError).toBeFalsy()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ kind: 'idea', summary: 'Add batch refunds.' })
+
+    expect(textOf(await client.callTool({ name: 'refund-order' }))).toMatch(
+      /report it with `send-feedback`/,
+    )
+
+    // `feedback: false` in defineMcpServer overrides an earlier feature (e.g. a module default).
+    const disabled = createMcpHandler({
+      feedback: feedback(),
+      ...defineMcpServer({ feedback: false }),
+      tools,
+    })
+    await using offClient = await createMcpTestClient(disabled)
+
+    const { tools: offListed } = await offClient.listTools()
+    expect(offListed.some((entry) => entry.name === 'send-feedback')).toBe(false)
+    expect(textOf(await offClient.callTool({ name: 'refund-order' }))).not.toMatch(/send-feedback/)
   })
 
   it('refuses a literal credential from untyped config', () => {

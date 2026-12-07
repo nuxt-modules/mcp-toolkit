@@ -183,7 +183,26 @@ describe('model', () => {
     }
   })
 
-  it('adds llm_model, and not context, to the feedback tool, and puts the model on the report', async () => {
+  it('uses short default descriptions with neutral model examples', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { client: connecting } = serve({ intent: true, model: true })
+    await using client = await connecting
+
+    const { tools } = await client.listTools()
+    const props = tools.find((tool) => tool.name === 'lookup')?.inputSchema.properties as Record<
+      string,
+      { description?: string }
+    >
+    const contextDesc = props.context?.description ?? ''
+    const modelDesc = props.llm_model?.description ?? ''
+
+    expect(contextDesc.split(/\s+/).length).toBeLessThanOrEqual(10)
+    expect(modelDesc.split(/\s+/).length).toBeLessThanOrEqual(10)
+    expect(modelDesc).not.toMatch(/claude-opus-4-8|gpt-5\.2/)
+    expect(modelDesc).toContain('unknown')
+  })
+
+  it('skips both context and llm_model on the feedback tool, while keeping client _meta model', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'info').mockImplementation(() => {})
     const reports: unknown[] = []
@@ -199,16 +218,17 @@ describe('model', () => {
 
     const { tools } = await client.listTools()
     const properties = tools.find((tool) => tool.name === 'send-feedback')?.inputSchema.properties
-    expect(properties).toHaveProperty('llm_model')
+    expect(properties).not.toHaveProperty('llm_model')
     expect(properties).not.toHaveProperty('context')
 
     await client.callTool({
       name: 'send-feedback',
-      arguments: { kind: 'missing', summary: 'No bulk cancel tool.', llm_model: 'claude-opus-4-8' },
+      arguments: { kind: 'missing', summary: 'No bulk cancel tool.' },
+      _meta: { 'x-codex-turn-metadata': { model: 'gpt-5.3-codex' } },
     })
 
     expect(reports).toEqual([
-      expect.objectContaining({ model: { name: 'claude-opus-4-8', source: 'self_reported' } }),
+      expect.objectContaining({ model: { name: 'gpt-5.3-codex', source: 'client_metadata' } }),
     ])
   })
 })

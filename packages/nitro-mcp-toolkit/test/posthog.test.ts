@@ -346,15 +346,19 @@ describe('posthog()', () => {
     })
     await client.callTool({
       name: 'send-feedback',
-      arguments: { kind: 'missing', summary: 'No bulk cancel.', llm_model: 'claude-opus-4-8' },
+      arguments: { kind: 'missing', summary: 'No bulk cancel.' },
+      _meta: { 'x-codex-turn-metadata': { model: 'gpt-5.3-codex' } },
     })
     await vi.waitFor(() => expect(captured).toHaveLength(2))
 
-    for (const event of ['$mcp_tool_call', '$mcp_feedback'])
-      expect(byEvent(captured, event)[0]!.properties).toMatchObject({
-        $mcp_llm_model: 'claude-opus-4-8',
-        $mcp_llm_model_source: 'self_reported',
-      })
+    expect(byEvent(captured, '$mcp_tool_call')[0]!.properties).toMatchObject({
+      $mcp_llm_model: 'claude-opus-4-8',
+      $mcp_llm_model_source: 'self_reported',
+    })
+    expect(byEvent(captured, '$mcp_feedback')[0]!.properties).toMatchObject({
+      $mcp_llm_model: 'gpt-5.3-codex',
+      $mcp_llm_model_source: 'client_metadata',
+    })
     expect(JSON.stringify(captured)).not.toContain('"llm_model"')
   })
 

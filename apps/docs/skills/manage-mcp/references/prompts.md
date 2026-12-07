@@ -29,7 +29,7 @@ export default defineMcpPrompt({
 })
 ```
 
-Use a complete schema rather than a raw Zod shape. Defaults are applied before the callback. Keep prompt arguments compatible with MCP's string-based argument transport.
+Use a complete schema rather than a raw Zod shape. Defaults are applied before the callback. MCP sends prompt arguments as strings, and `inputSchema` coerces string values for primitive fields (`number`, `integer`, `boolean`, `null`) before validation, so `z.number()` and `z.boolean()` work directly.
 
 ## Name the prompt
 
