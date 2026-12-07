@@ -1,4 +1,5 @@
-import type { H3EventContext } from 'h3/generic'
+import { envValue } from './oauth/env.ts'
+import type { H3Event, H3EventContext } from 'h3/generic'
 
 type RawBody = Promise<Uint8Array | string | undefined> | Uint8Array | string | object | undefined
 
@@ -107,6 +108,30 @@ function requestOf(event: McpNodeEvent, signal: AbortSignal): Request {
     waitUntil: event.waitUntil?.bind(event),
     runtime: { node: event.node, cloudflare: event.context.cloudflare },
   })
+}
+
+let warnedMissingNode = false
+
+/**
+ * H3 v1 helpers, which Nuxt's `nuxt/server` wraps on Nitro 2, read `event.node`: on an MCP event
+ * served without a Node.js request (`handler.fetch`, the test client, edge runtimes) they fail
+ * on `undefined`. Outside production, the first such read says what to use instead.
+ */
+export function explainMissingNode<Event extends H3Event>(event: Event): Event {
+  if (event.runtime?.node || envValue(['NODE_ENV']) === 'production') return event
+  Object.defineProperty(event, 'node', {
+    configurable: true,
+    get() {
+      if (!warnedMissingNode) {
+        warnedMissingNode = true
+        console.warn(
+          '[nitro-mcp-toolkit] `event.node` was read on an MCP event that no Node.js request serves (`handler.fetch`, `createMcpTestClient`, or a non-Node runtime), so it is `undefined`. H3 v1 helpers such as `getRequestURL(event)` and `getHeader(event, name)`, including the event helpers of `nuxt/server` on Nitro 2, need it. Read `event.url` and `event.req.headers` instead. See https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/request-context#h3-v1-and-v2',
+        )
+      }
+      return undefined
+    },
+  })
+  return event
 }
 
 /**

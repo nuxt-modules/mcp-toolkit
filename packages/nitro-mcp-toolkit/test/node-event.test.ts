@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
 import { serveNodeEvent } from '../src/runtime/node-event.ts'
 import type { McpNodeEvent } from '../src/runtime/node-event.ts'
 
@@ -52,5 +53,55 @@ describe('serving an H3 v1 event', () => {
 
   it('reads a body still on the socket', async () => {
     expect((await bodySeen(eventWith({}, new TextEncoder().encode(payload))))?.body).toBe(payload)
+  })
+})
+
+describe('event.node on an MCP event', () => {
+  const call = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'node', arguments: {} },
+  })
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': '2025-06-18',
+  }
+  const seen: unknown[] = []
+  const handler = createMcpHandler({
+    tools: [
+      defineMcpTool({
+        name: 'node',
+        handler: (event) => {
+          seen.push(event.node)
+          return 'ok'
+        },
+      }),
+    ],
+  })
+  const viaFetch = () =>
+    handler.fetch(new Request('http://example.com/mcp', { method: 'POST', headers, body: call }))
+
+  it('is the host request on Nitro 2, and explains once where none serves the event', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubEnv('NODE_ENV', 'production')
+    await viaFetch()
+    vi.unstubAllEnvs()
+    expect(seen).toEqual([undefined])
+    expect(warn).not.toHaveBeenCalled()
+
+    const host = eventWith({ body: call })
+    for (const [name, value] of Object.entries(headers)) host.headers.set(name, value)
+    await handler(host)
+    expect(seen[1]).toBe(host.node)
+    expect(warn).not.toHaveBeenCalled()
+
+    await viaFetch()
+    await viaFetch()
+    expect(seen.slice(2)).toEqual([undefined, undefined])
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0]?.[0]).toContain('Read `event.url` and `event.req.headers` instead.')
+    warn.mockRestore()
   })
 })

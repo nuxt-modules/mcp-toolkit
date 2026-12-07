@@ -86,6 +86,8 @@ Adapters can supply context by reference through `handler.fetch(request, context
 
 `nitro-mcp-toolkit/module/nitro2` shares module setup with Nitro 3. Only imports from the toolkit runtime and h3-mcp resolve to the internal H3 v2; the host keeps H3 v1. The generated adapter preserves middleware context, headers, request bodies, and runtime facilities. H3 v1 does not cancel a returned web stream when its socket closes, so the adapter relays SSE and cancels its source reader on disconnect.
 
+The adapter sets the web request's `runtime.node` to the host's `event.node`, so H3 v2's deprecated `event.node` getter makes H3 v1 helpers, and Nuxt's H3 v1-backed `nuxt/server` event helpers, work over HTTP. An event served without one (`handler.fetch`, the test client, Nitro 3 on non-Node presets) gets an own `node` accessor from `explainMissingNode` (`src/runtime/node-event.ts`) outside production: it still returns `undefined`, because libraries probe `event.node?.req`, and warns once with the `event.url`/`event.req` replacements. Do not make it throw. Do not fake `event.node` with an H3 v1 shim either: `event.url`, `event.req` and `useRuntimeConfig()` without an event already work on every path.
+
 The Nitro 2 module inlines the toolkit runtime, h3-mcp, its own H3 v2 and jose for tree-shaking. Its matcher covers package specifiers and resolved paths without matching the host's H3 v1. Keeping only dependency paths misses imports behind an external toolkit package. Leaving jose external lets Nitro's tracer copy it even after unused OAuth exports disappear. Packed consumers check that no server loads jose before it verifies a token, that jose is never an external file, and that OAuth still verifies signed tokens on Nitro 2 and 3.
 
 ## Benchmarks
