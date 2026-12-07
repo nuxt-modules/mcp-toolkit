@@ -1,7 +1,7 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition } from './definition.ts'
 import { asRequestError } from './errors.ts'
-import { requireScopes } from './scopes.ts'
+import { isAnonymous, requireAccount, requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
 import type {
@@ -40,6 +40,12 @@ interface McpResourceMetadata {
    * Static definition metadata remains visible.
    */
   scopes?: string[]
+  /**
+   * Callable without a token on an endpoint with `anonymous: true`. Every other
+   * resource there asks the caller to sign in. Cannot be combined with `scopes`:
+   * read `event.context.oauth` in the handler to do more for a signed-in caller.
+   */
+  public?: boolean
   _meta?: Record<string, unknown>
   mimeType?: string
   icons?: Icon[]
@@ -94,8 +100,19 @@ export function defineMcpResource(definition: McpResourceTemplateDefinition): Mc
 export function defineMcpResource(
   definition: McpResourceDefinition | McpResourceTemplateDefinition,
 ): McpResource {
-  const { name, title, description, group, tags, scopes, _meta, mimeType, icons, cache } =
-    definition
+  const {
+    name,
+    title,
+    description,
+    group,
+    tags,
+    scopes,
+    public: isPublic,
+    _meta,
+    mimeType,
+    icons,
+    cache,
+  } = definition
   const isStaticUri = isStatic(definition)
 
   return {
@@ -106,9 +123,14 @@ export function defineMcpResource(
     group,
     tags,
     scopes,
+    ...(isPublic ? { public: true } : {}),
     _meta,
     uri: isStaticUri ? definition.uri : definition.uriTemplate,
     [buildDefinition](identity, into, notify) {
+      const requireAccess = (event: H3Event) => {
+        requireAccount(event, isPublic, 'resource', identity.name)
+        requireScopes(event, scopes, 'resource', identity.name)
+      }
       const advertised = {
         name: identity.name,
         title: identity.title,
@@ -125,7 +147,7 @@ export function defineMcpResource(
           ...advertised,
           uri: staticUri,
           read: async (url: URL, event: H3Event) => {
-            requireScopes(event, scopes, 'resource', identity.name)
+            requireAccess(event)
             try {
               return toReadResult(url, await handler(url, attachNotify(event, notify)))
             } catch (error) {
@@ -143,17 +165,19 @@ export function defineMcpResource(
         list:
           list &&
           ((event) => {
+            // An anonymous `resources/list` still lists the template, without its entries.
+            if (!isPublic && isAnonymous(event)) return []
             requireScopes(event, scopes, 'resource', identity.name)
             return list(event)
           }),
         complete:
           complete &&
           ((context, event) => {
-            requireScopes(event, scopes, 'resource', identity.name)
+            requireAccess(event)
             return complete(context, event)
           }),
         read: async (url: URL, variables: Record<string, string>, event: H3Event) => {
-          requireScopes(event, scopes, 'resource', identity.name)
+          requireAccess(event)
           try {
             return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
           } catch (error) {

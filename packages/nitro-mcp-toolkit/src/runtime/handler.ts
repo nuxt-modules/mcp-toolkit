@@ -2,7 +2,7 @@ import { configError } from './errors.ts'
 import { H3Event, HTTPError, toResponse } from 'h3'
 import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
-import { authChallenge, constantTimeEqual } from './engines/gate.ts'
+import { authChallenge, constantTimeEqual, createGate } from './engines/gate.ts'
 import { refusalOptions, refusalResponse } from './refusal.ts'
 import type { McpRefusal, McpRefusalHook } from './refusal.ts'
 import { assertMcpOAuth } from './auth.ts'
@@ -12,8 +12,9 @@ import {
   refuseOutOfScope,
   restrictScopes,
   scopedCalls,
+  signInChallenges,
 } from './scopes.ts'
-import type { McpScopedCall } from './scopes.ts'
+import type { McpScopedCall, McpSignIn } from './scopes.ts'
 import {
   OAuthUnavailable,
   stashClaims,
@@ -63,6 +64,7 @@ import type { McpFeedbackReport, McpObserver, McpRequestEnd, McpRequestInfo } fr
 import type {
   McpCatalog,
   McpCatalogTool,
+  McpDefinition,
   McpDefinitionSummary,
   McpEventType,
   McpPrompt,
@@ -179,6 +181,20 @@ export interface McpHandlerOptions {
    * `message` and a `fix`; the status and `WWW-Authenticate` stay.
    */
   onRefused?: McpRefusalHook
+  /**
+   * With `oauth`, serve a request that carries no credential instead of
+   * answering `401`: it may list everything and call the definitions marked
+   * `public`. Calling a private tool answers with an `isError` result whose
+   * `_meta["mcp/www_authenticate"]` asks the client to sign in, and every tool
+   * advertises `_meta.securitySchemes`, as the OpenAI Apps SDK expects. A
+   * refused token still gets `401`.
+   *
+   * @example
+   * ```ts
+   * defineMcpServer({ oauth: betterAuth(), anonymous: true })
+   * ```
+   */
+  anonymous?: boolean
 
   /** Advertised to clients during initialization. */
   name?: string
@@ -304,7 +320,9 @@ function withOAuthChallenge(response: Response, event: H3Event, oauth: McpOAuth)
         ? [`error="invalid_token"`, `error_description="${authFailureDescriptions[failure]}"`]
         : []),
     ]
-    if (current?.includes('Bearer ') && !current.includes('scope=') && params.length) {
+    // A definition refusing an anonymous caller answers `401` without one.
+    if (!current) challenge = [`Bearer realm="mcp"`, metadata, ...params].join(', ')
+    else if (current.includes('Bearer ') && !current.includes('scope=') && params.length) {
       challenge = current.replace(
         /(Bearer realm="mcp"(?:, resource_metadata="[^"]*")?)/,
         `$1, ${params.join(', ')}`,
@@ -323,6 +341,20 @@ function withOAuthChallenge(response: Response, event: H3Event, oauth: McpOAuth)
     statusText: response.statusText,
     headers,
   })
+}
+
+/** Whether a request carries none of the credentials `auth` reads. */
+function presentsNoCredential(auth: McpAuthOptions): (event: H3Event) => boolean {
+  const schemes = auth.schemes ?? ['bearer', 'api-key']
+  const header = (auth.header ?? 'x-api-key').trim().toLowerCase()
+  return (event) =>
+    !event.req.headers.has('authorization') &&
+    !(schemes.includes('api-key') && event.req.headers.has(header))
+}
+
+/** RFC 6750 `error_description` allows printable ASCII except `"` and `\\`. */
+function challengeText(text: string): string {
+  return text.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, "'")
 }
 
 class AccessDenied extends HTTPError {
@@ -536,6 +568,7 @@ export function serveWithEngine<Plugins>(
     oauth: configuredOAuth,
     authorize,
     onRefused,
+    anonymous = false,
     observers: configuredObservers = [],
     tracing: tracingOptions,
     feedback,
@@ -564,6 +597,8 @@ export function serveWithEngine<Plugins>(
       'mcp.AUTHORIZE_WITHOUT_AUTH',
       'MCP authorize requires `oauth` or `auth` to identify the caller.',
     )
+  if (anonymous && !oauth)
+    throw configError('mcp.ANONYMOUS_WITHOUT_OAUTH', 'MCP anonymous requires OAuth.')
   if (
     oauth?.routesHandler &&
     !authorize &&
@@ -663,6 +698,23 @@ export function serveWithEngine<Plugins>(
     ...prompts,
     ...events,
   ])
+  const publicNames = (filter: (definition: McpDefinition) => boolean) =>
+    registrations
+      .filter(({ definition }) => definition.public && filter(definition))
+      .map(({ definition, identity }) => `${definition.kind} ${JSON.stringify(identity.name)}`)
+  const publicWithoutAnonymous = anonymous ? [] : publicNames(() => true)
+  if (publicWithoutAnonymous.length)
+    throw configError(
+      'mcp.PUBLIC_WITHOUT_ANONYMOUS',
+      `The ${publicWithoutAnonymous.join(', ')} ${publicWithoutAnonymous.length > 1 ? 'are' : 'is'} public, but the endpoint does not set \`anonymous\`.`,
+    )
+  const publicWithScopes = publicNames((definition) => Boolean(definition.scopes?.length))
+  if (publicWithScopes.length)
+    throw configError(
+      'mcp.PUBLIC_WITH_SCOPES',
+      `The ${publicWithScopes.join(', ')} ${publicWithScopes.length > 1 ? 'are' : 'is'} public but also declares scopes.`,
+    )
+
   // Definitions capture the notifier before the engine that sends it exists.
   let served: McpEngineHandler | undefined
   const notify: McpNotifier = {
@@ -681,6 +733,30 @@ export function serveWithEngine<Plugins>(
         group: identity.group,
         tags: definition.tags,
       })
+  }
+
+  if (anonymous) addSecuritySchemes()
+
+  // The OpenAI Apps SDK reads each tool's policy from here; the server still enforces it.
+  function addSecuritySchemes() {
+    const tools = new Map(
+      registrations.flatMap(({ definition, identity }) =>
+        definition.kind === 'tool' ? [[identity.name, definition] as const] : [],
+      ),
+    )
+    for (let index = 0; index < catalog.tools.length; index++) {
+      const tool = catalog.tools[index]!
+      const definition = tools.get(tool.name)
+      const securitySchemes = definition?.public
+        ? [{ type: 'noauth' }, { type: 'oauth2' }]
+        : [
+            {
+              type: 'oauth2',
+              ...(definition?.scopes?.length ? { scopes: [...definition.scopes] } : {}),
+            },
+          ]
+      catalog.tools[index] = { ...tool, _meta: { ...tool._meta, securitySchemes } }
+    }
   }
 
   if (intent || model)
@@ -718,7 +794,7 @@ export function serveWithEngine<Plugins>(
     }
   }
 
-  scoped = scopedCalls(registrations, catalog)
+  scoped = scopedCalls(registrations, catalog, anonymous)
 
   const toolNames = new Set(catalog.tools.map((tool) => tool.name))
   const toolsByName = new Map(catalog.tools.map((tool, index) => [tool.name, { tool, index }]))
@@ -759,13 +835,34 @@ export function serveWithEngine<Plugins>(
   const installed = eventsServed ? [...extensions, eventsServed.extension] : extensions
   const sketchCapability = eventsServed !== undefined && (eventsOptions?.chatgpt ?? true)
 
+  // Only a request with no credential at all is anonymous: a refused token still gets `401`, so its client refreshes it.
+  const admitsAnonymous = anonymous && configured ? presentsNoCredential(configured) : undefined
+  const resolvedOrigin = resolveOrigin(origin)
+  const originGate = admitsAnonymous && createGate({ origin: resolvedOrigin })
+  const challengeFor = oauth?.[oauthChallenge]
+  const toolChallenge = (signIn: McpSignIn, event: H3Event): string => {
+    notifyAuth(observers, {
+      stage: 'scope',
+      outcome: 'denied',
+      event,
+      subject: event.context.oauth?.sub,
+      required: signIn.required,
+      missing: signIn.missing,
+      kind: 'tool',
+      name: signIn.name,
+    })
+    const scope = challengeScopes(signIn.scope) ?? challengeFor?.scope
+    return `Bearer resource_metadata="${challengeFor?.resourceMetadataUrl}", error="insufficient_scope", error_description="${challengeText(signIn.description)}"${scope ? `, scope="${scope}"` : ''}`
+  }
+
   const spec: McpEngineSpec = {
     server: { name, version, title, description, icons, websiteUrl, instructions, logging },
     era,
     session,
     limits,
-    origin: resolveOrigin(origin),
+    origin: resolvedOrigin,
     ...(auth !== undefined ? { auth } : {}),
+    ...(admitsAnonymous ? { anonymous: admitsAnonymous } : {}),
     catalog,
     extensions: installed,
     selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools,
@@ -790,6 +887,30 @@ export function serveWithEngine<Plugins>(
       if (gated.status === 401 || gated.status === 403) return gated
       await gated.body?.cancel()
       return unknownToolsResponse(unknownNames)
+    }
+
+    // An anonymous call naming a private resource or prompt, refused before a stream can commit `200`.
+    if (
+      originGate &&
+      scoped.size &&
+      event.req.headers.has('mcp-method') &&
+      admitsAnonymous?.(event)
+    ) {
+      const refusedOrigin = await originGate(event)
+      if (refusedOrigin) return refusedOrigin
+      const refused = await refuseOutOfScope(event, scoped, engineBodyLimit(limits))
+      if (refused) {
+        notifyAuth(observers, {
+          stage: 'scope',
+          outcome: 'denied',
+          event,
+          required: refused.call.scopes,
+          missing: refused.missing,
+          kind: refused.call.kind,
+          name: refused.call.name,
+        })
+        return refused.response
+      }
     }
 
     const response = await handler.handle(event)
@@ -819,6 +940,10 @@ export function serveWithEngine<Plugins>(
   }
 
   const answer = async (event: H3Event): Promise<Response> => {
+    const anonymousRequest = admitsAnonymous?.(event) ?? false
+    if (anonymous) signInChallenges.set(event, toolChallenge)
+    // Claims only `validate` may set: middleware cannot sign an anonymous caller in.
+    if (anonymousRequest) delete event.context.oauth
     let response: Response
     let refusal: McpRefusal | undefined
     try {
@@ -840,7 +965,7 @@ export function serveWithEngine<Plugins>(
       }
     }
     // The engine refuses a missing or malformed credential before `validate` runs.
-    if (observedAuth && response.status === 401 && !authenticated.has(event))
+    if (observedAuth && response.status === 401 && !authenticated.has(event) && !anonymousRequest)
       notifyAuth(observers, { stage: 'authenticate', outcome: 'denied', event })
     // The engine's own `401`, which carries its challenge, gets the same JSON-RPC body.
     if (!refusal && response.status === 401 && response.headers.has('www-authenticate')) {

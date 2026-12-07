@@ -2,7 +2,7 @@ import { attachNotify } from './context.ts'
 import { buildDefinition, definitionSchemas } from './definition.ts'
 import { McpError } from './errors.ts'
 import { describeIssues, resolveSchema, validate } from './schema.ts'
-import { requireScopes } from './scopes.ts'
+import { requireAccount, requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { StandardTypedV1 } from './spec.ts'
 import type { H3Event } from 'h3'
@@ -134,6 +134,7 @@ export function defineMcpEvent<
     [buildDefinition](identity, into, notify) {
       // The events core has validated `args` against `inputSchema`.
       async function allow(args: Args, event: H3Event) {
+        requireAccount(event, false, 'event', identity.name)
         requireScopes(event, scopes, 'event', identity.name)
         const mcpEvent = attachNotify(event, notify)
         if (authorize && !(await authorize(args, mcpEvent)))

@@ -249,6 +249,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
       limits,
       origin,
       auth,
+      anonymous,
       catalog,
       extensions = [],
       selectTools,
@@ -264,6 +265,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
     // Static resolve throws on a bad `auth` / `origin` when the handler is
     // created, rather than on the first request.
     const gate = defineMcpHandler(shared)
+    const anonymousGate = anonymous && defineMcpHandler({ ...shared, auth: false })
 
     const engine = toEngine(catalog)
     const { notify, onListen } = createNotifier()
@@ -286,13 +288,14 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
     // and only once: h3-mcp then serves the admitted request without them.
     const admitted = { ...server, origin: false as const }
     const guard = guardCancellation
-      ? { admit: createGate({ origin, auth }), acknowledge: defineMcpHandler(admitted) }
+      ? { admit: createGate({ origin, auth, anonymous }), acknowledge: defineMcpHandler(admitted) }
       : undefined
     const sessions = withSessionLimit(session)
 
     const handler = defineMcpHandler(
       (event) => ({
         ...(guard ? admitted : shared),
+        ...(anonymous?.(event) ? { auth: false as const } : {}),
         era,
         session: sessions,
         limits,
@@ -307,7 +310,11 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
 
     return {
       notify,
-      gate: async (event) => toResponse(await gate(event), event),
+      gate: async (event) =>
+        toResponse(
+          await (anonymousGate && anonymous?.(event) ? anonymousGate : gate)(event),
+          event,
+        ),
       async handle(event) {
         if (guard) {
           const refused = await guard.admit(event)

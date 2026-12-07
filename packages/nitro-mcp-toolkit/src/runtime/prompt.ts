@@ -2,7 +2,7 @@ import { attachNotify } from './context.ts'
 import { buildDefinition, definitionSchemas } from './definition.ts'
 import { asRequestError } from './errors.ts'
 import { resolveSchema } from './schema.ts'
-import { requireScopes } from './scopes.ts'
+import { requireAccount, requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
 import type { GetPromptResult, Icon, PromptArgument, StandardTypedV1 } from './spec.ts'
@@ -32,6 +32,12 @@ interface McpPromptMetadata {
    * The prompt still appears in `prompts/list`.
    */
   scopes?: string[]
+  /**
+   * Callable without a token on an endpoint with `anonymous: true`. Every other
+   * prompt there asks the caller to sign in. Cannot be combined with `scopes`:
+   * read `event.context.oauth` in the handler to do more for a signed-in caller.
+   */
+  public?: boolean
   _meta?: Record<string, unknown>
   icons?: Icon[]
 }
@@ -86,7 +92,17 @@ export function defineMcpPrompt(
     | McpPromptDefinitionWithArguments
     | McpPromptDefinitionWithoutInput,
 ): McpPrompt {
-  const { name, title, description, group, tags, scopes, _meta, icons } = definition
+  const {
+    name,
+    title,
+    description,
+    group,
+    tags,
+    scopes,
+    public: isPublic,
+    _meta,
+    icons,
+  } = definition
 
   return {
     kind: 'prompt',
@@ -96,11 +112,16 @@ export function defineMcpPrompt(
     group,
     tags,
     scopes,
+    ...(isPublic ? { public: true } : {}),
     _meta,
     [definitionSchemas]: {
       inputSchema: 'inputSchema' in definition ? definition.inputSchema : undefined,
     },
     [buildDefinition](identity, into, notify) {
+      const requireAccess = (event: H3Event) => {
+        requireAccount(event, isPublic, 'prompt', identity.name)
+        requireScopes(event, scopes, 'prompt', identity.name)
+      }
       const advertised = {
         name: identity.name,
         title: identity.title,
@@ -116,7 +137,7 @@ export function defineMcpPrompt(
           arguments: resolveSchema(inputSchema),
           // The engine has validated `args` against the schema.
           get: async (args: StandardTypedV1.InferOutput<Schema>, event: H3Event) => {
-            requireScopes(event, scopes, 'prompt', identity.name)
+            requireAccess(event)
             try {
               return toPromptResult(await handler(args, attachNotify(event, notify)))
             } catch (error) {
@@ -136,12 +157,12 @@ export function defineMcpPrompt(
             complete:
               complete &&
               ((context, event) => {
-                requireScopes(event, scopes, 'prompt', identity.name)
+                requireAccess(event)
                 return complete(context, event)
               }),
           })),
           get: async (parsed: Record<string, string>, event: H3Event) => {
-            requireScopes(event, scopes, 'prompt', identity.name)
+            requireAccess(event)
             try {
               return toPromptResult(await handler(parsed, attachNotify(event, notify)))
             } catch (error) {
@@ -156,7 +177,7 @@ export function defineMcpPrompt(
       into.prompts.push({
         ...advertised,
         get: async (_args: unknown, event: H3Event) => {
-          requireScopes(event, scopes, 'prompt', identity.name)
+          requireAccess(event)
           try {
             return toPromptResult(await handler(attachNotify(event, notify)))
           } catch (error) {

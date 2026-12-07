@@ -214,6 +214,8 @@ export interface McpDefinition {
   readonly tags?: string[]
   /** OAuth scopes the access token must all carry to reach this definition. */
   readonly scopes?: string[]
+  /** Callable without a token on an endpoint with `anonymous`. */
+  readonly public?: boolean
   readonly _meta?: Record<string, unknown>
   /** Set for discovered definitions; absent for hand-written ones. */
   readonly source?: McpDefinitionSource
@@ -236,6 +238,8 @@ export interface McpDefinitionSummary {
   tags?: string[]
   /** OAuth scopes required to reach it, when it declared any. */
   scopes?: string[]
+  /** Callable without a token on an endpoint with `anonymous`. */
+  public?: true
   /** Resources only: the URI read, or the pattern a template answers. */
   uri?: string
   /** Path relative to the scanned directory, for discovered definitions. */

@@ -83,6 +83,16 @@ export interface McpServerOptions {
    */
   model?: boolean | { description?: string }
   /**
+   * With `oauth`, serve requests without a token: they may list everything
+   * and call the definitions marked `public`.
+   *
+   * @example
+   * ```ts
+   * mcp({ oauth: { issuer: 'https://auth.example.com' }, anonymous: true })
+   * ```
+   */
+  anonymous?: boolean
+  /**
    * Require a bearer token or API key on every request — the
    * JSON-serializable subset of `AuthOptions`: a static `tokens` list, no
    * `validate` callback. Use an auth module for dynamic verification.

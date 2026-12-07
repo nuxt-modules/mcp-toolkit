@@ -36,6 +36,12 @@ export interface McpEngineSpec {
         validate: (origin: string, event: H3Event) => boolean | Promise<boolean>
       }
   auth?: false | McpEngineAuthOptions
+  /**
+   * Whether `auth` admits this request without a credential. Reads headers
+   * only: an admitted request reaches definitions unauthenticated, and they
+   * refuse it themselves when they are not public.
+   */
+  anonymous?: (event: H3Event) => boolean
   catalog: McpCatalog
   /** Protocol extensions to advertise and serve, already set up. */
   extensions?: readonly McpExtension[]
