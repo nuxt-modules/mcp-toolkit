@@ -148,18 +148,33 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-/** A payload with PostHog's redaction applied, its strings cut to `maxString`. */
-function redactPayload(value: unknown, maxString: number, depth = 0): unknown {
+/**
+ * A payload with PostHog's redaction applied, its strings cut to `maxString`.
+ * `shortened` runs when a string, list or nesting level is cut.
+ */
+function redactPayload(
+  value: unknown,
+  maxString: number,
+  shortened: () => void,
+  depth = 0,
+): unknown {
   if (typeof value === 'string') {
     if (value.length >= MIN_BASE64_LENGTH && BASE64.test(value)) return '[binary omitted]'
-    return cut(scrub(value), maxString)
+    const text = scrub(value)
+    if (text.length > maxString) shortened()
+    return cut(text, maxString)
   }
   if (typeof value !== 'object' || value === null) return value
-  if (depth >= MAX_PAYLOAD_DEPTH) return '[truncated]'
+  if (depth >= MAX_PAYLOAD_DEPTH) {
+    shortened()
+    return '[truncated]'
+  }
+  const entries = Array.isArray(value) ? value : Object.entries(value)
+  if (entries.length > MAX_PAYLOAD_ENTRIES) shortened()
   if (Array.isArray(value))
     return value
       .slice(0, MAX_PAYLOAD_ENTRIES)
-      .map((entry) => redactPayload(entry, maxString, depth + 1))
+      .map((entry) => redactPayload(entry, maxString, shortened, depth + 1))
   const record: Properties = { ...value }
   if (record.type === 'image' || record.type === 'audio')
     return { type: 'text', text: `[${record.type} omitted]` }
@@ -172,7 +187,7 @@ function redactPayload(value: unknown, maxString: number, depth = 0): unknown {
         key,
         CREDENTIAL_KEYS.has(key.toLowerCase().replace(/[\s_-]/g, ''))
           ? '[redacted]'
-          : redactPayload(entry, maxString, depth + 1),
+          : redactPayload(entry, maxString, shortened, depth + 1),
       ]),
   )
 }
@@ -191,15 +206,20 @@ const PAYLOAD_BUDGETS: [parameters: number | undefined, response: number | undef
   [256, undefined],
 ]
 
-/** `properties` with the call's redacted arguments and result, under PostHog's event size limit. */
+/**
+ * `properties` with the call's redacted arguments and result, under PostHog's
+ * event size limit, and `$mcp_response_truncated` when the result was cut.
+ */
 function withPayloads(
   properties: Properties,
   name: string,
   args: unknown,
   result: unknown,
 ): Properties {
+  const ignore = () => {}
   for (const [parameters, response] of PAYLOAD_BUDGETS) {
-    const candidate = {
+    let truncated = result !== undefined && response === undefined
+    const candidate: Properties = {
       ...properties,
       ...(parameters === undefined
         ? {}
@@ -207,17 +227,27 @@ function withPayloads(
             $mcp_parameters: {
               request: {
                 method: 'tools/call',
-                params: { name, arguments: redactPayload(args ?? {}, parameters) },
+                params: { name, arguments: redactPayload(args ?? {}, parameters, ignore) },
               },
             },
           }),
       ...(response === undefined || result === undefined
         ? {}
-        : { $mcp_response: redactPayload(result, response) }),
+        : { $mcp_response: redactPayload(result, response, () => (truncated = true)) }),
     }
+    if (truncated) candidate.$mcp_response_truncated = true
     if (bytes(candidate) <= MAX_EVENT_BYTES) return candidate
   }
-  return properties
+  return result === undefined ? properties : { ...properties, $mcp_response_truncated: true }
+}
+
+function sizeProperties(end: McpOperationEnd): Properties {
+  return end.responseBytes === undefined
+    ? {}
+    : {
+        $mcp_response_bytes: end.responseBytes,
+        $mcp_response_estimated_tokens: end.estimatedResponseTokens,
+      }
 }
 
 function modelProperties(model: McpModel | undefined): Properties {
@@ -390,6 +420,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...present('$mcp_tool_category', operation.group),
       $mcp_is_error: failed,
       $mcp_duration_ms: Math.round(end.durationMs),
+      ...sizeProperties(end),
       ...(operation.intent
         ? { $mcp_intent: operation.intent, $mcp_intent_source: 'context_parameter' }
         : {}),
@@ -434,6 +465,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         $mcp_resource_name: cut(scrub(operation.uri ?? operation.name), MAX_TEXT),
         $mcp_is_error: failed,
         $mcp_duration_ms: Math.round(end.durationMs),
+        ...sizeProperties(end),
         ...(failed ? { $mcp_error_type: errorType(end) } : {}),
         ...present('$mcp_error_message', message && cut(scrub(message), MAX_TEXT)),
         ...who.person,

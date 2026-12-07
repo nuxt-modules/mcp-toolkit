@@ -52,10 +52,12 @@ import { defineNitroPlugin } from 'nitropack/runtime'
 
 export default defineNitroPlugin((app) => {
   app.hooks.hook('mcp:operation:end', ({ operation, end }) => {
-    console.info({ method: operation.method, name: operation.name, outcome: end.outcome, durationMs: end.durationMs })
+    console.info({ method: operation.method, name: operation.name, outcome: end.outcome, durationMs: end.durationMs, responseBytes: end.responseBytes })
   })
 })
 ```
+
+`end.responseBytes` is the result's UTF-8 size as JSON and `end.estimatedResponseTokens` that size divided by 4, rounded up; use them to find tools whose results fill the agent's context.
 
 For Nitro 3, register the same hooks with `definePlugin` from `nitro`.
 

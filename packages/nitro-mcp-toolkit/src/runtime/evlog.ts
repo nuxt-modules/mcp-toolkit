@@ -230,6 +230,14 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
                 ...(operation.tags?.length ? { tags: operation.tags } : {}),
               },
               ...(operation.intent ? { tool: { intent: operation.intent } } : {}),
+              ...(end.responseBytes !== undefined
+                ? {
+                    response: {
+                      bytes: end.responseBytes,
+                      estimated_tokens: end.estimatedResponseTokens,
+                    },
+                  }
+                : {}),
             },
             ...(operation.requestId !== undefined
               ? { jsonrpc: { request: { id: String(operation.requestId) } } }

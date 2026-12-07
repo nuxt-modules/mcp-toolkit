@@ -198,6 +198,37 @@ describe('observers', () => {
     ])
   })
 
+  it('measures each result once, in UTF-8 bytes, and nothing for a refused call', async () => {
+    const { observer, operations } = recorder()
+    const text = 'é'.repeat(1000)
+    const handler = serve({
+      observers: [observer],
+      tools: [
+        defineMcpTool({ name: 'accents', handler: () => text }),
+        defineMcpTool({ name: 'admin', scopes: ['todos:write'], handler: () => 'never' }),
+      ],
+      resources: [
+        defineMcpResource({ name: 'readme', uri: 'docs://readme', handler: () => 'hello' }),
+      ],
+    })
+    await using client = await connect(handler)
+
+    await client.callTool({ name: 'accents' })
+    await client.readResource({ uri: 'docs://readme' })
+    await client.callTool({ name: 'admin' }).catch(() => undefined)
+
+    const [tool, resource, refused] = operations.map(({ end }) => end)
+    expect(tool!.result).toEqual({ content: [{ type: 'text', text }] })
+    // 39 bytes of JSON around 1000 two-byte characters, and a quarter of that as tokens.
+    expect(tool).toMatchObject({ responseBytes: 2039, estimatedResponseTokens: 510 })
+    expect(resource!.responseBytes).toBe(
+      new TextEncoder().encode(JSON.stringify(resource!.result)).byteLength,
+    )
+    expect(refused).toMatchObject({ outcome: 'refused' })
+    expect(refused).not.toHaveProperty('responseBytes')
+    expect(refused).not.toHaveProperty('estimatedResponseTokens')
+  })
+
   it('reports a missing scope as a refused operation and a denied scope decision', async () => {
     const { observer, operations, auth } = recorder()
     const handler = serve({
