@@ -12,6 +12,7 @@ import type {
   McpEventOccurrence,
   McpEventPosition,
   McpEventRevocation,
+  McpEventSubscriber,
   McpEventType,
 } from './definition.ts'
 
@@ -61,7 +62,23 @@ export interface McpEventDefinition<Input extends Schema | undefined, Payload ex
   match?: (
     args: Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined,
     occurrence: McpEventOccurrence<StandardTypedV1.InferInput<Payload>>,
+    subscriber: McpEventSubscriber<
+      Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
+    >,
   ) => Awaitable<boolean>
+  /**
+   * The `data` one webhook subscriber receives, run as each delivery is
+   * prepared, also for a replay. Return `null` to skip the delivery, for
+   * example when the subscriber may no longer read the record, or a copy
+   * without the fields it may not read. Checked against `payloadSchema`.
+   * Without it, every subscriber receives the emitted `data`.
+   */
+  payload?: (
+    occurrence: McpEventOccurrence<StandardTypedV1.InferInput<Payload>>,
+    subscriber: McpEventSubscriber<
+      Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
+    >,
+  ) => Awaitable<StandardTypedV1.InferInput<Payload> | null>
   /** Recommended delay before a client polls again. @default 30000 */
   pollIntervalMs?: number
 }
@@ -96,7 +113,7 @@ export function defineMcpEvent<
   StandardTypedV1.InferInput<Payload>,
   Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
 > {
-  const { name, title, description, group, tags, scopes, _meta, authorize, check, match } =
+  const { name, title, description, group, tags, scopes, _meta, authorize, check, match, payload } =
     definition
   const pollIntervalMs = definition.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
   const { payloadSchema } = definition
@@ -164,6 +181,7 @@ export function defineMcpEvent<
             }
           : {}),
         ...(match ? { match } : {}),
+        ...(payload ? { payload } : {}),
         onEmit: (listener) => void listeners.add(listener),
         onTerminate: (revoker) => void revokers.add(revoker),
       })

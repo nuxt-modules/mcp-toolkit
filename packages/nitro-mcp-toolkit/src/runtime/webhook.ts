@@ -15,13 +15,34 @@ export interface McpEventsStorage {
   getKeys(base: string): Awaitable<string[]>
 }
 
+/**
+ * Webhook subscriptions the application keeps itself, such as rows of its own
+ * table. Serves one endpoint: every endpoint ends the subscriptions it lists
+ * to event types it does not serve.
+ *
+ * @experimental
+ */
+export interface McpEventSubscriptionStore {
+  get(id: string): Awaitable<McpWebhookSubscription | null | undefined>
+  /** Subscriptions to one event type, or of one principal, when given. */
+  list(filter: { name?: string; principal?: string }): Awaitable<McpWebhookSubscription[]>
+  /** Create or refresh a subscription. `event` is the subscribing request. */
+  save(subscription: McpWebhookSubscription, event: H3Event): Awaitable<void>
+  /** Move a subscription's cursors after a delivery. Does nothing once it was removed. */
+  update(id: string, cursors: Pick<McpWebhookSubscription, 'cursor' | 'latest'>): Awaitable<void>
+  remove(id: string): Awaitable<void>
+}
+
 /** Webhook delivery for one endpoint. @experimental */
 export interface McpWebhookOptions {
   /**
-   * Where subscriptions and verified callback URLs are kept. In memory by
-   * default, which loses them on restart and is not shared between instances.
+   * Where pending retries and verified callback URLs are kept, and
+   * subscriptions too without `subscriptions`. In memory by default, which
+   * loses them on restart and is not shared between instances.
    */
   storage?: McpEventsStorage
+  /** Keep subscriptions in the application's own store instead of `storage`. */
+  subscriptions?: McpEventSubscriptionStore
   /**
    * Who is subscribing. Webhook subscriptions require one, so a caller cannot
    * replace another's. Defaults to the verified OAuth `sub` claim.
@@ -77,8 +98,11 @@ export interface McpEventDelivery {
   /** Absent on a `terminated` envelope. */
   eventId?: string
   subscriptionId: string
-  /** `retrying` when the delivery waits for `handler.retryEvents()`. */
-  outcome: 'delivered' | 'retrying' | 'failed'
+  /**
+   * `retrying` when the delivery waits for `handler.retryEvents()`, `skipped`
+   * when the event type's `payload` returned `null` for this subscriber.
+   */
+  outcome: 'delivered' | 'retrying' | 'failed' | 'skipped'
   /** HTTP status of the last attempt, when the receiver answered. */
   status?: number
   /** Why the last attempt failed, as a SEP-3415 `lastError` category. */

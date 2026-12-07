@@ -212,7 +212,7 @@ export interface McpObserver {
   message?: (message: McpMessage) => void
   /** An agent sent feedback, with `feedback` enabled on the endpoint. */
   feedback?: (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
-  /** A webhook delivery of an emitted event succeeded or exhausted its retries. */
+  /** A webhook delivery of an emitted event succeeded, failed, waits for a retry, or was skipped by `payload`. */
   delivery?: (delivery: McpEventDelivery) => void | Promise<void>
 }
 

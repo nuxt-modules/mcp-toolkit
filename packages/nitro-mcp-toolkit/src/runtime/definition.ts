@@ -86,11 +86,28 @@ export interface McpCatalogEvent extends McpCatalogEntry {
   /** Absent for an event type that only the application emits. */
   poll?(args: unknown, position: McpEventPosition, event: H3Event): Promise<McpEventCheckResult>
   /** Whether a subscription with these arguments receives an emitted occurrence. */
-  match?(args: unknown, occurrence: McpEventOccurrence): boolean | Promise<boolean>
+  match?(
+    args: unknown,
+    occurrence: McpEventOccurrence,
+    subscriber: McpEventSubscriber,
+  ): boolean | Promise<boolean>
+  /** The `data` this subscriber receives, or `null` to skip the delivery. Not yet validated. */
+  payload?(occurrence: McpEventOccurrence, subscriber: McpEventSubscriber): unknown
   /** Receive what the application emits, already validated against `payloadSchema`. */
   onEmit(listener: (occurrences: McpEventOccurrence[]) => Promise<void>): void
   /** Receive the subscriptions the application revokes. */
   onTerminate(listener: (revoked: McpEventRevocation) => Promise<void>): void
+}
+
+/** The webhook subscription a delivery is for, as `match` and `payload` receive it. */
+export interface McpEventSubscriber<Args = unknown> {
+  /** The subscription id, also sent as `X-MCP-Subscription-Id`. */
+  id: string
+  /** Who subscribed, the OAuth `sub` by default. */
+  principal: string
+  /** Event type name. */
+  name: string
+  arguments: Args
 }
 
 /** Which webhook subscriptions to end with `Forbidden`. */
