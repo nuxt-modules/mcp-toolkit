@@ -81,6 +81,29 @@ describe('result coercion', () => {
     })
   })
 
+  it.each([
+    [0, '0'],
+    [false, 'false'],
+    ['', '""'],
+    [null, 'null'],
+  ] as const)(
+    'derives error text from falsy structuredContent (%j) when a result carries no content',
+    (structuredContent, text) => {
+      expect(toCallToolResult({ isError: true, content: [], structuredContent }, false)).toEqual({
+        isError: true,
+        content: [{ type: 'text', text }],
+        structuredContent,
+      })
+    },
+  )
+
+  it('leaves empty content alone when structuredContent is undefined', () => {
+    expect(toCallToolResult({ content: [], structuredContent: undefined }, false)).toEqual({
+      content: [],
+      structuredContent: undefined,
+    })
+  })
+
   it('reports an HTTP error with its status and data', async () => {
     const handler = createMcpHandler({
       tools: [
@@ -263,6 +286,65 @@ it.each(['modern', 'legacy'] as const)(
     await expect(client.callTool({ name: 'invalid' })).rejects.toThrow(
       /does not match its outputSchema/,
     )
+  },
+)
+
+it.each(['modern', 'legacy'] as const)(
+  'derives text for falsy structuredContent in explicit results on %s',
+  async (era) => {
+    const handler = createMcpHandler({
+      tools: [
+        defineMcpTool({
+          name: 'zero',
+          outputSchema: z.number(),
+          handler: () => toolResult({ content: [], structuredContent: 0 }),
+        }),
+        defineMcpTool({
+          name: 'flag',
+          outputSchema: z.boolean(),
+          handler: () => toolResult({ content: [], structuredContent: false }),
+        }),
+        defineMcpTool({
+          name: 'empty',
+          outputSchema: z.string(),
+          handler: () => toolResult({ content: [], structuredContent: '' }),
+        }),
+        defineMcpTool({
+          name: 'nothing',
+          outputSchema: z.null(),
+          handler: () => toolResult({ content: [], structuredContent: null }),
+        }),
+        defineMcpTool({
+          name: 'err-zero',
+          outputSchema: z.number(),
+          handler: () => toolResult({ content: [], isError: true, structuredContent: 0 }),
+        }),
+      ],
+    })
+    await using client = await createMcpTestClient(handler, { era })
+    const wrap = (value: unknown) => (era === 'legacy' ? { result: value } : value)
+
+    expect(await client.callTool({ name: 'zero' })).toMatchObject({
+      content: [{ type: 'text', text: '0' }],
+      structuredContent: wrap(0),
+    })
+    expect(await client.callTool({ name: 'flag' })).toMatchObject({
+      content: [{ type: 'text', text: 'false' }],
+      structuredContent: wrap(false),
+    })
+    expect(await client.callTool({ name: 'empty' })).toMatchObject({
+      content: [{ type: 'text', text: '""' }],
+      structuredContent: wrap(''),
+    })
+    expect(await client.callTool({ name: 'nothing' })).toMatchObject({
+      content: [{ type: 'text', text: 'null' }],
+      structuredContent: wrap(null),
+    })
+    expect(await client.callTool({ name: 'err-zero' })).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: '0' }],
+      structuredContent: wrap(0),
+    })
   },
 )
 
