@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { createMcpHandler, defineMcpAuth, defineMcpTool } from '../src/runtime/index.ts'
+import {
+  MODERN_PROTOCOL_VERSION,
+  createMcpHandler,
+  defineMcpAuth,
+  defineMcpTool,
+} from '../src/runtime/index.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { McpAuthOptions } from '../src/runtime/index.ts'
 
@@ -80,12 +85,20 @@ describe('a bearer/api-key gate', () => {
     expect(response.status).toBe(401)
   })
 
-  it('carries no JSON-RPC body on a refusal', async () => {
+  it('answers a refusal with a JSON-RPC error a client can branch on', async () => {
     const handler = createMcpHandler({ auth: { tokens: ['secret'] } })
     const response = await handler.fetch(request())
-    const body = JSON.parse(await response.text()) as { jsonrpc?: string }
 
-    expect(body.jsonrpc).toBeUndefined()
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32000,
+        message: 'Unauthorized',
+        data: { code: 'unauthorized', fix: 'Send a valid credential.' },
+      },
+    })
   })
 
   it('accepts a listed bearer token', async () => {
@@ -244,5 +257,91 @@ describe.each(['modern', 'legacy'] as const)('runtime auth (%s)', (era) => {
       headers: { authorization: 'Bearer runtime-token' },
     })
     expect((await client.listTools()).tools).toEqual([])
+  })
+})
+
+describe('identity from plain auth', () => {
+  const envelope = 'io.modelcontextprotocol/'
+  const call = (headers: Record<string, string>, name = 'whoami') =>
+    new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+        'mcp-method': 'tools/call',
+        'mcp-name': name,
+        ...headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name,
+          arguments: {},
+          _meta: {
+            [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
+            [`${envelope}clientCapabilities`]: {},
+          },
+        },
+      }),
+    })
+
+  const authorized: string[] = []
+  const handler = createMcpHandler({
+    auth: {
+      schemes: ['api-key'],
+      tokens: ['static-secret'],
+      validate: ({ token }) =>
+        ({
+          sk_reader: { sub: 'key:reader', org_id: 'acme', scope: 'read' },
+          sk_writer: { sub: 'key:writer', org_id: 'acme', scope: 'read write' },
+          sk_nosub: { sub: '' },
+        })[token],
+    },
+    authorize: ({ sub, org_id }) => {
+      authorized.push(`${sub}@${org_id}`)
+      return sub !== 'key:writer' || ['read']
+    },
+    tools: [
+      defineMcpTool({
+        name: 'whoami',
+        scopes: ['read'],
+        handler: (event) => `${event.context.oauth?.sub} ${event.context.oauth?.scope}`,
+      }),
+      defineMcpTool({ name: 'write', scopes: ['write'], handler: () => 'written' }),
+    ],
+  })
+
+  it('puts the claims validate returns on event.context.oauth and runs authorize on them', async () => {
+    authorized.length = 0
+    const response = await handler.fetch(call({ 'x-api-key': 'sk_reader' }))
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('key:reader read')
+    expect(authorized).toEqual(['key:reader@acme'])
+  })
+
+  it('applies scopes, narrowed by authorize, to plain auth claims', async () => {
+    expect((await handler.fetch(call({ 'x-api-key': 'sk_reader' }, 'write'))).status).toBe(403)
+    // The key carries `write`, but authorize allows only `read`.
+    expect((await handler.fetch(call({ 'x-api-key': 'sk_writer' }, 'write'))).status).toBe(403)
+  })
+
+  it('refuses an unknown key and claims without a subject', async () => {
+    expect((await handler.fetch(call({ 'x-api-key': 'sk_unknown' }))).status).toBe(401)
+    expect((await handler.fetch(call({ 'x-api-key': 'sk_nosub' }))).status).toBe(401)
+  })
+
+  it('refuses a static token under authorize, since it names no caller', async () => {
+    authorized.length = 0
+    expect((await handler.fetch(call({ 'x-api-key': 'static-secret' }))).status).toBe(401)
+    expect(authorized).toEqual([])
+  })
+
+  it('still requires some authentication for authorize', () => {
+    expect(() => createMcpHandler({ auth: false, authorize: () => true })).toThrow(
+      'requires `oauth` or `auth`',
+    )
   })
 })

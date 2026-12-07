@@ -39,7 +39,9 @@ function fixture(overrides = {}) {
 describe('Clerk runtime OAuth', () => {
   it('preserves JWT settings for serializable build-config selection', () => {
     const options = clerk({ resource: RESOURCE, publishableKey: KEY })
-    expectTypeOf(options).toEqualTypeOf<McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens'>>()
+    expectTypeOf(options).toEqualTypeOf<
+      McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens' | 'apiKeys'>
+    >()
     expect(JSON.parse(JSON.stringify(options))).toEqual(options)
     expect(options).not.toHaveProperty('verify')
     expect(options.jwt?.jwks).toBe(`${ISSUER}/.well-known/jwks.json`)

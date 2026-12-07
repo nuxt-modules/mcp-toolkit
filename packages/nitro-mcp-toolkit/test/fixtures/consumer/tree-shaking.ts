@@ -230,7 +230,7 @@ export default { fetch(request) {
                   era,
                   headers: { authorization: `Bearer ${invalid}` },
                 }),
-                era === 'modern' ? /401/ : /Unauthorized/,
+                era === 'modern' ? /401/ : /"code":"(audience_mismatch|expired)"/,
               )
             }
           }
