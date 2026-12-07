@@ -2,7 +2,13 @@ import { attachNotify } from './context.ts'
 import { buildDefinition, definitionSchemas } from './definition.ts'
 import { asProtocolError, mcpErrors } from './errors.ts'
 import { isExtensionResult } from './extension.ts'
-import { isInputRequired, toCallToolResult, toErrorResult } from './results.ts'
+import {
+  isExplicitResult,
+  isInputRequired,
+  toCallToolResult,
+  toErrorResult,
+  toolResult,
+} from './results.ts'
 import { describeIssues, resolveSchema, validate } from './schema.ts'
 import { requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
@@ -110,21 +116,23 @@ async function settle(
 
 /**
  * Checked here rather than left to the engine, so every engine refuses a
- * non-conforming result with the same error and observers see it fail.
+ * non-conforming result with the same error and observers see it fail. Returns
+ * the return with its structured content replaced by the schema's output, so
+ * defaults and transforms reach the client and the generated text.
  */
-async function checkOutput(
-  schema: Schema,
-  result: CallToolResult | InputRequiredResult | McpExtensionResult,
-  name: string,
-): Promise<void> {
-  if (isInputRequired(result) || isExtensionResult(result) || result.isError) return
-  if (result.structuredContent === undefined) {
+async function checkOutput(schema: Schema, value: unknown, name: string): Promise<unknown> {
+  if (isInputRequired(value) || isExtensionResult(value)) return value
+  const explicit = isExplicitResult(value) ? value.result : undefined
+  if (explicit?.isError) return value
+  const structured = explicit ? explicit.structuredContent : value
+  if (structured === undefined) {
     throw mcpErrors.OUTPUT_SCHEMA_MISMATCH({ tool: name })
   }
-  const { issues } = await validate(schema, result.structuredContent)
+  const { value: parsed, issues } = await validate(schema, structured)
   if (issues) {
     throw mcpErrors.OUTPUT_SCHEMA_MISMATCH({ tool: name, issues: describeIssues(issues) })
   }
+  return explicit ? toolResult({ ...explicit, structuredContent: parsed }) : parsed
 }
 
 /**
@@ -197,16 +205,15 @@ export function defineMcpTool(
       }
 
       const run = async (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) => {
-        const result = await settle(
-          () => {
+        return settle(
+          async () => {
             requireScopes(event, scopes, 'tool', identity.name)
-            return invoke(attachNotify(event, notify))
+            const value = await invoke(attachNotify(event, notify))
+            return outputSchema ? checkOutput(outputSchema, value, identity.name) : value
           },
           hasOutputSchema,
           identity.name,
         )
-        if (outputSchema) await checkOutput(outputSchema, result, identity.name)
-        return result
       }
 
       if (definition.inputSchema) {
