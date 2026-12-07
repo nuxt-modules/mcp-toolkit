@@ -8,7 +8,16 @@ import {
   defineMcpEvent,
   defineMcpObserver,
 } from '../src/runtime/index.ts'
-import type { McpEventsStorage, McpHandler, McpHandlerOptions } from '../src/runtime/index.ts'
+import type {
+  McpEventDefinition,
+  McpEventsStorage,
+  McpEventSubscriber,
+  McpEventSubscriptionStore,
+  McpHandler,
+  McpHandlerOptions,
+  McpWebhookOptions,
+  McpWebhookSubscription,
+} from '../src/runtime/index.ts'
 
 // An upstream change log, where a cursor is a position in it.
 const changes = [
@@ -318,10 +327,11 @@ describe('MCP Events', () => {
 
 describe('MCP Events webhook delivery', () => {
   const secret = `whsec_${Buffer.from(randomBytes(32)).toString('base64')}`
+  const deployArgs = z.object({ project: z.string() })
   const deploys = () =>
     defineMcpEvent({
       name: 'deploy.finished',
-      inputSchema: z.object({ project: z.string() }),
+      inputSchema: deployArgs,
       payloadSchema: z.object({ project: z.string(), status: z.string() }),
       authorize: ({ project }) => project !== 'secret',
       match: ({ project }, occurrence) => occurrence.data.project === project,
@@ -566,6 +576,160 @@ describe('MCP Events webhook delivery', () => {
 
     await type.emit({ eventId: 'd2', data: { project: 'web', status: 'ready' } })
     expect(received).toHaveLength(3)
+  })
+
+  describe('per subscriber', () => {
+    afterEach(() => void vi.useRealTimers())
+
+    const payloadSchema = z.object({
+      project: z.string(),
+      status: z.string(),
+      commit: z.string().optional(),
+    })
+
+    function tenantServer(
+      payload: McpEventDefinition<typeof deployArgs, typeof payloadSchema>['payload'],
+      options: { fetch?: typeof globalThis.fetch; webhook?: Partial<McpWebhookOptions> } = {},
+    ) {
+      const subscribers: McpEventSubscriber[] = []
+      const deliveries: { subscriptionId: string; outcome: string }[] = []
+      const { received, fetch } = receiver()
+      const type = defineMcpEvent({
+        name: 'deploy.finished',
+        inputSchema: deployArgs,
+        payloadSchema,
+        match: ({ project }, occurrence, subscriber) => {
+          subscribers.push(subscriber)
+          return occurrence.data.project === project
+        },
+        payload,
+      })
+      let caller = 'user-1'
+      const handler = createMcpHandler({
+        events: [type],
+        observers: [
+          defineMcpObserver({
+            name: 'recorder',
+            delivery: ({ subscriptionId, outcome }) =>
+              void deliveries.push({ subscriptionId, outcome }),
+          }),
+        ],
+        eventsOptions: {
+          webhook: { fetch: options.fetch ?? fetch, principal: () => caller, ...options.webhook },
+        },
+      })
+      const subscribeAs = async (who: string, project = 'web') => {
+        caller = who
+        const { result } = await subscribe(handler, project, `https://hooks.example.com/${who}`)
+        return String(result?.id)
+      }
+      const sent = () =>
+        Object.fromEntries(
+          received
+            .filter(({ body }) => body.eventId)
+            .map(({ url, body }) => [url.slice('https://hooks.example.com/'.length), body.data]),
+        )
+      return { type, handler, subscribeAs, sent, subscribers, deliveries }
+    }
+
+    it('hands match the subscriber, and sends each one the payload it may read', async () => {
+      const { type, subscribeAs, sent, subscribers, deliveries } = tenantServer(
+        (occurrence, { principal }) => {
+          if (principal === 'revoked') return null
+          if (principal === 'guest') return { ...occurrence.data, commit: undefined }
+          return occurrence.data
+        },
+      )
+      const owner = await subscribeAs('owner')
+      await subscribeAs('guest')
+      const revoked = await subscribeAs('revoked')
+
+      await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready', commit: 'abc' } })
+      expect(sent()).toEqual({
+        owner: { project: 'web', status: 'ready', commit: 'abc' },
+        guest: { project: 'web', status: 'ready' },
+      })
+      expect(subscribers).toContainEqual({
+        id: owner,
+        principal: 'owner',
+        name: 'deploy.finished',
+        arguments: { project: 'web' },
+      })
+      expect(deliveries).toContainEqual({ subscriptionId: revoked, outcome: 'skipped' })
+      expect(deliveries.filter(({ outcome }) => outcome === 'delivered')).toHaveLength(2)
+    })
+
+    it('refuses a projected payload that does not match the payload schema', async () => {
+      const { type, subscribeAs, sent } = tenantServer(() => ({ project: 'web' }) as never)
+      await subscribeAs('owner')
+      await expect(
+        type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } }),
+      ).rejects.toThrow(/payloadSchema/)
+      expect(sent()).toEqual({})
+    })
+
+    it('keeps subscriptions in the application store, and only retries in storage', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      type Row = McpWebhookSubscription & { method: string | null }
+      const rows = new Map<string, Row>()
+      const subscriptions: McpEventSubscriptionStore = {
+        get: (id) => rows.get(id),
+        list: ({ name, principal }) =>
+          [...rows.values()].filter(
+            (row) =>
+              (name === undefined || row.name === name) &&
+              (principal === undefined || row.principal === principal),
+          ),
+        // The subscribing request, so a row can carry the app's own columns.
+        save: (subscription, event) =>
+          void rows.set(subscription.id, {
+            ...subscription,
+            method: event.req.headers.get('mcp-method'),
+          }),
+        update: (id, cursors) => {
+          const row = rows.get(id)
+          if (row) rows.set(id, { ...row, ...cursors })
+        },
+        remove: (id) => void rows.delete(id),
+      }
+      const items = new Map<string, unknown>()
+      const storage: McpEventsStorage = {
+        getItem: (key) => items.get(key) ?? null,
+        setItem: (key, value) => void items.set(key, value),
+        removeItem: (key) => void items.delete(key),
+        getKeys: (base) => [...items.keys()].filter((key) => key.startsWith(base)),
+      }
+      const statuses = [503]
+      const { received, fetch } = receiver()
+      const send: typeof globalThis.fetch = async (input, init) => {
+        const response = await fetch(input, init)
+        return JSON.parse(String(init?.body)).eventId && statuses.length
+          ? new Response(null, { status: statuses.shift() })
+          : response
+      }
+      const { type, handler, subscribeAs } = tenantServer(undefined, {
+        fetch: send,
+        webhook: { storage, subscriptions },
+      })
+
+      const id = await subscribeAs('owner')
+      expect(rows.get(id)).toMatchObject({
+        principal: 'owner',
+        arguments: { project: 'web' },
+        method: 'events/subscribe',
+      })
+      await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
+      expect([...items.keys()].map((key) => key.split(':')[0])).toEqual(['verified', 'pending'])
+
+      vi.setSystemTime(Date.now() + 61_000)
+      await handler.retryEvents()
+      const sent = received.filter(({ body }) => body.eventId)
+      expect(sent.map(({ headers }) => headers['x-mcp-subscription-id'])).toEqual([id, id])
+      expect([...items.keys()].map((key) => key.split(':')[0])).toEqual(['verified'])
+
+      await type.terminate({ principal: 'owner' })
+      expect(rows.size).toBe(0)
+    })
   })
 
   describe('retries', () => {
@@ -817,7 +981,7 @@ describe('MCP Events webhook delivery', () => {
     ]
 
     // An event type backed by a log it can read back, which the application also emits.
-    function replayable(statuses: number[] = [], more = false) {
+    function replayable(statuses: number[] = [], more = false, skip?: string) {
       const { received, fetch } = receiver()
       const send: typeof globalThis.fetch = async (input, init) => {
         const response = await fetch(input, init)
@@ -841,6 +1005,7 @@ describe('MCP Events webhook delivery', () => {
           }
         },
         match: ({ project }, occurrence) => occurrence.data.project === project,
+        payload: (occurrence) => (occurrence.eventId === skip ? null : occurrence.data),
       })
       const handler = createMcpHandler({
         events: [type],
@@ -874,6 +1039,13 @@ describe('MCP Events webhook delivery', () => {
       ])
       expect((await subscribeFrom('0')).result).toMatchObject({ cursor: '3' })
       expect(occurrences()).toHaveLength(2)
+    })
+
+    it('replays through payload, and moves the cursor past an occurrence it skips', async () => {
+      const { occurrences, subscribeFrom } = replayable([], false, 'e3')
+      expect((await subscribeFrom('0')).result).toMatchObject({ cursor: '3' })
+      expect(occurrences()).toEqual([['e1', '0']])
+      expect((await subscribeFrom('0')).result).toMatchObject({ cursor: '3' })
     })
 
     it('reports truncated when the replay ceiling skips occurrences', async () => {

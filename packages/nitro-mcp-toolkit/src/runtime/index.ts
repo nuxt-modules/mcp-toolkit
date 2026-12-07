@@ -60,7 +60,9 @@ export type {
   McpEventDelivery,
   McpEventDeliveryFailure,
   McpEventsStorage,
+  McpEventSubscriptionStore,
   McpWebhookOptions,
+  McpWebhookSubscription,
 } from './webhook.ts'
 export { defineMcpObserver } from './observe.ts'
 export { mcpHooksObserver } from './hooks.ts'
@@ -145,6 +147,7 @@ export type {
   McpEventOccurrence,
   McpEventPosition,
   McpEventRevocation,
+  McpEventSubscriber,
   McpEventType,
   McpIdentity,
   McpPrompt,

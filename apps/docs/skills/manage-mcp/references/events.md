@@ -2,11 +2,11 @@
 
 ## Define an event type
 
-`defineMcpEvent({ name, inputSchema, payloadSchema, authorize?, scopes?, match?, check? })` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) on the 2026-07-28 revision, on both engines, with webhook and poll delivery.
+`defineMcpEvent({ name, inputSchema, payloadSchema, authorize?, scopes?, match?, payload?, check? })` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) on the 2026-07-28 revision, on both engines, with webhook and poll delivery.
 
 ## Webhook delivery
 
-For webhook (what ChatGPT, eve through Vercel Connect, and the AI SDK consume), set `eventsOptions: { webhook: true }` and call `definition.emit({ eventId, data })` where the app learns of the event, inside `event.waitUntil()` on serverless; `match(args, occurrence)` picks subscribers.
+For webhook (what ChatGPT, eve through Vercel Connect, and the AI SDK consume), set `eventsOptions: { webhook: true }` and call `definition.emit({ eventId, data })` where the app learns of the event, inside `event.waitUntil()` on serverless; `match(args, occurrence, subscriber)` picks subscribers, and `payload(occurrence, subscriber)` returns the `data` that subscriber may read, or `null` to skip it, rechecking access at each delivery (`subscriber` is `{ id, principal, name, arguments }`). A skip reaches observers as `outcome: 'skipped'` and moves the cursor like a delivery.
 
 ## Retries
 
@@ -14,7 +14,7 @@ Failed deliveries are retried for 15 minutes (1, 4 and 10 minutes after each fai
 
 ## Production storage
 
-Webhook needs an authenticated caller (OAuth `sub` by default) and, in production, `webhook: { storage: useStorage('mcp-events') }` set in the server's `index.ts`, mounted on a durable Nitro storage driver (`upstash` on Vercel, `redis`, `cloudflare-kv-binding`, `netlify-blobs`, `deno-kv`, or `fs` for a single server) or any object with `getItem`, `setItem`, `removeItem` and `getKeys`; never a cache driver that evicts entries.
+Webhook needs an authenticated caller (OAuth `sub` by default) and, in production, `webhook: { storage: useStorage('mcp-events') }` set in the server's `index.ts`, mounted on a durable Nitro storage driver (`upstash` on Vercel, `redis`, `cloudflare-kv-binding`, `netlify-blobs`, `deno-kv`, or `fs` for a single server) or any object with `getItem`, `setItem`, `removeItem` and `getKeys`; never a cache driver that evicts entries. To keep subscriptions in the app's own table, pass `webhook.subscriptions: { get, list, save, update, remove }` (`McpEventSubscriptionStore`); `save` receives the subscribing request, and `storage` then holds only pending retries and verified callback URLs.
 
 ## ChatGPT
 

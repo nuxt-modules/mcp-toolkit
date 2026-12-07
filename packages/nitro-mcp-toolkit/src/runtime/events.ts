@@ -23,6 +23,8 @@ import type {
 } from './definition.ts'
 import type {
   McpEventDelivery,
+  McpEventsStorage,
+  McpEventSubscriptionStore,
   McpSchemaShape,
   McpWebhookOptions,
   McpWebhookSubscription,
@@ -243,7 +245,7 @@ export function createEventsBinding(
 interface PendingDelivery {
   /** A `terminated` envelope outlives its subscription, so it carries where to send it. */
   kind: 'occurrence' | 'terminated'
-  subscriptionKey: string
+  subscriptionId: string
   target?: Target
   eventId?: string
   webhookId: string
@@ -272,6 +274,45 @@ interface EventsCore {
 
 function subscriptionKey(name: string, id = ''): string {
   return `subscriptions:${encodeURIComponent(name)}:${id}`
+}
+
+/** Subscriptions kept under `subscriptions:<name>:<id>` in the events storage. */
+function storedSubscriptions(
+  storage: McpEventsStorage,
+  at: (key: string) => string,
+): McpEventSubscriptionStore {
+  // An id is derived from the event name, so it is stored under exactly one name.
+  async function keyOf(id: string) {
+    return (await storage.getKeys(at('subscriptions:'))).find((key) => key.endsWith(`:${id}`))
+  }
+  async function read(key: string | undefined) {
+    return key ? ((await storage.getItem(key)) as McpWebhookSubscription | null) : null
+  }
+  return {
+    get: async (id) => read(await keyOf(id)),
+    async list({ name, principal }) {
+      const base = name === undefined ? at('subscriptions:') : at(subscriptionKey(name))
+      const found = await Promise.all((await storage.getKeys(base)).map(read))
+      return found.filter(
+        (subscription): subscription is McpWebhookSubscription =>
+          !!subscription && (principal === undefined || subscription.principal === principal),
+      )
+    },
+    save: (subscription) =>
+      storage.setItem(at(subscriptionKey(subscription.name, subscription.id)), subscription),
+    async update(id, cursors) {
+      const subscription = await read(await keyOf(id))
+      if (subscription)
+        await storage.setItem(at(subscriptionKey(subscription.name, id)), {
+          ...subscription,
+          ...cursors,
+        })
+    },
+    async remove(id) {
+      const key = await keyOf(id)
+      if (key) await storage.removeItem(key)
+    },
+  }
 }
 
 function shapeOf(schema: unknown): McpSchemaShape {
@@ -325,7 +366,7 @@ function webhookMethods(
   const defaultTtlMs = Math.min(webhook.ttlMs ?? DEFAULT_TTL_MS, maxTtlMs)
   const prefix = webhook.prefix ? `${webhook.prefix}:` : ''
   const at = (key: string) => prefix + key
-  const byName = new Map(events.map((type) => [type.name, type]))
+  const subscriptions = webhook.subscriptions ?? storedSubscriptions(storage, at)
   const principalOf =
     webhook.principal ??
     ((event: H3Event) => {
@@ -399,55 +440,96 @@ function webhookMethods(
     return retrying
   }
 
+  /** The `data` this subscriber receives, or `null` when `payload` skips it. */
+  async function project(
+    type: McpCatalogEvent,
+    subscription: McpWebhookSubscription,
+    occurrence: McpEventOccurrence,
+  ): Promise<unknown> {
+    if (!type.payload) return occurrence.data
+    const data = await type.payload(occurrence, subscriberOf(subscription))
+    if (data === null) return null
+    const { issues } = await validate(type.payloadSchema, data)
+    if (issues)
+      throw new TypeError(
+        `The payload of ${JSON.stringify(type.name)} for a subscriber does not match its payloadSchema: ${describeIssues(issues)}.`,
+      )
+    return data
+  }
+
   /**
    * Deliver one occurrence. `position` is where `check` stands after it; the
    * subscription's cursor only reaches it once nothing older is pending, so
    * the cursor a subscriber persists never skips an undelivered occurrence.
+   * An occurrence `payload` skips counts as delivered.
    */
   async function deliver(
-    key: string,
+    type: McpCatalogEvent,
     subscription: McpWebhookSubscription,
     occurrence: McpEventOccurrence,
     position: string | undefined,
   ) {
+    const startedAt = performance.now()
+    const data = await project(type, subscription, occurrence)
     const advance = position !== undefined && !(await pendingFor(subscription.id))
-    const pending = await attempt(subscription, {
-      kind: 'occurrence',
-      subscriptionKey: key,
-      eventId: occurrence.eventId,
-      webhookId: webhookId(occurrence),
-      body: JSON.stringify(
-        body(subscription.name, occurrence, advance ? position : subscription.cursor),
-      ),
-      attempts: 0,
-      nextAt: Date.now(),
-    })
+    let pending = false
+    if (data === null)
+      report({
+        kind: 'occurrence',
+        name: subscription.name,
+        eventId: occurrence.eventId,
+        subscriptionId: subscription.id,
+        outcome: 'skipped',
+        attempts: 0,
+        durationMs: performance.now() - startedAt,
+      })
+    else
+      pending = await attempt(subscription, {
+        kind: 'occurrence',
+        subscriptionId: subscription.id,
+        eventId: occurrence.eventId,
+        webhookId: webhookId(occurrence),
+        body: JSON.stringify(
+          body(
+            subscription.name,
+            { ...occurrence, data },
+            advance ? position : subscription.cursor,
+          ),
+        ),
+        attempts: 0,
+        nextAt: Date.now(),
+      })
     if (position === undefined) return
     subscription.latest = position
     if (advance && !pending) subscription.cursor = position
-    if (await storage.getItem(key)) await storage.setItem(key, subscription)
+    await subscriptions.update(subscription.id, {
+      cursor: subscription.cursor,
+      latest: subscription.latest,
+    })
   }
 
   /** Once its last pending delivery settles, a subscription's cursor catches up. */
-  async function catchUp(key: string, subscription: McpWebhookSubscription) {
+  async function catchUp(subscription: McpWebhookSubscription) {
     if (subscription.latest === subscription.cursor || (await pendingFor(subscription.id))) return
-    await storage.setItem(key, { ...subscription, cursor: subscription.latest })
+    await subscriptions.update(subscription.id, {
+      cursor: subscription.latest,
+      latest: subscription.latest,
+    })
   }
 
   /** Delete a subscription, then tell its callback with a signed `terminated` envelope. */
   async function terminate(
-    key: string,
     subscription: McpWebhookSubscription,
     error: { code: number; message: string; data: Record<string, unknown> },
   ) {
-    await storage.removeItem(key)
+    await subscriptions.remove(subscription.id)
     for (const pendingKey of await storage.getKeys(at(`pending:${subscription.id}:`)))
       await storage.removeItem(pendingKey)
     const { id, name, url, secret } = subscription
     const target = { id, name, url, secret }
     await attempt(target, {
       kind: 'terminated',
-      subscriptionKey: key,
+      subscriptionId: id,
       target,
       webhookId: `msg_terminated_${randomId()}`,
       body: JSON.stringify({
@@ -459,34 +541,29 @@ function webhookMethods(
     })
   }
 
-  async function stored(key: string) {
-    return (await storage.getItem(key)) as McpWebhookSubscription | null
-  }
-
   // Each endpoint delivers what is emitted to the subscriptions in its own storage.
   for (const type of events) {
     type.onEmit(async (occurrences) => {
       const now = Date.now()
-      const keys = await storage.getKeys(at(subscriptionKey(type.name)))
       await Promise.all(
-        keys.map(async (key) => {
-          const subscription = await stored(key)
-          if (!subscription) return
-          if (subscription.expiresAt <= now) return storage.removeItem(key)
+        (await subscriptions.list({ name: type.name })).map(async (subscription) => {
+          if (subscription.expiresAt <= now) return subscriptions.remove(subscription.id)
           for (const occurrence of occurrences) {
-            if (type.match && !(await type.match(subscription.arguments, occurrence))) continue
+            if (
+              type.match &&
+              !(await type.match(subscription.arguments, occurrence, subscriberOf(subscription)))
+            )
+              continue
             // Only an event type that can replay has positions to persist.
-            await deliver(key, subscription, occurrence, type.poll ? occurrence.cursor : undefined)
+            await deliver(type, subscription, occurrence, type.poll ? occurrence.cursor : undefined)
           }
         }),
       )
     })
     type.onTerminate(async ({ principal: who, match }) => {
-      for (const key of await storage.getKeys(at(subscriptionKey(type.name)))) {
-        const subscription = await stored(key)
-        if (!subscription || subscription.principal !== who) continue
+      for (const subscription of await subscriptions.list({ name: type.name, principal: who })) {
         if (match && !(await match(subscription.arguments))) continue
-        await terminate(key, subscription, {
+        await terminate(subscription, {
           code: FORBIDDEN,
           message: `Access to ${JSON.stringify(type.name)} was revoked.`,
           data: { reason: 'access_revoked' },
@@ -504,24 +581,21 @@ function webhookMethods(
         await attempt(pending.target, pending)
         continue
       }
-      const subscription = await stored(pending.subscriptionKey)
+      const subscription = await subscriptions.get(pending.subscriptionId)
       // An unsubscribed or expired subscription takes its pending deliveries with it.
       if (!subscription || subscription.expiresAt <= now) await storage.removeItem(key)
-      else if (!(await attempt(subscription, pending)))
-        await catchUp(pending.subscriptionKey, subscription)
+      else if (!(await attempt(subscription, pending))) await catchUp(subscription)
     }
 
     // End subscriptions whose contract no longer holds on this endpoint.
-    for (const key of await storage.getKeys(at('subscriptions:'))) {
-      const subscription = await stored(key)
-      if (!subscription) continue
+    for (const subscription of await subscriptions.list({})) {
       if (subscription.expiresAt <= now) {
-        await storage.removeItem(key)
+        await subscriptions.remove(subscription.id)
         continue
       }
       const current = shapes.get(subscription.name)
       if (!current) {
-        await terminate(key, subscription, {
+        await terminate(subscription, {
           code: NOT_FOUND,
           message: `The event ${JSON.stringify(subscription.name)} is no longer served.`,
           data: { kind: 'event' },
@@ -530,7 +604,7 @@ function webhookMethods(
       }
       const feature = changedSchema(subscription.shapes, current)
       if (feature)
-        await terminate(key, subscription, {
+        await terminate(subscription, {
           code: UNSUPPORTED,
           message: `The ${feature} of ${JSON.stringify(subscription.name)} changed incompatibly.`,
           data: { feature, reason: 'schema_changed' },
@@ -572,8 +646,7 @@ function webhookMethods(
         const position = positionOf(params)
         await type.authorize(args, event)
 
-        const key = at(subscriptionKey(type.name, id))
-        const existing = await stored(key)
+        const existing = await subscriptions.get(id)
         // Refreshing a live subscription keeps its position: the supplied cursor is a no-op.
         const live = existing && existing.expiresAt > Date.now() ? existing : undefined
         const subscription: McpWebhookSubscription = {
@@ -618,10 +691,10 @@ function webhookMethods(
           subscription.latest = checked.cursor
         }
 
-        await storage.setItem(key, subscription)
+        await subscriptions.save(subscription, event)
         for (const [index, occurrence] of replay.entries())
           await deliver(
-            key,
+            type,
             subscription,
             occurrence,
             index === replay.length - 1 ? (subscription.latest ?? undefined) : undefined,
@@ -635,20 +708,23 @@ function webhookMethods(
         }
       },
       async 'events/unsubscribe'(params, event) {
-        const { type, id } = await identify(params, event)
-        const key = at(subscriptionKey(type.name, id))
-        if (!(await storage.getItem(key)))
+        const { id } = await identify(params, event)
+        if (!(await subscriptions.get(id)))
           throw new McpError({
             code: NOT_FOUND,
             status: 404,
             message: 'No subscription matches this event, these arguments and this URL.',
             data: { kind: 'subscription' },
           })
-        await storage.removeItem(key)
+        await subscriptions.remove(id)
         return { resultType: 'complete' }
       },
     },
   }
+}
+
+function subscriberOf({ id, principal, name, arguments: args }: McpWebhookSubscription) {
+  return { id, principal, name, arguments: args }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
