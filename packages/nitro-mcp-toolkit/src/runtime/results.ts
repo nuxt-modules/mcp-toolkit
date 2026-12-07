@@ -97,13 +97,14 @@ export function toCallToolResult(value: unknown, hasOutputSchema: boolean): Call
   }
 
   if (value.isError && !value.content?.length) {
-    const text = value.structuredContent
-      ? JSON.stringify(value.structuredContent)
-      : 'Tool execution failed'
+    const text =
+      value.structuredContent !== undefined
+        ? JSON.stringify(value.structuredContent)
+        : 'Tool execution failed'
     return { ...value, content: textBlock(text) }
   }
 
-  if (value.structuredContent && !value.content?.length) {
+  if (value.structuredContent !== undefined && !value.content?.length) {
     return { ...value, content: textBlock(JSON.stringify(value.structuredContent)) }
   }
 
