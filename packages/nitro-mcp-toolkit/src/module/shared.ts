@@ -1,5 +1,6 @@
 import { configError } from '../runtime/errors.ts'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'pathe'
 import { discoverDefinitions, discoverExtensions, discoverServerConfig } from './discover.ts'
 import { resolveModuleOptions } from './options.ts'
@@ -143,6 +144,28 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
   return paths[0]
 }
 
+// Resolved from the toolkit, as the bundler resolves the observer's `evlog/toolkit` import.
+function installedEvlogVersion(): string | undefined {
+  try {
+    const path = createRequire(import.meta.url).resolve('evlog/package.json')
+    return JSON.parse(readFileSync(path, 'utf8')).version
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'MODULE_NOT_FOUND') return undefined
+    throw error
+  }
+}
+
+/** The evlog observer imports `evlog/toolkit` helpers that evlog added in 2.38.0. */
+export function assertEvlogSupported(route: string, version: string | undefined): void {
+  const [major = Number.NaN, minor = Number.NaN] = version?.split('.').map(Number) ?? []
+  if (major > 2 || (major === 2 && minor >= 38)) return
+  throw configError(
+    'mcp.UNSUPPORTED_EVLOG',
+    `${route} puts MCP fields on evlog's wide event, which needs evlog 2.38.0 or later, ` +
+      (version ? `but evlog ${version} is installed.` : 'but evlog is not installed.'),
+  )
+}
+
 function readPackage(rootDir: string): { name?: unknown; version?: unknown } {
   const path = join(rootDir, 'package.json')
   return statSync(path, { throwIfNoEntry: false })?.isFile()
@@ -175,12 +198,17 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       : { ...served, tracing: { route: route.slice(1), ...served.tracing } }
 
   const handlerId = `#mcp/${slug}/handler`
+  const observedEvlog = (nitro: McpNitro) =>
+    evlog === false ? undefined : (evlog ?? (nitro.options.runtimeConfig.evlog ? {} : undefined))
 
   return {
     name: `mcp:${slug}`,
     handlerId,
     exportName: exportName(slug),
     setup(nitro: McpNitro, host: McpNitroHost) {
+      // Checked again at render: evlog's module may only run after this one.
+      if (observedEvlog(nitro)) assertEvlogSupported(route, installedEvlogVersion())
+
       const registryId = `#mcp/${slug}/registry`
       const metadataId = `#mcp/${slug}/oauth-metadata`
 
@@ -212,10 +240,8 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         )
         const configPath = oneRootFile(route, 'index', await discoverServerConfig(definitionsDir))
         // Read at render time, after every module has run: evlog's sets `runtimeConfig.evlog`.
-        const observeEvlog =
-          evlog === false
-            ? undefined
-            : (evlog ?? (nitro.options.runtimeConfig.evlog ? {} : undefined))
+        const observeEvlog = observedEvlog(nitro)
+        if (observeEvlog) assertEvlogSupported(route, installedEvlogVersion())
 
         // Read at render time too, once every `mcp()` has registered its route.
         const pkg = readPackage(nitro.options.rootDir)

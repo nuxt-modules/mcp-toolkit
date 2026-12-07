@@ -32,7 +32,7 @@ const views: View[] = [
   {
     id: 'definitions',
     label: 'mcp.definitions',
-    request: 'import { mcp } from \'nitro-mcp-toolkit/servers\'',
+    request: 'import { mcp } from \'@nuxtjs/mcp-toolkit/servers\'',
     shows: () => true,
     note: 'The complete catalog, as plain JSON. Never filtered per user or by X-MCP-Tools.',
   },

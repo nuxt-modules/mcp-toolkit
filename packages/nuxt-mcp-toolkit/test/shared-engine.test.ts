@@ -37,11 +37,11 @@ describe('Nuxt with the shared Nitro engine', async () => {
     })
   }
 
-  it('types every endpoint on nitro-mcp-toolkit/servers for server code', async () => {
+  it('types every endpoint on @nuxtjs/mcp-toolkit/servers for server code', async () => {
     const types = join(useTestContext().nuxt!.options.buildDir, 'types')
-    expect(await readFile(join(types, 'nitro-nuxt.d.ts'), 'utf8')).toContain('<reference path="mcp-servers.d.ts" />')
-    expect(await readFile(join(types, 'mcp-servers.d.ts'), 'utf8')).toBe(`declare module 'nitro-mcp-toolkit/servers' {
-  import type { McpHandler } from 'nitro-mcp-toolkit'
+    expect(await readFile(join(types, 'nitro-nuxt.d.ts'), 'utf8')).toContain('<reference path="mcp-toolkit-servers.d.ts" />')
+    expect(await readFile(join(types, 'mcp-toolkit-servers.d.ts'), 'utf8')).toBe(`declare module '@nuxtjs/mcp-toolkit/servers' {
+  import type { McpHandler } from '@nuxtjs/mcp-toolkit/server'
   export const mcp: McpHandler
   export const adminMcp: McpHandler
   export const runtimeMcp: McpHandler
