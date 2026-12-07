@@ -22,7 +22,7 @@ import {
   oauthBuild,
   oauthChallenge,
 } from './oauth.ts'
-import { isNodeEvent, serveNodeEvent } from './node-event.ts'
+import { explainMissingNode, isNodeEvent, serveNodeEvent } from './node-event.ts'
 import type { McpNodeEvent } from './node-event.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
@@ -819,9 +819,10 @@ export function serveWithEngine<Plugins>(
       }
     : messaged
 
-  const fetch = (request: Request, context?: H3EventContext) => run(new H3Event(request, context))
+  const fetch = (request: Request, context?: H3EventContext) =>
+    run(explainMissingNode(new H3Event(request, context)))
   const serve = (event: H3Event | McpNodeEvent) =>
-    isNodeEvent(event) ? serveNodeEvent(event, fetch) : run(event)
+    isNodeEvent(event) ? serveNodeEvent(event, fetch) : run(explainMissingNode(event))
 
   return Object.assign(serve, {
     ...(oauth ? { oauth } : {}),

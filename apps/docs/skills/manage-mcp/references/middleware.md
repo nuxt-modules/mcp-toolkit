@@ -39,7 +39,7 @@ export default defineMcpTool({
 })
 ```
 
-Input tools receive `(args, event)`; no-input tools receive `event`. The MCP event uses H3 v2 even on a Nitro 2 host. APIs requiring a native H3 v1 event need host integration; do not force the type with a cast.
+Input tools receive `(args, event)`; no-input tools receive `event`. The MCP event uses H3 v2 even on a Nitro 2 host, so read the request from `event.url` (URL, origin, query) and `event.req.headers`, and call `useRuntimeConfig()` from `nuxt/server` without an event. On Nuxt 4 with Nitro 2, H3 v1 helpers such as `getRequestURL(event)`, `getHeader(event, name)` and `useRuntimeConfig(event)` fail type checking (`TS2345`); the event helpers of `nuxt/server` type-check but are H3 v1 underneath. Both read `event.node`, which exists only when the request arrived over HTTP, so they throw under `createMcpTestClient` and `handler.fetch()`. Pass extracted values, not the event, to application services and H3 v1-only libraries; do not force the type with a cast. See [H3 v1 and v2](https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/request-context#h3-v1-and-v2).
 
 The old endpoint `middleware(event, next)` option and `extractToolNames` helper are removed. Use native middleware for host concerns, endpoint authentication for access, and [hooks and observers](https://mcp-toolkit.nuxt.dev/1.x/observability/hooks-observers) for operation metrics. Read protocol context in the callback rather than consuming the request body in middleware.
 
