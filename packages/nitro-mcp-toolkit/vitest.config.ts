@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config'
 // Files that serve requests through `createMcpHandler`. Build, discovery and
 // benchmark tests exercise wiring that does not depend on the engine.
 const engineTests = [
+  'anonymous',
   'auth',
   'cancellation',
   'composition',

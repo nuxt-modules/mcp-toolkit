@@ -20,6 +20,7 @@ export type McpServerConfig = Pick<
   | 'auth'
   | 'authorize'
   | 'onRefused'
+  | 'anonymous'
   | 'observers'
   | 'tracing'
   | 'feedback'

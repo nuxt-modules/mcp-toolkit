@@ -81,6 +81,7 @@ export function summarize(registrations: readonly McpRegistration[]): McpDefinit
     ...(identity.group ? { group: identity.group } : {}),
     ...(definition.tags?.length ? { tags: [...definition.tags] } : {}),
     ...(definition.scopes?.length ? { scopes: [...definition.scopes] } : {}),
+    ...(definition.public ? { public: true as const } : {}),
     ...(isResource(definition) ? { uri: definition.uri } : {}),
     ...(definition.source ? { file: definition.source.file } : {}),
   }))

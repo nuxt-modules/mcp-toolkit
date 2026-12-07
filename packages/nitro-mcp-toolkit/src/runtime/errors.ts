@@ -82,6 +82,14 @@ export const mcpErrors = defineErrorCatalog(
       why: 'The access token does not grant every scope this definition declares.',
       fix: 'Sign in again and grant the missing scopes, or call a definition the token already covers.',
     },
+    SIGN_IN_REQUIRED: {
+      status: 401,
+      meta: { jsonrpc: -32001 },
+      message: ({ kind, name }: { kind: string; name: string }) =>
+        `The ${kind} ${JSON.stringify(name)} requires signing in.`,
+      why: 'The endpoint serves public definitions without a token, but this definition is not public.',
+      fix: 'Sign in with the OAuth flow the resource metadata describes, then call it again with the access token.',
+    },
     OUTPUT_SCHEMA_MISMATCH: {
       status: 500,
       meta: { jsonrpc: INTERNAL_ERROR },
@@ -166,6 +174,12 @@ export const mcpConfigErrorCatalog = {
     'Configure either `auth` or `oauth`, and in one place: the module options or the definitions directory index file. `oauth` already requires a bearer token.',
   'mcp.AUTHORIZE_WITHOUT_AUTH':
     "Configure `oauth`, or `auth` whose `validate` returns the caller's claims with a `sub`.",
+  'mcp.ANONYMOUS_WITHOUT_OAUTH':
+    'Configure `oauth` next to `anonymous`. An endpoint without authentication already serves everyone.',
+  'mcp.PUBLIC_WITHOUT_ANONYMOUS':
+    'Set `anonymous: true` on the endpoint, or remove `public` from the definitions.',
+  'mcp.PUBLIC_WITH_SCOPES':
+    'Remove `scopes` from the public definition and read `event.context.oauth` in its handler, or remove `public`.',
   'mcp.INVALID_OAUTH':
     'Pass `oauth` options with `resource` and at least one `issuer`, or a provider adapter (`betterAuth`, `clerk`, `okta`, `workos`). Keep `verify`, `serviceTokens` and `apiKeys` in the server index, not in module options.',
   'mcp.OAUTH_RESOURCE_MISMATCH':

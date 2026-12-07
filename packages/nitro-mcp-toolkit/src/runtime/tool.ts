@@ -10,7 +10,7 @@ import {
   toolResult,
 } from './results.ts'
 import { describeIssues, resolveSchema, validate } from './schema.ts'
-import { requireScopes } from './scopes.ts'
+import { requireScopes, signInResult } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
 import type {
@@ -62,6 +62,12 @@ interface McpToolMetadata {
    * ```
    */
   scopes?: string[]
+  /**
+   * Callable without a token on an endpoint with `anonymous: true`. Every other
+   * tool there asks the caller to sign in. Cannot be combined with `scopes`:
+   * read `event.context.oauth` in the handler to do more for a signed-in caller.
+   */
+  public?: boolean
   _meta?: Record<string, unknown>
   annotations?: ToolAnnotations
   icons?: Icon[]
@@ -183,8 +189,19 @@ export function defineMcpTool(
     | McpToolDefinition<Schema, Schema | undefined>
     | McpToolDefinitionWithoutInput<Schema | undefined>,
 ): McpTool {
-  const { name, title, description, group, tags, scopes, _meta, annotations, icons, outputSchema } =
-    definition
+  const {
+    name,
+    title,
+    description,
+    group,
+    tags,
+    scopes,
+    public: isPublic,
+    _meta,
+    annotations,
+    icons,
+    outputSchema,
+  } = definition
   const hasOutputSchema = outputSchema !== undefined
 
   return {
@@ -195,6 +212,7 @@ export function defineMcpTool(
     group,
     tags,
     scopes,
+    ...(isPublic ? { public: true } : {}),
     _meta,
     [definitionSchemas]: { inputSchema: definition.inputSchema, outputSchema },
     [buildDefinition](identity, into, notify) {
@@ -209,6 +227,8 @@ export function defineMcpTool(
       }
 
       const run = async (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) => {
+        const signIn = signInResult(event, isPublic, scopes, identity.name)
+        if (signIn) return signIn
         return settle(
           async () => {
             requireScopes(event, scopes, 'tool', identity.name)

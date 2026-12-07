@@ -91,7 +91,7 @@ export function authChallenge(auth: McpEngineAuthOptions | undefined): string {
  * @internal
  */
 export function createGate(
-  spec: Pick<McpEngineSpec, 'origin' | 'auth'>,
+  spec: Pick<McpEngineSpec, 'origin' | 'auth' | 'anonymous'>,
 ): (event: H3Event) => Promise<Response | undefined> {
   const origin = spec.origin && {
     allow: new Set(
@@ -151,7 +151,7 @@ export function createGate(
       }
     }
 
-    if (!auth) return undefined
+    if (!auth || spec.anonymous?.(event)) return undefined
     const presented = credentials(event)
     if (presented && isValidToken(presented.token)) {
       if (tokens?.some((token) => constantTimeEqual(token, presented.token))) return undefined

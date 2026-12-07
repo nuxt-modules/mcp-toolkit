@@ -62,6 +62,23 @@ The endpoint advertises the union of its definitions' `scopes` in metadata and t
 
 Scoped definitions still appear in the authenticated catalog. Protect an endpoint separately when its metadata is sensitive. Authentication and authorization run for the current request; application queries must also enforce ownership and tenant boundaries.
 
+## Serve public definitions next to OAuth
+
+`anonymous: true` next to `oauth` serves requests that carry no credential. They list everything and call only definitions with `public: true`; `authorize` does not run for them and `event.context.oauth` is `undefined`. A presented but refused token, or any other `Authorization` header, still answers `401`.
+
+```ts [server/mcp/index.ts]
+export default defineMcpServer({ oauth: betterAuth(), anonymous: true })
+```
+
+```ts [server/mcp/tools/search-docs.ts]
+export default defineMcpTool({ public: true, description: 'Search public docs', handler: () => search() })
+```
+
+- A private tool called without a token, or without its scopes, returns an `isError` result with `_meta["mcp/www_authenticate"]` (`error="insufficient_scope"`, `resource_metadata`, `scope`) instead of running. That plus `_meta.securitySchemes` on every tool is what makes ChatGPT (OpenAI Apps SDK) offer sign-in.
+- A private resource or prompt answers `401` with the challenge (`-32001`, `mcp.SIGN_IN_REQUIRED`). A private template's `list` entries are left out of an anonymous `resources/list`.
+- `public` with `scopes`, `public` without `anonymous`, and `anonymous` without `oauth` are configuration errors.
+- Clients that start sign-in only from an HTTP `401` (Claude, VS Code) never get one on this endpoint; give them a separate endpoint without `anonymous` when they need private tools.
+
 ## Configure OAuth per endpoint
 
 Each server's `index.ts` configures its own OAuth. With `admin: { dir: 'mcp-admin' }` in `mcp.servers`:

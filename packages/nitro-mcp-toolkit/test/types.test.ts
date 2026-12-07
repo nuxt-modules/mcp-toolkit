@@ -185,6 +185,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'oauth'
     | 'authorize'
     | 'onRefused'
+    | 'anonymous'
     | 'tools'
     | 'resources'
     | 'prompts'
@@ -202,7 +203,16 @@ it('lists the handler options the toolkit owns', () => {
 // A definition is data: how the engine registers it is not reachable by name.
 it('keeps engine registration off the definition shape', () => {
   expectTypeOf<Extract<keyof McpTool, string>>().toEqualTypeOf<
-    'kind' | 'name' | 'title' | 'description' | 'group' | 'tags' | 'scopes' | '_meta' | 'source'
+    | 'kind'
+    | 'name'
+    | 'title'
+    | 'description'
+    | 'group'
+    | 'tags'
+    | 'scopes'
+    | 'public'
+    | '_meta'
+    | 'source'
   >()
 })
 
