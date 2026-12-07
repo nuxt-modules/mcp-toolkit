@@ -53,7 +53,8 @@ export default defineNuxtModule<ModuleOptions>({
     const { enabled: _enabled, autoImports, servers, inspector: _inspector, ...defaults } = options
     const layers = getLayerDirectories()
     const baseRoute = defaults.route ?? '/mcp'
-    const configured = new Map(Object.entries(servers ?? { default: {} }))
+    // Without `servers`, top-level `install` is set on the single default server itself, not inherited.
+    const configured = new Map(Object.entries(servers ?? { default: { install: defaults.install } }))
     const instances: (ReturnType<typeof mcp> | ReturnType<typeof mcp3>)[] = []
     const createModule = nitroVersion === 2 ? mcp : mcp3
     if (autoImports) setupAutoImports(resolver)
