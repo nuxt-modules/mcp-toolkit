@@ -9,7 +9,14 @@ type FixtureConfig = NuxtConfig & {
 
 const config: FixtureConfig = {
   modules: [MyModule, 'nuxt-llms'],
-  mcp: { install: true },
+  mcp: {
+    install: true,
+    servers: {
+      default: {},
+      admin: { discovery: false },
+      internal: { discovery: false, llms: true, install: true },
+    },
+  },
   llms: {
     domain: 'https://fixture.test',
     title: 'Fixture',

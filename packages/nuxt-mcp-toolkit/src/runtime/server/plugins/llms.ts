@@ -36,7 +36,7 @@ export default defineNitroPlugin((nitroApp) => {
   nitroApp.hooks.hook('llms:generate', async (_event, options) => {
     if (options.sections.some(section => section.title === SECTION_TITLE)) return
 
-    const mounted = await Promise.all(servers.map(async ({ route, load }) => ({ route, server: await load() })))
+    const mounted = await Promise.all(servers.filter(server => server.llms).map(async ({ route, load }) => ({ route, server: await load() })))
     options.sections.push(buildMcpLlmsSection(options, mounted))
   })
 })

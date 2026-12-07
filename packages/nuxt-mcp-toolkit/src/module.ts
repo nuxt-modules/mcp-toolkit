@@ -11,7 +11,21 @@ export type McpHeaderValue = string | string[] | null | undefined
 export interface McpInspectorConfig { headers?: Record<string, McpHeaderValue> }
 
 /** OAuth is configured in each server's `index.ts`, where adapters and runtime callbacks work. */
-export type McpServerModuleOptions = Omit<McpModuleOptions, 'oauth'>
+export interface McpServerModuleOptions extends Omit<McpModuleOptions, 'oauth'> {
+  /**
+   * List this server in the `MCP Server` section of `/llms.txt`.
+   *
+   * @default the top-level `llms`, or `false` when `discovery` is `false`
+   */
+  llms?: boolean
+  /**
+   * Serve `<route>/deeplink` and `<route>/badge.svg`, so a link or README
+   * badge can add this server to Cursor or VS Code.
+   *
+   * @default the top-level `install`, or `false` when `discovery` is `false`
+   */
+  install?: boolean
+}
 
 export interface ModuleOptions extends McpServerModuleOptions {
   enabled?: boolean
@@ -19,14 +33,6 @@ export interface ModuleOptions extends McpServerModuleOptions {
   /** Named endpoints. Directories are relative to each Nuxt layer's server directory. */
   servers?: Record<string, McpServerModuleOptions>
   inspector?: McpInspectorConfig
-  llms?: boolean
-  /**
-   * Serve `<route>/deeplink` and `<route>/badge.svg` for every server, so a
-   * link or README badge can add it to Cursor or VS Code.
-   *
-   * @default false
-   */
-  install?: boolean
 }
 
 export default defineNuxtModule<ModuleOptions>({
@@ -44,7 +50,7 @@ export default defineNuxtModule<ModuleOptions>({
     const badge = resolver.resolve('runtime/server/mcp/badge-image')
     const llmsPlugin = resolver.resolve('runtime/server/plugins/llms')
     const advertised = [deeplink, badge, llmsPlugin]
-    const { enabled: _enabled, autoImports, servers, inspector: _inspector, llms, install, ...defaults } = options
+    const { enabled: _enabled, autoImports, servers, inspector: _inspector, ...defaults } = options
     const layers = getLayerDirectories()
     const baseRoute = defaults.route ?? '/mcp'
     const configured = new Map(Object.entries(servers ?? { default: {} }))
@@ -52,20 +58,24 @@ export default defineNuxtModule<ModuleOptions>({
     const createModule = nitroVersion === 2 ? mcp : mcp3
     if (autoImports) setupAutoImports(resolver)
 
-    const mounted: { key: string, route: string, handlerId: string }[] = []
+    const mounted: { key: string, route: string, handlerId: string, llms: boolean }[] = []
     addServerTemplate({
       filename: '#nuxt-mcp-toolkit/config.mjs',
       getContents: () => {
         // Lazy, so reading metadata never loads an endpoint before a request needs it.
-        const entries = mounted.map(({ key, route, handlerId }) =>
-          `  { key: ${JSON.stringify(key)}, route: ${JSON.stringify(route)}, load: () => import(${JSON.stringify(handlerId)}).then(m => m.default.server) },`)
+        const entries = mounted.map(({ key, route, handlerId, llms }) =>
+          `  { key: ${JSON.stringify(key)}, route: ${JSON.stringify(route)}, llms: ${llms}, load: () => import(${JSON.stringify(handlerId)}).then(m => m.default.server) },`)
         return `export default [\n${entries.join('\n')}\n]\n`
       },
     })
 
     nuxt.hook('modules:done', () => {
       for (const [key, server] of configured) {
-        const { dir = key === 'default' ? 'mcp' : `mcp-${key}`, ...config } = { ...defaults, ...server }
+        const { dir = key === 'default' ? 'mcp' : `mcp-${key}`, llms: _llms, install: _install, ...config } = { ...defaults, ...server }
+        // An explicit `discovery: false` keeps the route out of every advertisement, not only the AI Catalog.
+        const advertise = config.discovery !== false
+        const llms = server.llms ?? (advertise && defaults.llms !== false)
+        const install = server.install ?? (advertise && defaults.install === true)
         if ('oauth' in config) {
           throw new Error(`[@nuxtjs/mcp-toolkit] \`oauth\` is no longer a module option (server \`${key}\`). Move it to that server's \`index.ts\`: \`export default defineMcpServer({ oauth })\`. See https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth`)
         }
@@ -80,13 +90,14 @@ export default defineNuxtModule<ModuleOptions>({
           dir: [...new Set(dirs.flatMap(root => layers.map(layer => resolvePath(layer.server, root))))],
         })
         instances.push(instance)
-        mounted.push({ key, route, handlerId: instance.handlerId })
+        mounted.push({ key, route, handlerId: instance.handlerId, llms })
         // Registered only when asked for, so an app without them bundles neither.
         if (install) {
           addServerHandler({ route: `${route}/deeplink`, handler: deeplink })
           addServerHandler({ route: `${route}/badge.svg`, handler: badge })
         }
       }
+      if (mounted.some(server => server.llms) && hasNuxtModule('nuxt-llms')) addServerPlugin(llmsPlugin)
     })
 
     // Nitro writes these names beside its own types, where Nuxt's tsconfigs never look. The app
@@ -114,7 +125,6 @@ ${instances.map(instance => `  export const ${instance.exportName}: McpHandler`)
       references.push({ path: hooks }, { path: virtual })
     })
 
-    if (llms && hasNuxtModule('nuxt-llms')) addServerPlugin(llmsPlugin)
     // Static presets and `nuxt generate` resolve this in Nitro. The Nitro module then
     // skips the endpoints, so nothing may advertise them.
     nuxt.hook('nitro:init', (nitro) => {
