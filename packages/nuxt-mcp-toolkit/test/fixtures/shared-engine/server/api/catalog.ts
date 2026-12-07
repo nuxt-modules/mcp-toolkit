@@ -1,4 +1,4 @@
 import { defineEventHandler } from 'nuxt/server'
-import { mcp } from 'nitro-mcp-toolkit/servers'
+import { mcp } from '@nuxtjs/mcp-toolkit/servers'
 
 export default defineEventHandler(() => mcp.definitions)

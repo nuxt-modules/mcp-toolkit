@@ -148,7 +148,7 @@ This mounts `/mcp` and `/mcp/admin`. Each server scans its own directories. `dir
 
 Use `oauth` for JWT resource-server verification, and `scopes` on definitions for operation-level checks. Scopes gate invocation while static metadata remains listed. Put sensitive catalogs on separately authenticated endpoints. Clients can request a tool subset through `X-MCP-Tools`.
 
-Import generated servers from `nitro-mcp-toolkit/servers` to read `handler.definitions` or send notifications. Manually compose routes with the Nuxt `createMcpHandler` helper when custom route wiring is needed.
+Import generated servers from `@nuxtjs/mcp-toolkit/servers` to read `handler.definitions` or send notifications. Manually compose routes with the Nuxt `createMcpHandler` helper when custom route wiring is needed.
 
 Put endpoint metadata, instructions and runtime authentication beside its definitions:
 

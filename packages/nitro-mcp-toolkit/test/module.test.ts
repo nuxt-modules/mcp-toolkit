@@ -5,6 +5,7 @@ import { createNitro } from 'nitro/builder'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import mcp from '../src/module/index.ts'
 import { resolveModuleOptions, resolveOAuthOptions } from '../src/module/options.ts'
+import { assertEvlogSupported } from '../src/module/shared.ts'
 import { clerk } from '../src/runtime/oauth/clerk.ts'
 import { fixtureDir, modules } from './helpers/discovery-fixture.ts'
 import type { Nitro } from 'nitro/types'
@@ -893,5 +894,22 @@ describe('watching for definitions in development', () => {
     await new Promise((resolve) => setTimeout(resolve, 300))
 
     expect(reloads).toBe(before)
+  })
+})
+
+describe('the evlog version check', () => {
+  it.each(['2.38.0', '2.39.0', '3.0.0-beta.5', '10.0.0'])('accepts evlog %s', (version) => {
+    expect(() => assertEvlogSupported('/mcp', version)).not.toThrow()
+  })
+
+  it.each([
+    ['2.37.1', 'but evlog 2.37.1 is installed.'],
+    ['2.4.0', 'but evlog 2.4.0 is installed.'],
+    ['1.99.0', 'but evlog 1.99.0 is installed.'],
+    [undefined, 'but evlog is not installed.'],
+  ])('refuses evlog %s with the fix', (version, found) => {
+    expect(() => assertEvlogSupported('/admin/mcp', version)).toThrow(
+      `[nitro-mcp-toolkit] /admin/mcp puts MCP fields on evlog's wide event, which needs evlog 2.38.0 or later, ${found}`,
+    )
   })
 })

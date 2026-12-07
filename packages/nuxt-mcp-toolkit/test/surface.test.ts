@@ -14,8 +14,8 @@ type Manifest = {
 const read = async (path: string): Promise<Manifest> =>
   JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'))
 
-// Build-time entries: Nuxt installs the modules itself, and `servers` is a Nitro virtual.
-const NITRO_ONLY = ['./package.json', './module', './module/nitro2', './servers']
+// Build-time entries: Nuxt installs the modules itself.
+const NITRO_ONLY = ['./package.json', './module', './module/nitro2']
 // Subpaths whose Nuxt mirror sets a Nuxt default; they still re-export the Nitro subpath.
 const WRAPPED = ['./oauth/accounts']
 

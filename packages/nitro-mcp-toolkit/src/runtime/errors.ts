@@ -150,6 +150,8 @@ export const mcpConfigErrorCatalog = {
   'mcp.NO_MCP_REQUEST':
     'Call definitions through the handler `createMcpHandler` returns, or through `createMcpTestClient` in tests.',
   'mcp.INVALID_ENGINE': "Set `engine` to `'h3-mcp'` (the default) or `'sdk'`.",
+  'mcp.UNSUPPORTED_EVLOG':
+    'Install `evlog` 2.38.0 or later, or set `evlog: false` on the endpoint to turn the evlog observer off.',
   'mcp.UNSUPPORTED_BY_ENGINE':
     'Remove the option, or serve the endpoint with an engine that supports it. The engines page lists what each engine supports.',
   'mcp.INVALID_SCHEMA':

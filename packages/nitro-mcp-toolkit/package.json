@@ -117,7 +117,6 @@
     "bench:consumer": "node benchmarks/consumer.ts"
   },
   "dependencies": {
-    "@opentelemetry/api": ">=1.9.0 <1.10.0",
     "@opentelemetry/api-logs": "^0.223.0",
     "@opentelemetry/instrumentation": "^0.223.2",
     "@opentelemetry/resources": "^2.12.1",
@@ -135,6 +134,7 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
+    "@opentelemetry/api": "^1.9.0",
     "@opentelemetry/context-async-hooks": "^2.12.1",
     "@opentelemetry/core": "^2.12.1",
     "@sentry/core": "11.20.0",
@@ -157,6 +157,7 @@
   "peerDependencies": {
     "@modelcontextprotocol/client": "^2.0.0",
     "@modelcontextprotocol/server": "^2.4.0",
+    "@opentelemetry/api": "^1.9.0",
     "evlog": ">=2.38.0",
     "nitro": "3.0.260610-beta || ^3.0.261103-rc || ^3.0.0",
     "nitropack": "^2.13.4"
@@ -168,13 +169,16 @@
     "@modelcontextprotocol/server": {
       "optional": true
     },
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "evlog": {
+      "optional": true
+    },
     "nitro": {
       "optional": true
     },
     "nitropack": {
-      "optional": true
-    },
-    "evlog": {
       "optional": true
     }
   },

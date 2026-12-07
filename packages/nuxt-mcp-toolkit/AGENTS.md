@@ -27,6 +27,8 @@ Configure Nuxt endpoints with `mcp.servers`, keyed by logical name. `default` us
 
 Code Mode, ambient session/logger/elicitation wrappers, SDK escape hatches, global registry-query helpers, per-definition result caching, and the old provider runtime are removed. Use explicit events, application services, and engine continuation helpers. Built-in MCP Apps remain excluded from the beta.
 
+Apps import generated servers from `@nuxtjs/mcp-toolkit/servers`, the `export *` mirror of the Nitro virtual, because the app cannot resolve `nitro-mcp-toolkit` under strict pnpm. The module types it in `types/mcp-toolkit-servers.d.ts`; keep that apart from `types/mcp-servers.d.ts`, which the Nitro module writes to the same directory for `nitro-mcp-toolkit/servers`.
+
 The Nuxt integration builds the Nitro toolkit before generating types. Its public H3 types import `h3/generic` so Nuxt’s H3 v1 alias cannot change the MCP callback’s web request type. The composed-route adapter preserves the host context by reference and relays disconnects; do not replace it with a context copy.
 
 Input helpers publish `h3/generic` event signatures, including signed-state codecs. The test client requires only a request-to-response fetch function, independently of host context types.
