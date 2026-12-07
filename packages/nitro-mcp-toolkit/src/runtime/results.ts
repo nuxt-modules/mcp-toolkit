@@ -15,7 +15,8 @@ export function toolResult(result: CallToolResult): McpToolResult {
   return { [TOOL_RESULT]: true, result }
 }
 
-function isExplicitResult(value: unknown): value is McpToolResult {
+/** @internal */
+export function isExplicitResult(value: unknown): value is McpToolResult {
   return (
     typeof value === 'object' &&
     value !== null &&

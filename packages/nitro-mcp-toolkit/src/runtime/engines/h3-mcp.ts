@@ -97,12 +97,6 @@ function isLegacy(event: H3Event): boolean {
   return event.context.mcp?.era === 'legacy'
 }
 
-function nonObjectRoot(tool: McpCatalogTool): Record<string, unknown> | undefined {
-  if (!tool.outputSchema) return undefined
-  const natural = jsonSchema(tool.outputSchema, 'output')
-  return natural.type === 'object' ? undefined : natural
-}
-
 function legacyEnvelope({ $schema, $defs, ...natural }: Record<string, unknown>) {
   return {
     ...($schema !== undefined ? { $schema } : {}),
@@ -114,23 +108,30 @@ function legacyEnvelope({ $schema, $defs, ...natural }: Record<string, unknown>)
   }
 }
 
-/** The advertised schema for one request, read once h3-mcp has settled its era. */
-function eraOutputSchema(natural: Record<string, unknown>, event: H3Event): StandardJSONSchemaV1 {
-  const envelope = legacyEnvelope(natural)
+// Advertised without a validator: `checkOutput` already validated the result,
+// and h3-mcp would check the schema's parsed output against its input type.
+function advertisedOnly(
+  natural: Record<string, unknown>,
+  output: () => Record<string, unknown> = () => natural,
+): StandardJSONSchemaV1 {
   return {
     '~standard': {
       version: 1,
       vendor: 'nitro-mcp-toolkit',
-      jsonSchema: {
-        input: () => natural,
-        output: () => (isLegacy(event) ? envelope : natural),
-      },
+      jsonSchema: { input: () => natural, output },
     },
   }
 }
 
+/** The advertised schema for one request, read once h3-mcp has settled its era. */
+function eraOutputSchema(natural: Record<string, unknown>, event: H3Event): StandardJSONSchemaV1 {
+  const envelope = legacyEnvelope(natural)
+  return advertisedOnly(natural, () => (isLegacy(event) ? envelope : natural))
+}
+
 function toEngineTool(
   { call: run, inputSchema, ...tool }: McpCatalogTool,
+  natural: Record<string, unknown> | undefined,
   wrapsSchema: boolean,
 ): EngineTool {
   const call = relay(async (args: unknown, event: H3Event) => {
@@ -141,20 +142,26 @@ function toEngineTool(
     if (value === undefined || (isObject && !wrapsSchema)) return result
     return { ...result, structuredContent: { result: value } }
   })
+  const outputSchema = natural ? { outputSchema: advertisedOnly(natural) } : {}
   return inputSchema
-    ? { ...tool, inputSchema, handler: (args: unknown, event: H3Event) => call(args, event) }
-    : { ...tool, handler: (event: H3Event) => call(undefined, event) }
+    ? {
+        ...tool,
+        ...outputSchema,
+        inputSchema,
+        handler: (args: unknown, event: H3Event) => call(args, event),
+      }
+    : { ...tool, ...outputSchema, handler: (event: H3Event) => call(undefined, event) }
 }
 
 function toEngine(catalog: McpCatalog) {
   const byEntry = new Map<McpCatalogTool, EngineTool>()
   const perEra = new Map<EngineTool, (event: H3Event) => EngineTool>()
   for (const tool of catalog.tools) {
-    const natural = nonObjectRoot(tool)
-    const engineTool = toEngineTool(tool, natural !== undefined)
+    const natural = tool.outputSchema && jsonSchema(tool.outputSchema, 'output')
+    const wrapsSchema = natural !== undefined && natural.type !== 'object'
+    const engineTool = toEngineTool(tool, natural, wrapsSchema)
     byEntry.set(tool, engineTool)
-    // The engine validates against the toolkit's own schema; `checkOutput` already ran it.
-    if (natural)
+    if (natural && wrapsSchema)
       perEra.set(engineTool, (event) => ({
         ...engineTool,
         outputSchema: eraOutputSchema(natural, event),

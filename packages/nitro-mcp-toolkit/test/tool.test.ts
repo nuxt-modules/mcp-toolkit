@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { createMcpHandler, defineMcpObserver, defineMcpTool } from '../src/runtime/index.ts'
+import {
+  createMcpHandler,
+  defineMcpObserver,
+  defineMcpTool,
+  toolResult,
+} from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 import type { CallToolResult } from '../src/runtime/index.ts'
 
@@ -243,6 +248,50 @@ describe('defineMcpTool', () => {
     const result = await client.callTool({ name: 'bmi', arguments: { weightKg: 70, heightM: 2 } })
     expect(result.structuredContent).toEqual({ bmi: 17.5 })
     expect(result.content).toEqual([{ type: 'text', text: '{"bmi":17.5}' }])
+  })
+
+  it('sends the value its output schema parsed, with defaults and pipes applied', async () => {
+    await using client = await createMcpTestClient(
+      serve(
+        defineMcpTool({
+          name: 'profile',
+          outputSchema: z.object({
+            name: z.string(),
+            tags: z.array(z.string()).default([]),
+            age: z.string().pipe(z.coerce.number()),
+          }),
+          handler: () => ({ name: 'Ada', age: '36' }),
+        }),
+      ),
+    )
+
+    const result = await client.callTool({ name: 'profile' })
+    expect(result.structuredContent).toEqual({ name: 'Ada', tags: [], age: 36 })
+    expect(result.content).toEqual([{ type: 'text', text: '{"name":"Ada","tags":[],"age":36}' }])
+  })
+
+  it('sends the parsed value of an explicit result, keeping its own content', async () => {
+    await using client = await createMcpTestClient(
+      serve(
+        defineMcpTool({
+          name: 'explicit',
+          outputSchema: z.object({ tags: z.array(z.string()).default([]) }),
+          handler: () =>
+            toolResult({ content: [{ type: 'text', text: 'none' }], structuredContent: {} }),
+        }),
+        defineMcpTool({
+          name: 'bare',
+          outputSchema: z.object({ tags: z.array(z.string()).default([]) }),
+          handler: () => toolResult({ content: [], structuredContent: {} }),
+        }),
+      ),
+    )
+
+    const explicit = await client.callTool({ name: 'explicit' })
+    expect(explicit.structuredContent).toEqual({ tags: [] })
+    expect(explicit.content).toEqual([{ type: 'text', text: 'none' }])
+    const bare = await client.callTool({ name: 'bare' })
+    expect(bare.content).toEqual([{ type: 'text', text: '{"tags":[]}' }])
   })
 
   // An output schema is a promise about the return shape, so it must win over
