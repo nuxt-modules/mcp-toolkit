@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { defineNuxtModule, loadNuxt } from '@nuxt/kit'
+import { join } from 'pathe'
 import { describe, expect, it } from 'vitest'
 import Mcp from '../src/module'
 import type { NuxtConfig } from '@nuxt/schema'
@@ -20,11 +21,15 @@ async function load(overrides: NuxtConfig) {
 }
 
 /** Stands in for nuxt-agent-discovery, which sets this runtime config when `mcpServerCard` is on. */
-function agentDiscovery(version: string, mcpServerCard: boolean) {
+function agentDiscovery(version: string, mcpServerCard: boolean, definitionsFile?: string) {
   return defineNuxtModule({
     meta: { name: 'nuxt-agent-discovery', version },
     setup(_, nuxt) {
       if (mcpServerCard) nuxt.options.runtimeConfig.agentDiscoveryMcp = { name: 'site' }
+      if (definitionsFile) {
+        nuxt.options.nitro.alias ||= {}
+        nuxt.options.nitro.alias['#agent-discovery/mcp'] = definitionsFile
+      }
     },
   })
 }
@@ -92,15 +97,43 @@ describe('module options', () => {
 })
 
 describe('nuxt-agent-discovery', () => {
-  it.each(['0.8.3', '0.9.0'])('refuses %s with mcpServerCard, before the bundler fails', async (version) => {
+  it.each(['0.8.3', '0.9.0', '0.9.1'])('refuses %s with mcpServerCard, before the bundler fails', async (version) => {
     await expect(load({ modules: [Mcp, agentDiscovery(version, true)] }))
       .rejects.toThrow(`nuxt-agent-discovery ${version} builds its MCP Server Card from \`listMcpDefinitions\`, which @nuxtjs/mcp-toolkit 1.x removed. Set \`agentDiscovery: { discovery: { mcpServerCard: false } }\``)
   })
 
   it.each([
     ['0.9.0 without mcpServerCard', agentDiscovery('0.9.0', false)],
-    ['0.9.1 with mcpServerCard', agentDiscovery('0.9.1', true)],
+    ['0.9.1 without mcpServerCard', agentDiscovery('0.9.1', false)],
+    ['0.10.0-beta.1 with mcpServerCard', agentDiscovery('0.10.0-beta.1', true)],
+    ['0.10.0 with mcpServerCard', agentDiscovery('0.10.0', true)],
   ])('accepts %s', async (_, module) => {
     await expect(load({ modules: [Mcp, module] })).resolves.toBeDefined()
+  })
+
+  it('refuses a newer release whose #agent-discovery/mcp alias still re-exports listMcpDefinitions', async () => {
+    const dir = await mkdtemp(fileURLToPath(new URL('./fixtures/.agent-discovery-', import.meta.url)))
+    try {
+      const definitions = join(dir, 'definitions.mjs')
+      await writeFile(definitions, `export { listMcpDefinitions } from '@nuxtjs/mcp-toolkit/server'\n`)
+      await expect(load({ modules: [Mcp, agentDiscovery('0.10.0', true, join(dir, 'definitions'))] }))
+        .rejects.toThrow('nuxt-agent-discovery 0.10.0 builds its MCP Server Card from `listMcpDefinitions`')
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts a 0.9.x release whose #agent-discovery/mcp alias no longer imports listMcpDefinitions', async () => {
+    const dir = await mkdtemp(fileURLToPath(new URL('./fixtures/.agent-discovery-', import.meta.url)))
+    try {
+      const definitions = join(dir, 'definitions.mjs')
+      await writeFile(definitions, `export { mcp } from '@nuxtjs/mcp-toolkit/servers'\n`)
+      await expect(load({ modules: [Mcp, agentDiscovery('0.9.2', true, join(dir, 'definitions'))] }))
+        .resolves.toBeDefined()
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

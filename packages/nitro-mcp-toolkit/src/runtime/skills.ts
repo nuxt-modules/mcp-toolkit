@@ -114,16 +114,16 @@ function uriOf(parts: readonly string[]): string {
 }
 
 /**
- * The YAML frontmatter of a `SKILL.md`, as JSON. Parsed with the JSON schema,
- * so a value such as `2026-01-01` stays the string it is in the file.
+ * The YAML frontmatter of a `SKILL.md`, as JSON. Parsed with YAML 1.2's core
+ * schema, so a value such as `2026-01-01` stays the string it is in the file.
  *
  * @internal Shared with the build.
  */
 export async function parseSkillFrontmatter(markdown: string): Promise<unknown> {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)
   if (!match) return undefined
-  const { parseYaml } = await import('comark/utils/yaml')
-  return parseYaml(match[1]!)
+  const { parse } = await import('yaml')
+  return parse(match[1]!)
 }
 
 /**

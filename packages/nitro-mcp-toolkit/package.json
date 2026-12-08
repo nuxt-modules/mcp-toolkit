@@ -124,12 +124,12 @@
     "@opentelemetry/sdk-metrics": "^2.12.1",
     "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@vercel/otel": "^2.3.0",
-    "comark": "^0.10.0",
     "h3": "^2.0.8",
     "h3-mcp": "0.2.0",
     "jose": "^6.2.14",
     "pathe": "^2.0.3",
-    "tinyglobby": "^0.2.17"
+    "tinyglobby": "^0.2.17",
+    "yaml": "^2.8.0"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",

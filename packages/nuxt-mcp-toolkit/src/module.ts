@@ -1,3 +1,5 @@
+import { existsSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { addServerHandler, addServerPlugin, addServerTemplate, addTypeTemplate, createResolver, defineNuxtModule, getLayerDirectories, getNitroVersion, getNuxtModuleVersion, hasNuxtModule, hasNuxtModuleCompatibility, resolveAlias, resolveServerVariant } from '@nuxt/kit'
 import mcp from 'nitro-mcp-toolkit/module/nitro2'
 import mcp3 from 'nitro-mcp-toolkit/module'
@@ -5,6 +7,16 @@ import { resolve as resolvePath } from 'pathe'
 import { setupAutoImports } from './setup/auto-imports'
 import type { McpModuleOptions } from 'nitro-mcp-toolkit/module/nitro2'
 import { name, version } from '../package.json'
+
+const LIST_MCP_DEFINITIONS = /\b(?:import|export)\s*\{[^}]*\blistMcpDefinitions\b[^}]*\}\s*from\s*['"]@nuxtjs\/mcp-toolkit\/server['"]/
+
+async function importsListMcpDefinitions(alias: string | undefined): Promise<boolean | undefined> {
+  if (!alias) return undefined
+  const file = [alias, `${alias}.mjs`, `${alias}.js`, `${alias}.ts`, `${alias}.mts`]
+    .find(path => existsSync(path) && statSync(path).isFile())
+  if (!file) return undefined
+  return LIST_MCP_DEFINITIONS.test(await readFile(file, 'utf8'))
+}
 
 export const { resolve } = createResolver(import.meta.url)
 export type McpHeaderValue = string | string[] | null | undefined
@@ -103,11 +115,17 @@ export default defineNuxtModule<ModuleOptions>({
     })
 
     // `runtimeConfig.agentDiscoveryMcp` is set when nuxt-agent-discovery's `mcpServerCard` is on.
-    // Up to 0.9.0 its card re-exports `listMcpDefinitions`, which 1.x removed, and the bundle fails.
+    // Releases before 1.x support re-export `listMcpDefinitions` through `#agent-discovery/mcp`,
+    // which 1.x removed, and the bundle fails.
     nuxt.hook('nitro:init', async (nitro) => {
       if (!nuxt.options.runtimeConfig.agentDiscoveryMcp || nitro.options.static) return
-      if (!await hasNuxtModuleCompatibility('nuxt-agent-discovery', '<=0.9.0')) return
-      throw new Error(`[@nuxtjs/mcp-toolkit] nuxt-agent-discovery ${await getNuxtModuleVersion('nuxt-agent-discovery')} builds its MCP Server Card from \`listMcpDefinitions\`, which @nuxtjs/mcp-toolkit 1.x removed. Set \`agentDiscovery: { discovery: { mcpServerCard: false } }\`, and set \`mcp: { discovery: true }\` to publish the toolkit's own Server Card at \`<route>/server-card\`, or upgrade nuxt-agent-discovery to a release that supports @nuxtjs/mcp-toolkit 1.x. See https://mcp-toolkit.nuxt.dev/1.x/servers/catalogs#let-agents-discover-your-servers`)
+      const alias = nitro.options.alias?.['#agent-discovery/mcp'] ?? nuxt.options.alias?.['#agent-discovery/mcp']
+      const incompatible = await importsListMcpDefinitions(alias)
+        ?? await hasNuxtModuleCompatibility('nuxt-agent-discovery', '<0.10.0-0')
+      if (!incompatible) return
+      const agentDiscoveryVersion = await getNuxtModuleVersion('nuxt-agent-discovery')
+      const label = agentDiscoveryVersion ? `nuxt-agent-discovery ${agentDiscoveryVersion}` : 'nuxt-agent-discovery'
+      throw new Error(`[@nuxtjs/mcp-toolkit] ${label} builds its MCP Server Card from \`listMcpDefinitions\`, which @nuxtjs/mcp-toolkit 1.x removed. Set \`agentDiscovery: { discovery: { mcpServerCard: false } }\`, and set \`mcp: { discovery: true }\` to publish the toolkit's own Server Card at \`<route>/server-card\`, or upgrade nuxt-agent-discovery to a release that supports @nuxtjs/mcp-toolkit 1.x. See https://mcp-toolkit.nuxt.dev/1.x/servers/catalogs#let-agents-discover-your-servers`)
     })
 
     // Typed on this package's own specifiers, which the app resolves under strict pnpm. Both
