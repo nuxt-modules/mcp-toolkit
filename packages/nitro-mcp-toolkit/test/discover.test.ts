@@ -203,7 +203,7 @@ describe('skills', () => {
 
   const skillMd = (name: string) => `---\nname: ${name}\ndescription: ${name} skill\n---\n`
 
-  it('gives each file to the deepest skill containing it, and the first root a skill path', async () => {
+  it('gives each file to the deepest skill containing it, and the first folder a skill path', async () => {
     const app = join(root, 'owners/app')
     const base = join(root, 'owners/base')
     await write(join(app, 'skills'), {
@@ -219,7 +219,7 @@ describe('skills', () => {
       'shared/SKILL.md': skillMd('shared'),
     })
 
-    const skills = await discoverSkills([app, base])
+    const skills = await discoverSkills([join(app, 'skills'), join(base, 'skills')])
     expect(skills.map(({ path, files }) => ({ path, files }))).toEqual([
       { path: 'outer', files: ['notes.md', 'SKILL.md'] },
       { path: 'outer/inner', files: ['notes.md', 'SKILL.md'] },
@@ -231,7 +231,7 @@ describe('skills', () => {
   it('fails the build on a skill that breaks the Agent Skills rules', async () => {
     const dir = join(root, 'invalid')
     await write(join(dir, 'skills'), { 'review/SKILL.md': skillMd('code-review') })
-    await expect(loadSkills(dir)).rejects.toThrow(
+    await expect(loadSkills([join(dir, 'skills')])).rejects.toThrow(
       'Skill "review" is invalid: `name` is "code-review", but must match the skill\'s directory',
     )
   })
@@ -240,7 +240,7 @@ describe('skills', () => {
     const dir = join(root, 'binary')
     await write(join(dir, 'skills'), { 'pack/SKILL.md': skillMd('pack') })
     await writeFile(join(dir, 'skills/pack/blob.bin'), new Uint8Array([0, 255, 1]))
-    const [skill] = await loadSkills(dir)
+    const [skill] = await loadSkills([join(dir, 'skills')])
     expect(skill!.files).toEqual({
       'SKILL.md': { text: skillMd('pack') },
       'blob.bin': { base64: 'AP8B' },

@@ -166,6 +166,18 @@ export interface McpModuleOptions extends Omit<McpServerOptions, 'auth'> {
    */
   dir?: string | readonly string[]
   /**
+   * More folders of Agent Skills to serve, relative to the Nitro root, such as
+   * a repository's own `skills/` or `.agents/skills/`. Each holds one
+   * directory per skill, like `<dir>/skills/`, which comes first.
+   *
+   * @experimental The skills extension may change in any release.
+   * @example
+   * ```ts
+   * mcp({ skills: ['skills', '.agents/skills'] })
+   * ```
+   */
+  skills?: string | readonly string[]
+  /**
    * Protect this endpoint as an OAuth 2.1 resource server: JWT verify against
    * a JWKS, RFC 9728 metadata mounted for you. Cannot be combined with `auth`.
    *
@@ -251,6 +263,7 @@ export interface ResolvedMcpModuleOptions {
   evlog?: McpModuleEvlogOptions | false
   route: string
   dir: string | readonly string[]
+  skills: readonly string[]
   server: McpServerOptions
   auth?: string
   oauth?: ResolvedMcpOAuthOptions
@@ -293,6 +306,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
   const {
     route = '/mcp',
     dir = 'server/mcp',
+    skills = [],
     auth,
     oauth,
     include,
@@ -326,6 +340,7 @@ export function resolveModuleOptions(options: McpModuleOptions = {}): ResolvedMc
     ...(feedback ? { feedback: feedback === true ? {} : feedback } : {}),
     route: normalizedRoute,
     dir,
+    skills: typeof skills === 'string' ? [skills] : skills,
     discovery,
     server: { ...server, ...(auth && typeof auth !== 'string' ? { auth } : {}) },
     ...(typeof auth === 'string' ? { auth } : {}),

@@ -26,12 +26,12 @@ function asText(bytes: Uint8Array): string | undefined {
 }
 
 /**
- * Read every skill under the endpoint's `skills/` directories and check it, so
- * a broken skill fails the build rather than a client's request.
+ * Read every skill in the endpoint's skill folders and check it, so a broken
+ * skill fails the build rather than a client's request.
  */
-export async function loadSkills(dir: string | readonly string[]): Promise<LoadedSkill[]> {
+export async function loadSkills(folders: readonly string[]): Promise<LoadedSkill[]> {
   return Promise.all(
-    (await discoverSkills(dir)).map(async (skill) => {
+    (await discoverSkills(folders)).map(async (skill) => {
       const fail = (problem: string) =>
         configError(
           'mcp.INVALID_SKILL',

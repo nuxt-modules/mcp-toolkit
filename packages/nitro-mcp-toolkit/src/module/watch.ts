@@ -45,14 +45,22 @@ function watchableRoot(dir: string): string {
  * — a moved folder reports only itself, and on Linux a recursive watch attaches
  * to a new subdirectory too late to report what was written into it.
  */
-function couldChangeServed(dir: string, path: string): boolean {
-  if (isUnder(join(dir, 'skills'), path)) return true
+function couldChangeServed(dir: string, path: string, scope: WatchScope): boolean {
+  if (isUnder(skillsOf(dir, scope), path)) return true
+  if (scope === 'skills') return false
 
   if (extname(path) && !DEFINITION_FILE_RE.test(path)) return false
 
   if (isExtensionsFile(dir, path) || isServerConfigFile(dir, path)) return true
 
   return DEFINITION_DIRS.some((definitionDir) => isUnder(join(dir, definitionDir), path))
+}
+
+/** A definitions root, or a skill folder named in module options. */
+type WatchScope = 'definitions' | 'skills'
+
+function skillsOf(dir: string, scope: WatchScope): string {
+  return scope === 'skills' ? dir : join(dir, 'skills')
 }
 
 /** Whether `path` is `scanned`, inside it, or a directory on the way to it. */
@@ -66,12 +74,14 @@ function isUnder(scanned: string, path: string): boolean {
  * What the generated modules would import, as one string to compare against.
  * Skill files are inlined rather than imported, so their edit times count too.
  */
-async function served(dir: string): Promise<string> {
+async function served(dir: string, scope: WatchScope): Promise<string> {
+  const definitionsOnly = <T>(scan: () => Promise<T[]>) =>
+    scope === 'skills' ? Promise.resolve([]) : scan()
   const [definitions, plugins, config, skills] = await Promise.all([
-    discoverDefinitions(dir),
-    discoverExtensions(dir),
-    discoverServerConfig(dir),
-    discoverSkills(dir),
+    definitionsOnly(() => discoverDefinitions(dir)),
+    definitionsOnly(() => discoverExtensions(dir)),
+    definitionsOnly(() => discoverServerConfig(dir)),
+    discoverSkills([skillsOf(dir, scope)]),
   ])
   const skillFiles = await Promise.all(
     skills.flatMap((skill) =>
@@ -106,6 +116,7 @@ export function watchDefinitions(
   nitro: McpNitro,
   dir: string,
   reload: McpNitroHost['reload'],
+  scope: WatchScope = 'definitions',
 ): void {
   const controller = new AbortController()
 
@@ -117,12 +128,12 @@ export function watchDefinitions(
   const startedEmpty = !existsSync(dir)
 
   void (async () => {
-    let generated = startedEmpty ? '' : await served(dir)
+    let generated = startedEmpty ? '' : await served(dir, scope)
 
     const reloadIfChanged = async (): Promise<void> => {
       await new Promise((settle) => setTimeout(settle, SETTLE_MS))
 
-      const current = await served(dir)
+      const current = await served(dir, scope)
 
       if (current === generated) return
 
@@ -160,8 +171,8 @@ export function watchDefinitions(
           if (
             inside &&
             changed &&
-            (value.eventType === 'rename' || isUnder(join(dir, 'skills'), changed)) &&
-            couldChangeServed(dir, changed)
+            (value.eventType === 'rename' || isUnder(skillsOf(dir, scope), changed)) &&
+            couldChangeServed(dir, changed, scope)
           ) {
             await reloadIfChanged()
           }

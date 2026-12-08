@@ -6,6 +6,7 @@ import {
   discoverExtensions,
   discoverServerConfig,
   discoverSkills,
+  skillFolders,
 } from './discover.ts'
 import type { DiscoveredDefinition } from './discover.ts'
 import type { McpModuleOptions } from './options.ts'
@@ -64,6 +65,7 @@ export function reportDefinitions(
   dir: readonly string[],
   include?: McpModuleOptions['include'],
   discovery = false,
+  skillsFolders: readonly string[] = skillFolders(dir),
 ): void {
   let reported: string | undefined
 
@@ -72,7 +74,7 @@ export function reportDefinitions(
       discoverDefinitions(dir, include),
       discoverExtensions(dir),
       discoverServerConfig(dir),
-      discoverSkills(dir),
+      discoverSkills(skillsFolders),
       Promise.all(
         dir.map(async (root) => (await nearMisses(root)).map((found) => ({ ...found, root }))),
       ).then((layers) => layers.flat()),

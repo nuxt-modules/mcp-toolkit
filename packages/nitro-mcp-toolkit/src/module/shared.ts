@@ -2,7 +2,12 @@ import { configError } from '../runtime/errors.ts'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'pathe'
-import { discoverDefinitions, discoverExtensions, discoverServerConfig } from './discover.ts'
+import {
+  discoverDefinitions,
+  discoverExtensions,
+  discoverServerConfig,
+  skillFolders,
+} from './discover.ts'
 import { resolveModuleOptions } from './options.ts'
 import { reportDefinitions } from './report.ts'
 import { serverNameFromPackage } from './naming.ts'
@@ -176,7 +181,7 @@ function readPackage(rootDir: string): { name?: unknown; version?: unknown } {
 
 export function createModule(options: McpModuleOptions, nitro2 = false) {
   const resolved = resolveModuleOptions(options)
-  const { route, dir, auth, oauth, include, engine, evlog, feedback, discovery } = resolved
+  const { route, dir, skills, auth, oauth, include, engine, evlog, feedback, discovery } = resolved
   const slug = slugify(route)
   // `retryCron` schedules the module's task; the handler never sees it.
   const webhook = resolved.server.eventsOptions?.webhook
@@ -229,10 +234,13 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         resolve(nitro.options.rootDir, root),
       )
 
+      const extraSkills = skills.map((folder) => resolve(nitro.options.rootDir, folder))
+      const skillsFolders = skillFolders(definitionsDir, extraSkills)
+
       nitro.options.virtual[registryId] = async () =>
         renderRegistry(
           await discoverDefinitions(definitionsDir, include),
-          await loadSkills(definitionsDir),
+          await loadSkills(skillsFolders),
         )
       // Async like the registry: an extensions file written after setup is picked
       // up by the rebuild the watcher triggers, rather than needing a restart.
@@ -344,10 +352,11 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
         )
       if (discovery) publishForDiscovery(nitro, route, slug, handlerId)
       if (server.tracing !== false) traceOnVercel(nitro)
-      reportDefinitions(nitro, route, definitionsDir, include, discovery)
+      reportDefinitions(nitro, route, definitionsDir, include, discovery, skillsFolders)
 
       if (nitro.options.dev) {
         for (const root of definitionsDir) watchDefinitions(nitro, root, host.reload)
+        for (const folder of extraSkills) watchDefinitions(nitro, folder, host.reload, 'skills')
       }
     },
   }
