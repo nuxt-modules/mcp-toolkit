@@ -1,5 +1,192 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.2
+
+### Minor Changes
+
+- [#542](https://github.com/nuxt-modules/mcp-toolkit/pull/542) [`7f1d76f`](https://github.com/nuxt-modules/mcp-toolkit/commit/7f1d76f16c3aa5c998d6a652ac9a144bbae9f187) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `betterAuth()` now defaults `issuer` to Better Auth's base path on the site origin, such as `https://example.com/api/auth`. That is the `iss` Better Auth's OAuth provider writes unless its JWT plugin sets `jwt.issuer`. The old default, the bare origin, advertised the wrong authorization server and refused every token. Apps that set `jwt.issuer` to the origin in Better Auth must now pass the same value:
+
+  ```ts
+  export default defineMcpServer({ oauth: betterAuth({ issuer: '/' }) })
+  ```
+
+  Generated server code imports `nitro-mcp-toolkit` by name. A Nuxt app installed with pnpm without hoisting only has the toolkit as an indirect dependency, so every route answered `500 Cannot find package 'nitro-mcp-toolkit'`. The modules now resolve it from their own install on Nitro 2 and Nitro 3.
+
+  A route file under `server/routes/.well-known/oauth-authorization-server/`, such as the path-inserted `api/auth.get.ts`, no longer turns off the toolkit's root `/.well-known/oauth-authorization-server` route. Only an `index` file there replaces it.
+
+  In development, the first request for the protected-resource metadata reads the issuer's authorization-server metadata once and warns when clients cannot find it, when it names another issuer, or when it offers refresh tokens without the `offline_access` scope.
+
+- [#560](https://github.com/nuxt-modules/mcp-toolkit/pull/560) [`a1f1673`](https://github.com/nuxt-modules/mcp-toolkit/commit/a1f167313ee3e530c776ac7f086eabfb8822933f) Thanks [@HugoRCD](https://github.com/HugoRCD)! - MCP Events webhook delivery now knows who each delivery is for, and subscriptions can live in the application's own table.
+
+  `match` receives the subscriber as a third argument, `{ id, principal, name, arguments }`, and a new `payload(occurrence, subscriber)` returns the `data` that subscriber receives, or `null` to skip the delivery. It runs for every delivery, including a replay, so access is checked again as the subscriber instead of only at subscribe time. Its result is checked against `payloadSchema`; a skipped delivery reaches observers with `outcome: 'skipped'`.
+
+  ```ts
+  export default defineMcpEvent({
+    name: 'ticket.updated',
+    inputSchema: z.object({ queue: z.string() }),
+    payloadSchema: z.object({ id: z.string(), title: z.string(), assignee: z.string().optional() }),
+    match: ({ queue }, occurrence) => occurrence.data.queue === queue,
+    payload: async (occurrence, { principal }) =>
+      (await canRead(principal, occurrence.data.id)) ? occurrence.data : null,
+  })
+  ```
+
+  `eventsOptions.webhook.subscriptions` takes a store with `get`, `list`, `save`, `update` and `remove`, so subscriptions become rows of the application's own table. `save` receives the subscribing request, to fill the application's own columns. `storage` then holds only pending retries and verified callback URLs. Without `subscriptions`, nothing changes: subscriptions stay in `storage` under the same keys.
+
+  Pending retries now reference their subscription by id, so deliveries already waiting for a retry when you upgrade are dropped.
+
+- [#540](https://github.com/nuxt-modules/mcp-toolkit/pull/540) [`c97f751`](https://github.com/nuxt-modules/mcp-toolkit/commit/c97f7512de1e1c5884be23b26aa7b0adc634e2ae) Thanks [@async](https://github.com/async)! - Add `accounts()` (`nitro-mcp-toolkit/oauth/accounts`, re-exported as `@nuxtjs/mcp-toolkit/oauth/accounts`) to sign MCP clients in with the app's own users.
+
+  The endpoint becomes a small OAuth 2.1 authorization server: RFC 8414 metadata, client ID metadata documents, dynamic registration, PKCE S256, a consent page per client, and access tokens bound to the endpoint's URL. It reads the signed-in user from the app's session and sends signed-out users to its login page, so any provider the app already signs in with, such as GitHub through `nuxt-auth-utils` or Better Auth, works here too. It keeps no storage: everything it issues is encrypted under a key that the Nuxt module derives from `appSecret` (`NUXT_APP_SECRET`), so it needs no new environment variable. With bare Nitro, pass `secret` or set `NITRO_MCP_OAUTH_SECRET`; `secret` may also be a function that returns it on first use. The scopes a client can receive are the ones definitions declare, and `authorize` applies to these tokens as to any other.
+
+  ```ts
+  import { defineMcpServer } from 'nitro-mcp-toolkit'
+  import { accounts } from 'nitro-mcp-toolkit/oauth/accounts'
+
+  // server/mcp/index.ts
+  export default defineMcpServer({
+    oauth: accounts({
+      login: '/login',
+   (event) => (await getUserSession(event)).user, // any session, with a `sub`
+      consent: '/oauth/consent', // optional: your own consent page
+    }),
+  })
+  ```
+
+  Without `consent`, the endpoint serves a plain built-in consent page. With it, the browser goes to the app's page, which reads an `McpConsentRequest` from `<route>/oauth/consent?request=<id>` and posts the decision back as a form. `mcp()` mounts the authorization server under the endpoint's route (`/mcp/oauth/*`), with its RFC 8414 document at `/.well-known/oauth-authorization-server/mcp`. Each endpoint is its own issuer, so tokens, codes and registered clients never carry over between endpoints. Clients whose metadata document declares `token_endpoint_auth_method: private_key_jwt`, such as agents connected through Vercel Connect, sign every token request with a key from their `jwks` or `jwks_uri`. A grant lasts 30 days from the client's last refresh. Consent is remembered per account, client and scope, so a client asking for more scopes sees the consent page again, and tokens carry only the scopes granted, never scope claims from the session. Pass `fetch` to fetch metadata documents and `jwks_uri` through a client that resolves and pins public addresses. `McpOAuth` gains an optional `routesHandler` for composed routes that mount it themselves.
+
+- [#561](https://github.com/nuxt-modules/mcp-toolkit/pull/561) [`98cd867`](https://github.com/nuxt-modules/mcp-toolkit/commit/98cd867032204ff30c2cdf156700a3ebb9de5668) Thanks [@HugoRCD](https://github.com/HugoRCD)! - An OAuth endpoint can serve some definitions without sign-in. Set `anonymous: true` next to `oauth`, and mark the tools, resources and prompts that work without an account with `public: true`:
+
+  ```ts
+  // server/mcp/index.ts
+  export default defineMcpServer({ oauth: betterAuth(), anonymous: true })
+
+  // server/mcp/tools/search-docs.ts
+  export default defineMcpTool({ public: true, handler: ({ query }) => searchDocs(query) })
+  ```
+
+  A request without any credential is then served instead of answered with `401`. It can list every definition and call the public ones, where `event.context.oauth` is `undefined` and `authorize` does not run. A presented token that fails verification still gets `401 invalid_token`, so a client with an expired token refreshes it instead of losing access.
+
+  A private tool called without a token, or without its scopes, does not run. It returns an `isError` result whose `_meta["mcp/www_authenticate"]` holds the sign-in challenge, and every tool advertises `_meta.securitySchemes` (`noauth` and `oauth2` for public tools, `oauth2` with its scopes for private ones). Together they make ChatGPT apps built with the OpenAI Apps SDK offer sign-in for that tool. A private resource or prompt answers `401` with the endpoint's challenge (`mcp.SIGN_IN_REQUIRED`, `-32001`), and an anonymous `resources/list` leaves out what private templates enumerate.
+
+  `anonymous` without `oauth`, `public` on an endpoint without `anonymous`, and `public` together with `scopes` are configuration errors. `handler.definitions` reports `public: true` on public definitions.
+
+- [#546](https://github.com/nuxt-modules/mcp-toolkit/pull/546) [`4fba276`](https://github.com/nuxt-modules/mcp-toolkit/commit/4fba27612641aa2c6783827fe695498e301cea1c) Thanks [@HugoRCD](https://github.com/HugoRCD)! - OAuth servers accept API keys from the app's own store through `apiKeys`, next to signed-in users on the same endpoint. `verify` runs on every request and returns the key's claims, which land on `event.context.oauth` as a token's would, so `authorize`, `scopes` and handlers read people and keys the same way. Keys come in `x-api-key` (or `header`), and with `bearerPrefix` also as `Authorization: Bearer sk_…`. `createMcpOAuth`, `betterAuth()`, `clerk()`, `okta()`, `workos()` and `accounts()` all take it.
+
+  ```ts
+  export default defineMcpServer({
+    oauth: betterAuth({
+      apiKeys: {
+        bearerPrefix: 'sk_',
+        verify: async (key) => {
+          const row = await findApiKey(key)
+          return row && { sub: `key:${row.id}`, org_id: row.orgId, scope: row.scopes.join(' ') }
+        },
+      },
+    }),
+  })
+  ```
+
+  Plain `auth` gets the same identity without OAuth: `validate` may return claims instead of `true`, which land on `event.context.oauth`, and `authorize` now runs with `auth` as well as `oauth`. Static `tokens` name no caller, so `authorize` refuses them. The `mcp.AUTHORIZE_WITHOUT_OAUTH` error is renamed `mcp.AUTHORIZE_WITHOUT_AUTH` and raised only when the endpoint has neither.
+
+  Requests refused before they reach a definition now answer a JSON-RPC error with a stable `data.code`, such as `unauthorized`, `expired`, `api_key_rejected` or `forbidden`, and a `fix`, instead of `{ "error": "Unauthorized" }`. The status and `WWW-Authenticate` challenge are unchanged. Throw `mcpRefusal({ status, code, message, fix, retryAfter })` from `verify`, `apiKeys.verify` or `authorize` to refuse with your own status and body, such as a `429` with `Retry-After`, and pass `onRefused` to `defineMcpServer` to rewrite refusals, for example to translate them.
+
+- [#540](https://github.com/nuxt-modules/mcp-toolkit/pull/540) [`c97f751`](https://github.com/nuxt-modules/mcp-toolkit/commit/c97f7512de1e1c5884be23b26aa7b0adc634e2ae) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `authorize` can return the scopes a user may use instead of `true`. A call then needs its scopes in both the token and that list, so a demoted user loses a scope on their next request even with an unexpired token. `event.context.oauth.scope` holds only the scopes in both, and a scope `authorize` leaves out is refused without an `insufficient_scope` challenge, since signing in again can't grant it.
+
+  ```ts
+  export default defineMcpServer({
+    oauth: accounts({ login: '/login', user }),
+    authorize: async ({ sub }) => ((await isAdmin(sub)) ? ['read', 'admin'] : ['read']),
+  })
+  ```
+
+  With `accounts()`, the consent page also shows and grants only those scopes. Such an endpoint logs a warning at startup when definitions declare scopes and `authorize` is missing, because every signed-in user can then receive every scope.
+
+- [#562](https://github.com/nuxt-modules/mcp-toolkit/pull/562) [`4d77420`](https://github.com/nuxt-modules/mcp-toolkit/commit/4d7742082f18e3e438640ab2b055b7741f6b83ed) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Show each caller only the tools they may use. A tool's `enabled(event)` decides whether this caller has it, and a server's `toolEnabled(tool, event)` sets one rule for every tool, receiving each tool as `definitions` lists it. A tool is listed and callable only when both return `true`. Both run after authentication and `authorize`, once per request that lists or calls tools.
+
+  ```ts
+  // server/mcp/tools/delete-project.ts
+  export default defineMcpTool({
+    tags: ['internal'],
+    enabled: (event) => event.context.oauth?.role === 'admin',
+    handler: () => deleteProject(),
+  })
+
+  // server/mcp/index.ts
+  export default defineMcpServer({
+    toolEnabled: (tool, event) =>
+      !tool.tags?.includes('internal') || event.context.oauth?.employee === true,
+  })
+  ```
+
+  A hidden tool is missing from `tools/list` and answers `Tool not found` when called, like a name that does not exist; `X-MCP-Tools` and scope challenges do not reveal it either. A call to a hidden tool reaches observers and the `mcp:auth` hook as a denial with `stage: 'enabled'`. `definitions` stays the full catalog. Both work on the `h3-mcp` and `sdk` engines, and endpoints that use neither keep the static catalog path.
+
+- [#555](https://github.com/nuxt-modules/mcp-toolkit/pull/555) [`d272301`](https://github.com/nuxt-modules/mcp-toolkit/commit/d2723012d36714a4c6b91fbac60559d1be7dfb81) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Observability now reports how large each result is. `McpOperationEnd` and `mcp:tool:called` carry `responseBytes`, the UTF-8 size of the result as JSON, and `estimatedResponseTokens`, that size divided by 4 and rounded up. The size is measured once per operation, the same way on the h3-mcp and SDK engines, and is absent when the handler threw or was refused.
+
+  The built-in integrations record it without any capture option: OpenTelemetry spans as `mcp.response.bytes` and `mcp.response.estimated_tokens`, evlog wide events as `mcp.response.bytes` and `mcp.response.estimated_tokens`, and PostHog `$mcp_tool_call` and `$mcp_resource_read` events as `$mcp_response_bytes` and `output_tokens`. With PostHog `payloads`, an event whose `$mcp_response` was shortened to fit the 100 KB limit now carries `$mcp_response_truncated: true`, while `$mcp_response_bytes` still reports the full size.
+
+- [#565](https://github.com/nuxt-modules/mcp-toolkit/pull/565) [`b8dc700`](https://github.com/nuxt-modules/mcp-toolkit/commit/b8dc70013fe62fec511a2b8f97e05fae8cd32358) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Serve Agent Skills over MCP (SEP-2640, `io.modelcontextprotocol/skills`) on both engines.
+
+  Put each skill in its own directory under `server/mcp/skills/`, with a `SKILL.md` and any files it refers to. The folder is read at build time and bundled into the server, so it needs no filesystem at runtime; a skill that breaks the Agent Skills rules fails the build with `mcp.INVALID_SKILL`. To serve skills kept elsewhere in the repository, name their folders in the module options, such as `mcp: { skills: ['skills', '.agents/skills'] }`; they are inlined and watched the same way, after `server/mcp/skills/`.
+
+  For skills that depend on the caller, return them from `skills` in `defineMcpServer` or `createMcpHandler`:
+
+  ```ts
+  export default defineMcpServer({
+    skills: async (event) => {
+      const org = await requireOrganization(event)
+      return org.skills.map((skill) => ({
+        path: `${org.slug}/${skill.slug}`,
+        files: { 'SKILL.md': skill.body },
+      }))
+    },
+  })
+  ```
+
+  The toolkit serves `skills/list`, `skills/get`, `resources/directory/read`, `sha256` digests and cache fields to `2026-07-28` clients, and every skill file as a `skill://` resource on both revisions. Frontmatter is parsed with `yaml` (YAML 1.2's core schema), which keeps values such as dates as written. `SKILLS_EXTENSION` is exported.
+
+- [#566](https://github.com/nuxt-modules/mcp-toolkit/pull/566) [`b76867f`](https://github.com/nuxt-modules/mcp-toolkit/commit/b76867fc397a019dc9a57e850000fc653c6a83a1) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Expand `nitro-mcp-toolkit/testing` (re-exported from `@nuxtjs/mcp-toolkit/testing`) with catalog auditing, server-less Vercel AI SDK bridging, and single-tool testing helpers, and align `toolResult()` typing with `outputSchema`:
+
+  - `auditMcpHandler(handler, options?)` audits an MCP handler's advertised catalog in memory: `tools/list` UTF-8 byte and estimated token budgets (`maxCatalogBytes`, `maxCatalogTokens`), missing or over-length tool descriptions (`maxDescriptionLength`, default `300`), undocumented parameters, missing behavioral `annotations`, missing root `type: "object"`, unreferenced `$defs`/`definitions`, optional live execution of JSON Schema `examples` and `_meta.inputExamples` (`executeExamples: 'read-only' | true`), and prompt tool-reference validation.
+  - `toAiSdkTools(handler, options?)` bridges an in-memory `McpFetchHandler` directly into a Vercel AI SDK `ToolSet` (`generateText` / Evalite) without running an HTTP server or installing `@ai-sdk/mcp`.
+  - `structuredOf<T>(result)` reads typed `structuredContent` from a tool result and throws a clear error when absent; `invokeMcpTool(tool, args?, options?)` runs one `defineMcpTool` definition through the real MCP pipeline in memory with optional `era`, `headers`, `url`, and per-request `context`.
+  - `createMcpTestClient` now loads optional peer `@modelcontextprotocol/client` dynamically and throws an actionable install hint when it is missing, so the other testing helpers work without `@modelcontextprotocol/client` installed.
+  - `toolResult()` and `McpToolResult<T>` now type-check `structuredContent` against a tool's `outputSchema` (allowing `isError: true` envelopes without `structuredContent`).
+
+- [#547](https://github.com/nuxt-modules/mcp-toolkit/pull/547) [`0353426`](https://github.com/nuxt-modules/mcp-toolkit/commit/0353426f4cb8865a1c2f3af4d5196a0b4e786540) Thanks [@HugoRCD](https://github.com/HugoRCD)! - A tool that throws an error other than an H3, Nitro, Nuxt or evlog error no longer sends its message to the client. The result is the toolkit's evlog error `mcp.TOOL_FAILED` (`The tool "<name>" failed on the server.`, with a why, a fix and a docs link), the original is logged with `console.error`, and observers still receive it. With `NODE_ENV=development` the message is sent as before. Throw evlog's `createError` for a message the model should read; evlog and H3 errors keep their message, status and details at any status.
+
+  ```ts
+  import { createError } from 'evlog'
+
+  throw createError({
+    status: 400,
+    message: 'The denominator must not be zero.',
+    fix: 'Ask the user for another value.',
+  })
+  ```
+
+  A plain object returned without an `outputSchema` is now sent as `structuredContent` too. Tool results and error data are serialized as compact JSON instead of indented JSON. Arrays stay text only, since 2025 protocol revisions require `structuredContent` to be an object.
+
+### Patch Changes
+
+- [#559](https://github.com/nuxt-modules/mcp-toolkit/pull/559) [`ba31310`](https://github.com/nuxt-modules/mcp-toolkit/commit/ba3131061ae2a241ed9fa4b52cb2e8d13f8c188a) Thanks [@HugoRCD](https://github.com/HugoRCD)! - An endpoint that puts MCP fields on evlog's wide event now checks the installed `evlog` before it builds. With evlog older than 2.38.0, or not installed, the build stops with `mcp.UNSUPPORTED_EVLOG`, which names the installed version and the fix: upgrade `evlog`, or set `evlog: false` on the endpoint. Before, `nuxt prepare` passed and the bundler failed later with `"getRedactConfig" is not exported by "evlog/dist/toolkit.mjs"`.
+
+- [#564](https://github.com/nuxt-modules/mcp-toolkit/pull/564) [`c8f04ea`](https://github.com/nuxt-modules/mcp-toolkit/commit/c8f04ea22eae454f0321414c3c4f05eb6d054fa9) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `toolResult({ content: [], structuredContent })` now generates fallback JSON text when `structuredContent` is falsy (`0`, `false`, `""`, or `null`), including on `isError: true` results. Previously a truthiness check left `content` empty (or fell back to `"Tool execution failed"` on error results) for falsy structured values.
+
+- [#550](https://github.com/nuxt-modules/mcp-toolkit/pull/550) [`bead913`](https://github.com/nuxt-modules/mcp-toolkit/commit/bead913463c9d0dcf847f642aca2d37fd049f2ca) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Tools whose `outputSchema` is not an object, such as `z.array(item)` or `z.number()`, now work. A primitive return is sent as `structuredContent` on every revision. On 2025 revisions, which only accept objects, the result reaches the client as `structuredContent: { result: value }` and the schema is advertised wrapped the same way, as the official MCP SDK does. Before, one such tool made `tools/list` fail for every 2025-era client on the default engine.
+
+- [#558](https://github.com/nuxt-modules/mcp-toolkit/pull/558) [`e2c95cd`](https://github.com/nuxt-modules/mcp-toolkit/commit/e2c95cdb4fb1b47e92a19b5009826db3e6d6bb48) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Outside production, reading `event.node` on an MCP event that no Node.js request serves, such as one from `handler.fetch()` or `createMcpTestClient`, now logs a warning once. It names the replacements: H3 v1 helpers such as `getRequestURL(event)` and `getHeader(event, name)`, and on Nuxt 4 with Nitro 2 the event helpers of `nuxt/server`, read `event.node` and throw there. Read `event.url` and `event.req.headers` instead, and call `useRuntimeConfig()` without an event. `event.node` stays `undefined`, as before.
+
+- [#559](https://github.com/nuxt-modules/mcp-toolkit/pull/559) [`ba31310`](https://github.com/nuxt-modules/mcp-toolkit/commit/ba3131061ae2a241ed9fa4b52cb2e8d13f8c188a) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `@opentelemetry/api` is now an optional peer (`^1.9.0`) instead of a dependency pinned to `>=1.9.0 <1.10.0`. On Vercel, the module registers `@vercel/otel` through the app's own copy of the API. Before, an app on `@opentelemetry/api` 1.10 got a second 1.9 copy, and spans it created itself, such as with `trace.getTracer()` in a tool, were silently dropped because API 1.10 does not read a tracer provider that 1.9 registered. `@vercel/otel` still ships with the toolkit, so Vercel tracing needs no install. Apps on API 1.10 see a pnpm peer warning from the OpenTelemetry SDK 2.x packages `@vercel/otel` uses, until it moves to SDK 3; tracing works.
+
+- [#556](https://github.com/nuxt-modules/mcp-toolkit/pull/556) [`573a669`](https://github.com/nuxt-modules/mcp-toolkit/commit/573a6693d2baee10418c323593a07d2199fb9495) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Tools with an `outputSchema` now send the value the schema parsed instead of the raw handler return, in `structuredContent` and in the generated JSON text. A handler may leave out fields that have a `.default()`, as its types already allowed, and clients receive them filled in; transforms and pipes reach the client applied. Before, such a result went out without its default fields, and strict clients refused it against the advertised schema. `structuredContent` in a `toolResult()` envelope is replaced with the parsed value too; its `content` blocks are sent as written.
+
+- [#554](https://github.com/nuxt-modules/mcp-toolkit/pull/554) [`ba9f2dd`](https://github.com/nuxt-modules/mcp-toolkit/commit/ba9f2dd1721ead1a66a745a2f3ace1df7c82cb89) Thanks [@HugoRCD](https://github.com/HugoRCD)! - A definition whose `inputSchema`, `outputSchema` or `payloadSchema` is not a Standard Schema, such as a 0.x raw Zod shape `{ text: z.string() }`, now fails with `mcp.INVALID_DEFINITIONS`, naming the definition, its file and the field, and pointing to `z.object()`. Before, it failed with `TypeError: Cannot read properties of undefined (reading 'vendor')`, which named neither, and an event type with such a `payloadSchema` failed as soon as its file was imported.
+
+- [#563](https://github.com/nuxt-modules/mcp-toolkit/pull/563) [`ed554a2`](https://github.com/nuxt-modules/mcp-toolkit/commit/ed554a273fe919839c112f118ea0d2f36fa45c95) Thanks [@HugoRCD](https://github.com/HugoRCD)! - - Shorten the default descriptions for the optional `context` (`intent: true`) and `llm_model` (`model: true`) arguments to concise 8–9 word prompts with neutral model examples, and stop injecting `llm_model` onto `send-feedback` (which still records client `_meta` models when present).
+  - Coerce string prompt arguments for primitive schema fields (`number`, `integer`, `boolean`, and `null`) before Standard Schema validation in `defineMcpPrompt()`, so schemas using `z.number()` or `z.boolean()` work with spec-compliant MCP clients without `z.coerce.*`.
+  - Accept `feedback: true` and `feedback: false` in `createMcpHandler()` and `defineMcpServer()`, matching `nuxt.config.ts`, `intent: true`, and `model: true`.
+
 ## 1.0.0-beta.1
 
 ### Major Changes
