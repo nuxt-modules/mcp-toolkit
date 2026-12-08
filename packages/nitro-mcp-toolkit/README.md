@@ -875,6 +875,13 @@ await using client = await createMcpTestClient(handler, {
 })
 ```
 
+The same subpath exports helpers that talk to `handler.fetch` directly without requiring `@modelcontextprotocol/client`:
+
+- `structuredOf<T>(result)` extracts typed `structuredContent` and throws if absent.
+- `invokeMcpTool(tool, args?, { era?, headers?, url?, context? })` runs a single `defineMcpTool` through the real MCP pipeline in memory.
+- `auditMcpHandler(handler, options?)` checks `tools/list` byte/token budgets, descriptions, behavioral `annotations`, parameter descriptions, root `type: "object"`, unreferenced `$defs`, optional live `inputExamples` execution, and prompt tool references.
+- `toAiSdkTools(handler, { era?, headers?, url? })` bridges an in-memory handler into a Vercel AI SDK `ToolSet` for `generateText` and Evalite without an HTTP server.
+
 ## Protocol revisions
 
 The handler serves 2026-07-28 and, by default, also answers 2025-era clients (`era: 'dual'`). Pass `era: 'modern'` for a 2026-07-28-only endpoint.

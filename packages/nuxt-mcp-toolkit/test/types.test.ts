@@ -1,9 +1,10 @@
 import { expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
-import { canRequestInput, createMcpHandler, defineMcpTool, defineRequestState, getElicitedContent, getInputResponses, getMissingInputs, getSupportedInputs, inputRequired, mcpElicit } from '@nuxtjs/mcp-toolkit/server'
+import { canRequestInput, createMcpHandler, defineMcpTool, defineRequestState, getElicitedContent, getInputResponses, getMissingInputs, getSupportedInputs, inputRequired, mcpElicit, toolResult } from '@nuxtjs/mcp-toolkit/server'
 import type { McpEvent } from '@nuxtjs/mcp-toolkit/server'
 import { sdkEngine } from 'nitro-mcp-toolkit/engines/sdk'
-import type { McpFetchHandler } from 'nitro-mcp-toolkit/testing'
+import { auditMcpHandler, invokeMcpTool, structuredOf, toAiSdkTools } from '@nuxtjs/mcp-toolkit/testing'
+import type { McpAuditReport, McpAiSdkToolSet, McpFetchHandler } from '@nuxtjs/mcp-toolkit/testing'
 import type { H3Event } from 'h3/generic'
 import type { ModuleOptions } from '../src/module'
 
@@ -68,7 +69,16 @@ it('accepts MCP events in the engine continuation helpers in a Nitro 2 host', ()
 })
 
 it('accepts a composed Nuxt handler in the shared test client', () => {
-  expectTypeOf(createMcpHandler()).toExtend<McpFetchHandler>()
+  const handler = createMcpHandler()
+  expectTypeOf(handler).toExtend<McpFetchHandler>()
+  expectTypeOf(auditMcpHandler(handler)).toEqualTypeOf<Promise<McpAuditReport>>()
+  expectTypeOf(toAiSdkTools(handler)).toEqualTypeOf<Promise<McpAiSdkToolSet>>()
+  const tool = defineMcpTool({
+    outputSchema: z.object({ ok: z.boolean() }),
+    handler: () => toolResult({ content: [], structuredContent: { ok: true } }),
+  })
+  expectTypeOf(invokeMcpTool(tool)).toExtend<Promise<{ content: unknown[] }>>()
+  expectTypeOf(structuredOf<{ ok: boolean }>({ structuredContent: { ok: true } })).toEqualTypeOf<{ ok: boolean }>()
 })
 
 it('accepts another engine in the Nuxt createMcpHandler', () => {

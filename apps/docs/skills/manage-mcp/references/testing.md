@@ -2,13 +2,13 @@
 
 ## Test the protocol contract first
 
-The shared testing helper connects a real MCP client to a handler in memory. Use ordinary assertions for schemas, results, errors, authorization, resources, prompts, and completion:
+The shared testing helpers live in `@nuxtjs/mcp-toolkit/testing`. `createMcpTestClient` connects a real MCP SDK client to a handler in memory; `textOf` extracts text and `structuredOf<T>` reads typed `structuredContent`:
 
 ```ts [test/mcp.test.ts]
 import { expect, it } from 'vitest'
 import { z } from 'zod'
 import { createMcpHandler, defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
-import { createMcpTestClient } from '@nuxtjs/mcp-toolkit/testing'
+import { createMcpTestClient, structuredOf } from '@nuxtjs/mcp-toolkit/testing'
 
 const handler = createMcpHandler({
   tools: [defineMcpTool({
@@ -24,14 +24,35 @@ for (const era of eras) {
   it(`returns typed output for ${era} clients`, async () => {
     await using client = await createMcpTestClient(handler, { era })
     const result = await client.callTool({ name: 'greet', arguments: { name: 'Ada' } })
-    expect(result.structuredContent).toEqual({ greeting: 'Hello Ada!' })
+    expect(structuredOf<{ greeting: string }>(result)).toEqual({ greeting: 'Hello Ada!' })
   })
 }
 ```
 
-Install `vitest` and the testing helper's optional peer `@modelcontextprotocol/client@^2` as development dependencies. Run the tests with `pnpm exec vitest run`.
+Install `vitest` and `@modelcontextprotocol/client@^2` as dev dependencies when using `createMcpTestClient`. Run the tests with `pnpm exec vitest run`.
 
 The helper closes the connection with `await using`. Its options include `era`, `headers`, `url`, and client capabilities. Set `era: 'legacy'` as well as modern mode when compatibility matters; one negotiated version does not prove the other.
+
+For unit tests of one `defineMcpTool` definition, `invokeMcpTool(tool, args?, { era?, headers?, url?, context? })` runs it through the real MCP pipeline in memory without wiring a handler or installing `@modelcontextprotocol/client`.
+
+## Audit catalog hygiene
+
+`auditMcpHandler(handler, options?)` inspects the advertised catalog in memory without `@modelcontextprotocol/client`. It reports `tools/list` UTF-8 bytes and estimated tokens, checks descriptions (`maxDescriptionLength`, default `300`), behavioral `annotations`, parameter descriptions, root `type: "object"` and unreferenced `$defs`/`definitions`, validates prompt tool references (using optional `promptArguments`), and optionally executes `inputSchema.examples` and `_meta.inputExamples` (`executeExamples: 'read-only' | true`):
+
+```ts [test/audit.test.ts]
+import { expect, it } from 'vitest'
+import { auditMcpHandler } from '@nuxtjs/mcp-toolkit/testing'
+
+it('keeps the catalog lean and well-documented', async () => {
+  const report = await auditMcpHandler(handler, {
+    maxCatalogTokens: 4000,
+    executeExamples: 'read-only',
+    strict: true,
+  })
+  expect(report.issues).toEqual([])
+  expect(report.ok).toBe(true)
+})
+```
 
 ## Test the Nuxt integration
 
@@ -45,17 +66,17 @@ For modern input-required flows, test capability checks, accepted and declined i
 
 Model evals answer a different question: does a chosen model understand the advertised tools and select the right operation? Run them after deterministic protocol tests pass.
 
-This example follows the installed AI SDK 7 and Evalite 1 beta APIs. Install the matching application dev dependencies (`evalite`, `vitest`, `@ai-sdk/mcp`, and `ai`). Run a development server with the [greet tool](https://mcp-toolkit.nuxt.dev/1.x/getting-started/installation#add-a-tool), configure your provider credentials, and set `EVAL_MODEL` to an available provider/model identifier.
+Use `toAiSdkTools(handler, { era?, headers?, url? })` to bridge an in-memory handler directly into Vercel AI SDK's `generateText` and Evalite without starting a dev server or installing `@ai-sdk/mcp`:
 
 ```ts [test/mcp.eval.ts]
-import { createMCPClient } from '@ai-sdk/mcp'
 import { generateText, isStepCount } from 'ai'
 import { evalite } from 'evalite'
 import { toolCallAccuracy } from 'evalite/scorers'
+import { toAiSdkTools } from '@nuxtjs/mcp-toolkit/testing'
+import { handler } from './setup'
 
 const model = process.env.EVAL_MODEL
 if (!model) throw new Error('Set EVAL_MODEL to a model available through your configured provider.')
-const url = process.env.MCP_URL ?? 'http://localhost:3000/mcp'
 
 evalite('Greeting tool selection', {
   data: async () => [{
@@ -63,26 +84,21 @@ evalite('Greeting tool selection', {
     expected: [{ toolName: 'greet', input: { name: 'Ada' } }],
   }],
   task: async (input) => {
-    const client = await createMCPClient({ transport: { type: 'http', url } })
-    try {
-      const result = await generateText({
-        model,
-        prompt: input,
-        tools: await client.tools(),
-        stopWhen: isStepCount(3),
-      })
-      return result.steps.flatMap(step => step.toolCalls)
-    }
-    finally {
-      await client.close()
-    }
+    const tools = await toAiSdkTools(handler)
+    const result = await generateText({
+      model,
+      prompt: input,
+      tools,
+      stopWhen: isStepCount(3),
+    })
+    return result.steps.flatMap(step => step.toolCalls)
   },
   scorers: [({ output, expected }) => toolCallAccuracy({ actualCalls: output, expectedCalls: expected })],
 })
 ```
 
-Use `pnpm exec evalite` or `pnpm exec evalite watch`. Set `MCP_URL` for a different endpoint. Add the client's authentication configuration when evaluating a protected endpoint; never run destructive production tools as an eval fixture.
+Install `evalite`, `vitest`, and `ai`. Run with `pnpm exec evalite` or `pnpm exec evalite watch`. When evaluating a live remote HTTP server instead, use `createMCPClient` from `@ai-sdk/mcp` and close it in a `finally` block. Never run destructive production tools as an eval fixture.
 
-The client is closed even when generation fails. Multi-step results inspect all steps rather than only the final response. Pin dependencies in your eval project and consult the [AI SDK MCP guide](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools) when upgrading.
+Multi-step results inspect all steps rather than only the final response. Pin dependencies in your eval project and consult the [AI SDK MCP guide](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools) when upgrading.
 
 Record model/provider, client revision, fixture inputs, expected calls, and failure examples. Evals complement contract tests; they do not establish protocol conformance or compatibility with every host.

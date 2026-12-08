@@ -6,11 +6,23 @@ import type { CallToolResult, ContentBlock, InputRequiredResult } from './spec.t
 const TOOL_RESULT = Symbol.for('nitro-mcp-toolkit.toolResult')
 
 /** An explicit protocol envelope, including when a tool declares an output schema. */
-export interface McpToolResult {
+export interface McpToolResult<T = unknown> {
   readonly [TOOL_RESULT]: true
   readonly result: CallToolResult
+  /** Phantom structured output marker for outputSchema checking. @internal */
+  readonly __mcpStructuredOutput?: T
 }
 
+export function toolResult<const T>(
+  result: Omit<CallToolResult, 'structuredContent'> & { structuredContent: T },
+): McpToolResult<T>
+export function toolResult(
+  result: Omit<CallToolResult, 'structuredContent'> & {
+    isError: true
+    structuredContent?: undefined
+  },
+): McpToolResult<never>
+export function toolResult(result: CallToolResult): McpToolResult<unknown>
 export function toolResult(result: CallToolResult): McpToolResult {
   return { [TOOL_RESULT]: true, result }
 }

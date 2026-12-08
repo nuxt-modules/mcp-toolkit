@@ -36,7 +36,7 @@ const output = z.object({ bmi: z.number() })
 it('rejects invalid output callbacks through the inferred overloads', () => {
   const file = normalize(fileURLToPath(new URL('./invalid-output.ts', import.meta.url)))
   const source = [
-    "import { defineMcpTool } from '../src/runtime/index.ts'",
+    "import { defineMcpTool, toolResult } from '../src/runtime/index.ts'",
     "import { z } from 'zod'",
     "const outputSchema = z.object({ status: z.enum(['ok', 'degraded']) })",
     "defineMcpTool({ outputSchema, handler: () => ({ status: 'unknown' }) })",
@@ -45,6 +45,8 @@ it('rejects invalid output callbacks through the inferred overloads', () => {
     'defineMcpTool({ inputSchema: z.object({ id: z.string() }), outputSchema, handler: ({ id }) => ({ status: id }) })',
     "defineMcpTool({ outputSchema: z.object({ checks: z.array(outputSchema) }), handler: () => ({ checks: [{ status: 'unknown' }] }) })",
     'defineMcpTool({ outputSchema: z.object({ format: z.function({ output: z.string() }) }), handler: () => ({ format: 123 }) })',
+    "defineMcpTool({ outputSchema, handler: () => toolResult({ content: [], structuredContent: { status: 'unknown' } }) })",
+    "defineMcpTool({ outputSchema, handler: () => toolResult({ content: [{ type: 'text', text: 'no structured data' }] }) })",
   ].join('\n')
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ESNext,
@@ -68,7 +70,7 @@ it('rejects invalid output callbacks through the inferred overloads', () => {
           : undefined,
       code: diagnostic.code,
     })),
-  ).toEqual([4, 5, 6, 7, 8, 9].map((line) => ({ file, line, code: 2769 })))
+  ).toEqual([4, 5, 6, 7, 8, 9, 10, 11].map((line) => ({ file, line, code: 2769 })))
 })
 
 // Checked by `tsc` over `test/**`, not at runtime.
@@ -99,7 +101,10 @@ describe('tool typing', () => {
   it('narrows the return type to the output schema', () => {
     expectTypeOf<{ bmi: number }>().toExtend<McpToolReturn<typeof output>>()
     expectTypeOf<CallToolResult>().not.toExtend<McpToolReturn<typeof output>>()
-    expectTypeOf<McpToolResult>().toExtend<McpToolReturn<typeof output>>()
+    expectTypeOf<McpToolResult<{ bmi: number }>>().toExtend<McpToolReturn<typeof output>>()
+    expectTypeOf<McpToolResult<never>>().toExtend<McpToolReturn<typeof output>>()
+    expectTypeOf<McpToolResult<{ weight: number }>>().not.toExtend<McpToolReturn<typeof output>>()
+    expectTypeOf<McpToolResult>().not.toExtend<McpToolReturn<typeof output>>()
 
     // The whole point of declaring `outputSchema`: a mismatched shape, and the
     // loose values allowed without a schema, stop being valid returns.

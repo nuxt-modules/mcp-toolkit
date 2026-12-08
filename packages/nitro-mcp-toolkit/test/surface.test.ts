@@ -75,8 +75,12 @@ describe('public exports', () => {
   it('exposes the testing entry', () => {
     expect(Object.keys(testing).sort()).toMatchInlineSnapshot(`
       [
+        "auditMcpHandler",
         "createMcpTestClient",
+        "invokeMcpTool",
+        "structuredOf",
         "textOf",
+        "toAiSdkTools",
       ]
     `)
   })
