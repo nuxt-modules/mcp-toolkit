@@ -137,7 +137,8 @@ export interface McpOperationEnd {
 
 /** An authentication or authorization decision the toolkit made. Never carries the credential. */
 export interface McpAuthDecision {
-  stage: 'authenticate' | 'authorize' | 'scope'
+  /** `enabled`: a call named a tool that `enabled` or `toolEnabled` hides from this caller. */
+  stage: 'authenticate' | 'authorize' | 'scope' | 'enabled'
   outcome: 'granted' | 'denied'
   event: H3Event
   scheme?: McpAuthScheme
@@ -148,7 +149,7 @@ export interface McpAuthDecision {
   /** `scope` stage: what the definition declares, and what the token lacked. */
   required?: string[]
   missing?: string[]
-  /** `scope` stage: the refused definition. */
+  /** `scope` and `enabled` stages: the refused definition. */
   kind?: McpDefinition['kind']
   name?: string
 }

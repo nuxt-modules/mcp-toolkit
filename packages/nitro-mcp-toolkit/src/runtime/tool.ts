@@ -68,6 +68,17 @@ interface McpToolMetadata {
    * read `event.context.oauth` in the handler to do more for a signed-in caller.
    */
   public?: boolean
+  /**
+   * Whether this request's caller has this tool. When it returns `false`, the
+   * tool is missing from their `tools/list` and calling it answers `Tool not
+   * found`. Runs after authentication, so `event.context.oauth` is set.
+   *
+   * @example
+   * ```ts
+   * defineMcpTool({ enabled: (event) => event.context.oauth?.role === 'admin', handler: … })
+   * ```
+   */
+  enabled?: (event: H3Event) => Awaitable<boolean>
   _meta?: Record<string, unknown>
   annotations?: ToolAnnotations
   icons?: Icon[]
@@ -197,6 +208,7 @@ export function defineMcpTool(
     tags,
     scopes,
     public: isPublic,
+    enabled,
     _meta,
     annotations,
     icons,
@@ -224,6 +236,7 @@ export function defineMcpTool(
         annotations,
         icons,
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
+        ...(enabled ? { enabled: async (event: H3Event) => enabled(event) } : {}),
       }
 
       const run = async (event: H3Event, invoke: (event: McpEvent) => Awaitable<unknown>) => {

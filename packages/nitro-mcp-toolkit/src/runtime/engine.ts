@@ -45,8 +45,17 @@ export interface McpEngineSpec {
   catalog: McpCatalog
   /** Protocol extensions to advertise and serve, already set up. */
   extensions?: readonly McpExtension[]
-  /** The tools this request may see, after `X-MCP-Tools`. Cached by the toolkit. */
+  /**
+   * The tools this request may see, after `enabled`, `toolEnabled` and
+   * `X-MCP-Tools`. With `prepare`, it reads what `prepare` stored for the request.
+   */
   selectTools: (event: H3Event) => readonly McpCatalogTool[]
+  /**
+   * Set when the tool catalog depends on the caller. The engine calls it once
+   * origin and authentication pass and before serving the request; a response
+   * it returns, such as `400` for an unknown `X-MCP-Tools` name, is the answer.
+   */
+  prepare?: (event: H3Event) => Promise<Response | undefined>
 }
 
 /** @experimental The engine contract may change in any release. */

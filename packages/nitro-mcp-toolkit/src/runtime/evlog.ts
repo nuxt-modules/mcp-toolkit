@@ -280,6 +280,8 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
       const fields = authFields(decision)
       if (decision.outcome === 'denied' && decision.stage === 'authorize')
         log.warn('MCP authorization denied', fields)
+      else if (decision.outcome === 'denied' && decision.stage === 'enabled')
+        log.warn(`MCP call to hidden tool ${decision.name}`, fields)
       else log.set(fields)
     },
   }

@@ -21,6 +21,7 @@ export type McpServerConfig = Pick<
   | 'authorize'
   | 'onRefused'
   | 'anonymous'
+  | 'toolEnabled'
   | 'observers'
   | 'tracing'
   | 'feedback'

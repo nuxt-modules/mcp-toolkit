@@ -440,7 +440,7 @@ export const sdkEngine: McpEngine<never> = {
         return (await gate(event)) ?? new Response(null, { status: 202 })
       },
       async handle(event) {
-        const refused = await gate(event)
+        const refused = (await gate(event)) ?? (await spec.prepare?.(event))
         if (refused) return refused
         const maxBodySize = bodyLimit ?? DEFAULT_MAX_REQUEST_BODY_SIZE
         const body = event.req.method === 'POST' ? await peekBody(event, maxBodySize) : undefined

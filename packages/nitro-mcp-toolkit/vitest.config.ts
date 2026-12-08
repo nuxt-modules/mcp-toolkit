@@ -10,6 +10,7 @@ const engineTests = [
   'composition',
   'context',
   'eras',
+  'enabled',
   'events',
   'evlog',
   'feedback',
