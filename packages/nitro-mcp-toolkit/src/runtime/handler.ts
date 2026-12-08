@@ -46,6 +46,8 @@ import type { Icon } from './spec.ts'
 import { assertSupported } from './engine.ts'
 import { isExtensionResult, isMcpExtension, servedExtensions } from './extension.ts'
 import type { McpExtension } from './extension.ts'
+import { skillsFeature } from './skills.ts'
+import type { McpSkills } from './skills.ts'
 import type { McpEngine, McpEngineHandler, McpEngineSpec } from './engine.ts'
 import type { McpAuthOptions, McpEngineAuthOptions } from './auth.ts'
 import type { McpOAuth, McpOAuthClaims, McpOAuthOptions } from './oauth.ts'
@@ -236,6 +238,15 @@ export interface McpHandlerOptions {
   events?: readonly McpEventType[]
   /** @experimental See `events`. */
   eventsOptions?: McpEventsOptions
+  /**
+   * Agent Skills served as the skills extension (SEP-2640): a list, or a
+   * function returning the skills the current caller may use. Each skill's
+   * frontmatter is read from its `SKILL.md`; digests, listings and directory
+   * reads are derived from its files.
+   *
+   * @experimental The skills extension may change in any release.
+   */
+  skills?: McpSkills
   /**
    * Which browser origins may reach the endpoint, beyond the pages the app
    * serves to itself over loopback, which are accepted by default. Requests
@@ -580,6 +591,7 @@ export function serveWithEngine<Plugins>(
     extensions = [],
     events = [],
     eventsOptions,
+    skills,
     origin,
     auth: configuredAuth,
     oauth: configuredOAuth,
@@ -717,10 +729,12 @@ export function serveWithEngine<Plugins>(
       )
     },
   })
+  const skillsServed = skills === undefined ? undefined : skillsFeature(skills)
   const registrations = resolveDefinitions([
     ...tools,
     ...(feedbackFeature ? [feedbackFeature.tool] : []),
     ...resources,
+    ...(skillsServed ? [skillsServed.resource] : []),
     ...prompts,
     ...events,
   ])
@@ -935,7 +949,11 @@ export function serveWithEngine<Plugins>(
           if (observer.delivery) void safely(observer, () => observer.delivery!(delivery))
       })
     : undefined
-  const installed = eventsServed ? [...extensions, eventsServed.extension] : extensions
+  const installed = [
+    ...extensions,
+    ...(eventsServed ? [eventsServed.extension] : []),
+    ...(skillsServed ? [skillsServed.extension] : []),
+  ]
   const sketchCapability = eventsServed !== undefined && (eventsOptions?.chatgpt ?? true)
 
   // Only a request with no credential at all is anonymous: a refused token still gets `401`, so its client refreshes it.

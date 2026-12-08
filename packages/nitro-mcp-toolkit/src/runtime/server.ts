@@ -28,6 +28,7 @@ export type McpServerConfig = Pick<
   | 'intent'
   | 'model'
   | 'eventsOptions'
+  | 'skills'
 > & { oauth?: McpOAuthOptions | McpOAuth }
 
 export function defineMcpServer(config: McpServerConfig): McpServerConfig {

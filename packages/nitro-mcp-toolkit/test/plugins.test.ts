@@ -141,10 +141,11 @@ describe('the generated handler', () => {
       import { useNitroHooks } from 'nitro/app'
       import { createMcpHandler, mcpHooksObserver } from 'nitro-mcp-toolkit'
       import plugins from "/app/server/mcp/extensions.ts"
-      import { events, prompts, resources, tools } from "#mcp/mcp/registry"
+      import { events, prompts, resources, skills as folderSkills, tools } from "#mcp/mcp/registry"
 
       const handler = createMcpHandler({
         name: "app",
+        ...(folderSkills.length ? { skills: folderSkills } : {}),
         observers: [mcpHooksObserver({ callHook: (name, ...args) => useNitroHooks().callHook(name, ...args) })],
         tools,
         resources,

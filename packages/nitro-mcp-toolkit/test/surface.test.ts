@@ -12,6 +12,7 @@ describe('public exports', () => {
       [
         "EVENTS_EXTENSION",
         "MODERN_PROTOCOL_VERSION",
+        "SKILLS_EXTENSION",
         "TASKS_EXTENSION",
         "audioResult",
         "authorizationServerMetadataUrl",

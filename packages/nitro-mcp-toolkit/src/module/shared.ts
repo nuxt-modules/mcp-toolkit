@@ -29,6 +29,7 @@ import {
   renderServerCard,
   renderVercelTracing,
 } from './template.ts'
+import { loadSkills } from './skills.ts'
 import { watchDefinitions } from './watch.ts'
 import type { McpModuleOptions } from './options.ts'
 import type { McpNitro, McpNitroHost } from './nitro.ts'
@@ -229,7 +230,10 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       )
 
       nitro.options.virtual[registryId] = async () =>
-        renderRegistry(await discoverDefinitions(definitionsDir, include))
+        renderRegistry(
+          await discoverDefinitions(definitionsDir, include),
+          await loadSkills(definitionsDir),
+        )
       // Async like the registry: an extensions file written after setup is picked
       // up by the rebuild the watcher triggers, rather than needing a restart.
       nitro.options.virtual[handlerId] = async () => {

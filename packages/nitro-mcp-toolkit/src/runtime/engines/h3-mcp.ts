@@ -49,6 +49,68 @@ function isParams(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/**
+ * Cache fields an extension method returned. h3-mcp 0.2.0 keeps `ttlMs` and
+ * `cacheScope` only on its own cacheable methods and strips them from every
+ * other result, so `withCacheHints` puts them back; drop both once h3-mcp
+ * lets an extension method keep them.
+ */
+const extensionCacheHints = new WeakMap<H3Event, { ttlMs: number; cacheScope: string }>()
+
+function withHints(message: unknown, hints: { ttlMs: number; cacheScope: string }): unknown {
+  return isParams(message) && isParams(message.result)
+    ? { ...message, result: { ...message.result, ...hints } }
+    : message
+}
+
+async function withCacheHints(response: Response, event: H3Event): Promise<Response> {
+  const hints = extensionCacheHints.get(event)
+  const type = response.headers.get('content-type') ?? ''
+  if (!hints || !response.body) return response
+  const headers = new Headers(response.headers)
+  headers.delete('content-length')
+  if (type.includes('application/json'))
+    return new Response(JSON.stringify(withHints(await response.json(), hints)), {
+      status: response.status,
+      headers,
+    })
+  if (!type.includes('text/event-stream')) return response
+  const decoder = new TextDecoder()
+  const encoder = new TextEncoder()
+  let buffer = ''
+  const rewrite = (block: string) =>
+    block
+      .split('\n')
+      .map((line) => {
+        if (!line.startsWith('data:')) return line
+        const data = line.slice(line[5] === ' ' ? 6 : 5)
+        try {
+          return `data: ${JSON.stringify(withHints(JSON.parse(data), hints))}`
+        } catch {
+          return line
+        }
+      })
+      .join('\n')
+  return new Response(
+    response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n')
+          let end: number
+          while ((end = buffer.indexOf('\n\n')) !== -1) {
+            controller.enqueue(encoder.encode(`${rewrite(buffer.slice(0, end))}\n\n`))
+            buffer = buffer.slice(end + 2)
+          }
+        },
+        flush(controller) {
+          if (buffer) controller.enqueue(encoder.encode(rewrite(buffer)))
+        },
+      }),
+    ),
+    { status: response.status, headers },
+  )
+}
+
 /** A toolkit extension as an h3-mcp plugin; `setup` already ran when the handler was created. */
 function toPlugin({ id, settings = {}, methods, results }: McpExtension): ExtensionPlugin {
   return {
@@ -65,7 +127,18 @@ function toPlugin({ id, settings = {}, methods, results }: McpExtension): Extens
                     ctx,
                     request,
                     event,
-                    relay(() => run(isParams(request.params) ? request.params : undefined, event)),
+                    relay(async () => {
+                      const result = await run(
+                        isParams(request.params) ? request.params : undefined,
+                        event,
+                      )
+                      if (typeof result.ttlMs === 'number' && typeof result.cacheScope === 'string')
+                        extensionCacheHints.set(event, {
+                          ttlMs: result.ttlMs,
+                          cacheScope: result.cacheScope,
+                        })
+                      return result
+                    }),
                   ),
               ]),
             ),
@@ -129,6 +202,46 @@ function eraOutputSchema(natural: Record<string, unknown>, event: H3Event): Stan
   return advertisedOnly(natural, () => (isLegacy(event) ? envelope : natural))
 }
 
+const TEMPLATE_OPS = Symbol.for('h3-mcp.templateOps')
+const MAX_MATCHED_URI_LENGTH = 4096
+
+/**
+ * h3-mcp 0.2.0 keeps every template variable inside one path segment, so a
+ * `{+var}` template (RFC 6570 reserved expansion, as in `skill://{+path}`)
+ * matches nothing. Such templates get this matcher instead; drop it once
+ * h3-mcp matches reserved expansion itself.
+ */
+function reservedExpansion(uriTemplate: string) {
+  const names: { name: string; reserved: boolean }[] = []
+  const source = uriTemplate
+    .split(/(\{\+?[^}]+\})/)
+    .map((part, index) => {
+      if (index % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const reserved = part[1] === '+'
+      names.push({ name: part.slice(reserved ? 2 : 1, -1), reserved })
+      return reserved ? '(.+)' : '([^/]+)'
+    })
+    .join('')
+  const pattern = new RegExp(`^${source}$`)
+  return {
+    assert() {},
+    match(_template: string, uri: string) {
+      const captures = uri.length <= MAX_MATCHED_URI_LENGTH ? pattern.exec(uri) : null
+      if (!captures) return
+      const variables: Record<string, string> = Object.create(null)
+      try {
+        names.forEach(({ name, reserved }, index) => {
+          const value = captures[index + 1]!
+          variables[name] = reserved ? value : decodeURIComponent(value)
+        })
+      } catch {
+        return
+      }
+      return variables
+    },
+  }
+}
+
 function toEngineTool(
   { call: run, inputSchema, ...tool }: McpCatalogTool,
   natural: Record<string, unknown> | undefined,
@@ -176,16 +289,21 @@ function toEngine(catalog: McpCatalog) {
       handler: relay((uri: URL, event: H3Event) => read(uri, event)),
     })),
     // `defineResourceTemplate` is what puts RFC 6570 matching in the bundle.
-    resourceTemplates: catalog.resourceTemplates.map(({ read, list, complete, ...template }) =>
-      defineResourceTemplate({
+    resourceTemplates: catalog.resourceTemplates.map(({ read, list, complete, ...template }) => {
+      const engineTemplate = defineResourceTemplate({
         ...template,
         ...(list ? { list: relay(list) } : {}),
         ...(complete ? { complete: relay(complete) } : {}),
         handler: relay((uri: URL, variables: Record<string, string>, event: H3Event) =>
           read(uri, variables, event),
         ),
-      }),
-    ),
+      })
+      return template.uriTemplate.includes('{+')
+        ? Object.assign(engineTemplate, {
+            [TEMPLATE_OPS]: reservedExpansion(template.uriTemplate),
+          })
+        : engineTemplate
+    }),
     prompts: catalog.prompts.map(({ get: run, arguments: args, ...prompt }) => {
       const get = relay(run)
       return args
@@ -332,7 +450,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
             if (cancellation) return toResponse(await guard.acknowledge(event), event)
           }
         }
-        return toResponse(await handler(event), event)
+        return withCacheHints(await toResponse(await handler(event), event), event)
       },
     }
   },
