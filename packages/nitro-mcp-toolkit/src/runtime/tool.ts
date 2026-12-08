@@ -37,7 +37,7 @@ type ReadonlyResult<T> = T extends (...args: never[]) => unknown
  * protocol envelope alongside an output schema.
  */
 export type McpToolReturn<Output extends Schema | undefined> =
-  | McpToolResult
+  | (Output extends Schema ? McpToolResult<StandardTypedV1.InferInput<Output>> : McpToolResult)
   | InputRequiredResult
   | McpExtensionResult
   | (Output extends Schema ? StandardTypedV1.InferInput<Output> : McpToolValue | CallToolResult)

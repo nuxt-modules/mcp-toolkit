@@ -278,7 +278,8 @@ it.each(['modern', 'legacy'] as const)(
         defineMcpTool({
           name: 'invalid',
           outputSchema: z.object({ n: z.number() }),
-          handler: () => toolResult({ content: [], structuredContent: { n: 'invalid' } }),
+          // `NaN` is a `number` to TypeScript but not to Zod, exercising runtime validation.
+          handler: () => toolResult({ content: [], structuredContent: { n: Number.NaN } }),
         }),
       ],
     })
