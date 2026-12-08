@@ -13,7 +13,7 @@ const codeReview: McpSkill = {
     'SKILL.md': skillMd(
       'code-review',
       "Review code using the team's checklist.",
-      'created: 2026-01-01\n',
+      'created: 2026-01-01\nupdated: 2026-01-01T12:30:00Z\nmetadata:\n  published: 2026-01-01\n  author: acme\n',
     ),
     'references/checklist.md': '- Tests\n- Names\n',
   },
@@ -49,11 +49,13 @@ describe('skills extension', () => {
       'skill://code-review/SKILL.md',
       'skill://acme/billing/refunds/SKILL.md',
     ])
-    // A YAML date stays the string the file has, as the spec's verbatim frontmatter requires.
+    // YAML dates and timestamps stay the strings the file has, as the spec's verbatim frontmatter requires.
     expect(listing.skills[0]!.frontmatter).toEqual({
       name: 'code-review',
       description: "Review code using the team's checklist.",
       created: '2026-01-01',
+      updated: '2026-01-01T12:30:00Z',
+      metadata: { published: '2026-01-01', author: 'acme' },
     })
 
     const [review, refund] = listing.skills
