@@ -3,7 +3,13 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, normalize } from 'pathe'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { DEFINITION_DIRS, discoverDefinitions, discoverExtensions } from '../src/module/discover.ts'
+import {
+  DEFINITION_DIRS,
+  discoverDefinitions,
+  discoverExtensions,
+  discoverSkills,
+} from '../src/module/discover.ts'
+import { loadSkills } from '../src/module/skills.ts'
 import { identityFromFilename, serverNameFromPackage } from '../src/module/naming.ts'
 
 // Normalized, so the expectations below read the same on Windows as what the
@@ -174,5 +180,70 @@ describe('discoverDefinitions', () => {
 
   it('answers nothing for a directory that holds no definitions', async () => {
     await expect(discoverDefinitions(`${dir}-does-not-exist`)).resolves.toEqual([])
+  })
+})
+
+describe('skills', () => {
+  let root: string
+
+  beforeAll(async () => {
+    root = normalize(await realpath(await mkdtemp(join(tmpdir(), 'mcp-skills-'))))
+  })
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  async function write(base: string, files: Record<string, string>) {
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(join(base, file, '..'), { recursive: true })
+      await writeFile(join(base, file), content)
+    }
+  }
+
+  const skillMd = (name: string) => `---\nname: ${name}\ndescription: ${name} skill\n---\n`
+
+  it('gives each file to the deepest skill containing it, and the first folder a skill path', async () => {
+    const app = join(root, 'owners/app')
+    const base = join(root, 'owners/base')
+    await write(join(app, 'skills'), {
+      'outer/SKILL.md': skillMd('outer'),
+      'outer/notes.md': 'outer notes',
+      'outer/inner/SKILL.md': skillMd('inner'),
+      'outer/inner/notes.md': 'inner notes',
+      'loose.md': 'belongs to no skill',
+    })
+    await write(join(base, 'skills'), {
+      'outer/SKILL.md': skillMd('outer'),
+      'outer/base-only.md': 'shadowed',
+      'shared/SKILL.md': skillMd('shared'),
+    })
+
+    const skills = await discoverSkills([join(app, 'skills'), join(base, 'skills')])
+    expect(skills.map(({ path, files }) => ({ path, files }))).toEqual([
+      { path: 'outer', files: ['notes.md', 'SKILL.md'] },
+      { path: 'outer/inner', files: ['notes.md', 'SKILL.md'] },
+      { path: 'shared', files: ['SKILL.md'] },
+    ])
+    expect(skills[0]!.dir).toBe(join(app, 'skills/outer'))
+  })
+
+  it('fails the build on a skill that breaks the Agent Skills rules', async () => {
+    const dir = join(root, 'invalid')
+    await write(join(dir, 'skills'), { 'review/SKILL.md': skillMd('code-review') })
+    await expect(loadSkills([join(dir, 'skills')])).rejects.toThrow(
+      'Skill "review" is invalid: `name` is "code-review", but must match the skill\'s directory',
+    )
+  })
+
+  it('keeps text files as text and inlines other bytes as base64', async () => {
+    const dir = join(root, 'binary')
+    await write(join(dir, 'skills'), { 'pack/SKILL.md': skillMd('pack') })
+    await writeFile(join(dir, 'skills/pack/blob.bin'), new Uint8Array([0, 255, 1]))
+    const [skill] = await loadSkills([join(dir, 'skills')])
+    expect(skill!.files).toEqual({
+      'SKILL.md': { text: skillMd('pack') },
+      'blob.bin': { base64: 'AP8B' },
+    })
   })
 })

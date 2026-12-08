@@ -32,6 +32,7 @@ const engineTests = [
   'schema',
   'scopes',
   'server-info',
+  'skills',
   'surface',
   'testing',
   'tool',

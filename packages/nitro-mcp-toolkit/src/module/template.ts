@@ -1,6 +1,8 @@
 import { configError } from '../runtime/errors.ts'
 import { DEFINITION_DIRS } from './discover.ts'
+import { renderSkills } from './skills.ts'
 import type { DefinitionDir, DiscoveredDefinition } from './discover.ts'
+import type { LoadedSkill } from './skills.ts'
 import type {
   McpModuleEvlogOptions,
   McpModuleFeedbackOptions,
@@ -48,7 +50,10 @@ function list(dir: DefinitionDir, definitions: DiscoveredDefinition[]): string {
  * The module the handler reads its definitions from: one import per discovered
  * file, and one array per kind.
  */
-export function renderRegistry(definitions: DiscoveredDefinition[]): string {
+export function renderRegistry(
+  definitions: DiscoveredDefinition[],
+  skills: readonly LoadedSkill[] = [],
+): string {
   const blocks = [BANNER]
 
   if (definitions.length > 0) {
@@ -58,7 +63,7 @@ export function renderRegistry(definitions: DiscoveredDefinition[]): string {
     )
   }
 
-  blocks.push(...DEFINITION_DIRS.map((dir) => list(dir, definitions)))
+  blocks.push(...DEFINITION_DIRS.map((dir) => list(dir, definitions)), renderSkills(skills))
 
   return `${blocks.join('\n\n')}\n`
 }
@@ -160,6 +165,12 @@ export function renderHandler(
       `  oauth: server.oauth && !('metadataPath' in server.oauth) ? { ...server.oauth, resource: server.oauth.resource ?? ${JSON.stringify(route)} } : server.oauth,`,
     )
   if (oauth) options.push(line('oauth', oauth))
+  // Folder skills come first; an index's own `skills`, a list or a function of the request, follows them.
+  options.push(
+    configPath
+      ? "  ...(folderSkills.length ? { skills: typeof server.skills === 'function' ? async (event) => [...folderSkills, ...(await server.skills(event))] : [...folderSkills, ...(server.skills ?? [])] } : {}),"
+      : '  ...(folderSkills.length ? { skills: folderSkills } : {}),',
+  )
   if (authPath) options.push('  auth: defineMcpAuth(auth),')
   options.push(
     // Resolved per call: Nitro 2 creates its app after route modules load.
@@ -185,7 +196,7 @@ export function renderHandler(
     ...(engine ? [`import { createMcpHandler } from 'nitro-mcp-toolkit/engines/sdk'`] : []),
     ...(evlog ? [`import { evlog } from 'nitro-mcp-toolkit/evlog'`] : []),
     ...(feedback ? [`import { feedback } from 'nitro-mcp-toolkit/feedback'`] : []),
-    `import { events, prompts, resources, tools } from ${JSON.stringify(registryId)}`,
+    `import { events, prompts, resources, skills as folderSkills, tools } from ${JSON.stringify(registryId)}`,
   ]
 
   const selectedPlugins = [

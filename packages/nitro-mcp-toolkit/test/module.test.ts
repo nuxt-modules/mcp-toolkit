@@ -107,6 +107,27 @@ describe('the mcp() module', () => {
       export const events = [
         fromFile(_5, {"file":"events/deploy-finished.ts"}),
       ]
+
+      const fromBase64 = (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0))
+
+      export const skills = [
+        {
+          path: "acme/billing/refunds",
+          files: {
+            "SKILL.md": "---\\nname: refunds\\ndescription: Process refunds per company policy.\\n---\\n\\n# Refunds\\n",
+            "templates/logo.png": fromBase64("iVBORwD/"),
+          },
+          [Symbol.for('nitro-mcp-toolkit.skill.frontmatter')]: {"name":"refunds","description":"Process refunds per company policy."},
+        },
+        {
+          path: "code-review",
+          files: {
+            "references/checklist.md": "- Tests\\n- Names\\n",
+            "SKILL.md": "---\\nname: code-review\\ndescription: Review code using the team's checklist.\\ncreated: 2026-01-01\\n---\\n\\n# Code review\\n\\nRead \`references/checklist.md\`, then review the diff.\\n",
+          },
+          [Symbol.for('nitro-mcp-toolkit.skill.frontmatter')]: {"name":"code-review","description":"Review code using the team's checklist.","created":"2026-01-01"},
+        },
+      ]
       "
     `)
   })
@@ -126,12 +147,13 @@ describe('the mcp() module', () => {
       import { useNitroHooks } from 'nitro/app'
       import { createMcpHandler, mcpHooksObserver } from 'nitro-mcp-toolkit'
       import plugins from "<fixture>/server/mcp-admin/extensions.ts"
-      import { events, prompts, resources, tools } from "#mcp/admin-mcp/registry"
+      import { events, prompts, resources, skills as folderSkills, tools } from "#mcp/admin-mcp/registry"
 
       const handler = createMcpHandler({
         name: "admin-fixture",
         version: "1.0.0",
         tracing: {"route":"admin/mcp"},
+        ...(folderSkills.length ? { skills: folderSkills } : {}),
         observers: [mcpHooksObserver({ callHook: (name, ...args) => useNitroHooks().callHook(name, ...args) })],
         tools,
         resources,
@@ -416,13 +438,14 @@ describe('the mcp() module', () => {
       import { useNitroHooks } from 'nitro/app'
       import { createMcpHandler, mcpHooksObserver } from 'nitro-mcp-toolkit'
       import plugins from "<fixture>/server/mcp-admin/extensions.ts"
-      import { events, prompts, resources, tools } from "#mcp/oauth-mcp/registry"
+      import { events, prompts, resources, skills as folderSkills, tools } from "#mcp/oauth-mcp/registry"
 
       const handler = createMcpHandler({
         name: "oauth-fixture",
         tracing: {"route":"oauth/mcp"},
         version: "2.3.4",
         oauth: {"resource":"http://localhost:3030/oauth/mcp","issuer":["http://localhost:3030","http://localhost:3030/api/auth"],"jwt":{"jwks":"http://localhost:3030/api/auth/jwks"},"scopes":["mcp:read"]},
+        ...(folderSkills.length ? { skills: folderSkills } : {}),
         observers: [mcpHooksObserver({ callHook: (name, ...args) => useNitroHooks().callHook(name, ...args) })],
         tools,
         resources,
@@ -612,6 +635,70 @@ describe('a static build', () => {
   })
 })
 
+describe('skill folders named in module options', () => {
+  const skillMd = (name: string, description: string) =>
+    `---\nname: ${name}\ndescription: ${description}\n---\n`
+
+  it('serves them after the definitions directory, which wins a shared skill path', async () => {
+    const root = await tempApp('nitro-mcp-skill-folders-')
+    const files: Record<string, string> = {
+      'server/mcp/skills/review/SKILL.md': skillMd('review', 'From server/mcp.'),
+      'skills/review/SKILL.md': skillMd('review', 'Shadowed by server/mcp.'),
+      'skills/release/SKILL.md': skillMd('release', 'From the repository skills folder.'),
+      '.agents/skills/triage/SKILL.md': skillMd('triage', 'From .agents/skills.'),
+    }
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(join(root, file, '..'), { recursive: true })
+      await writeFile(join(root, file), content)
+    }
+    const nitro = await createNitro({
+      rootDir: root,
+      dev: false,
+      preset: 'standard',
+      modules: [mcp({ skills: ['skills', '.agents/skills'] })],
+    })
+    try {
+      const registry = await render(nitro, '#mcp/mcp/registry')
+      const served = [...registry.matchAll(/path: "([^"]+)"/g)].map(([, path]) => path)
+      expect(served).toEqual(['release', 'review', 'triage'])
+      expect(registry).toContain('From server/mcp.')
+      expect(registry).not.toContain('Shadowed by server/mcp.')
+      expect(registry).toContain('From .agents/skills.')
+    } finally {
+      await nitro.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rebuilds in development when a skill in one of them is edited', async () => {
+    const root = await tempApp('nitro-mcp-watch-skill-folders-')
+    const file = join(root, 'skills/guide/SKILL.md')
+    await mkdir(join(root, 'skills/guide'), { recursive: true })
+    await mkdir(join(root, 'server/mcp'), { recursive: true })
+    await writeFile(file, skillMd('guide', 'A guide.'))
+    const nitro = await createNitro({
+      rootDir: root,
+      dev: true,
+      preset: 'nitro-dev',
+      modules: [mcp({ skills: 'skills' })],
+    })
+    let reloads = 0
+    nitro.hooks.hook('build:reload', () => {
+      reloads += 1
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(reloads).toBe(0)
+      await writeFile(file, skillMd('guide', 'An edited guide.'))
+      await vi.waitFor(() => expect(reloads).toBeGreaterThan(0), { timeout: 10_000 })
+      expect(await render(nitro, '#mcp/mcp/registry')).toContain('An edited guide.')
+    } finally {
+      await nitro.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('an empty definitions directory', () => {
   it('still generates an array per kind', async () => {
     const nitro = await createNitro({
@@ -631,6 +718,8 @@ describe('an empty definitions directory', () => {
       export const prompts = []
 
       export const events = []
+
+      export const skills = []
       "
     `)
 
@@ -693,7 +782,7 @@ describe('the report of what each endpoint serves', () => {
 
     expect(info()).toMatchInlineSnapshot(`
       [
-        "[mcp] /mcp serves 3 tools, 1 resource, 1 prompt, 1 event from server/mcp",
+        "[mcp] /mcp serves 3 tools, 1 resource, 1 prompt, 1 event, 2 skills from server/mcp",
         "[mcp] /admin/mcp serves 1 tool from server/mcp-admin, with extensions.ts",
       ]
     `)
@@ -883,6 +972,21 @@ describe('watching for definitions in development', () => {
     const afterAdd = reloads
     await rm(file)
     await vi.waitFor(() => expect(reloads).toBeGreaterThan(afterAdd), { timeout: 10_000 })
+  })
+
+  // Skill files are inlined into the registry, so an edit needs a rebuild as much as a new file.
+  it('rebuilds when a skill appears and when one of its files is edited', async () => {
+    const file = join(root, 'server/mcp/skills/guide/SKILL.md')
+    const before = reloads
+    await mkdir(join(root, 'server/mcp/skills/guide'), { recursive: true })
+    await writeFile(file, '---\nname: guide\ndescription: A guide.\n---\n')
+    await vi.waitFor(() => expect(reloads).toBeGreaterThan(before), { timeout: 10_000 })
+    expect(await render(nitro, '#mcp/mcp/registry')).toContain('A guide.')
+
+    const afterAdd = reloads
+    await writeFile(file, '---\nname: guide\ndescription: An edited guide.\n---\n')
+    await vi.waitFor(() => expect(reloads).toBeGreaterThan(afterAdd), { timeout: 10_000 })
+    expect(await render(nitro, '#mcp/mcp/registry')).toContain('An edited guide.')
   })
 
   it('ignores files that cannot hold a definition', async () => {

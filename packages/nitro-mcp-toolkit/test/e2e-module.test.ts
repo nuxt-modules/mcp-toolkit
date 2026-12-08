@@ -3,11 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'pathe'
 import { build, createNitro } from 'nitro/builder'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import { fixtureDir, modules } from './helpers/discovery-fixture.ts'
 import { composedOptions, composedVirtual } from './helpers/composed-server.ts'
 import mcp from '../src/module/index.ts'
-import { EVENTS_EXTENSION, MODERN_PROTOCOL_VERSION } from '../src/runtime/index.ts'
+import {
+  EVENTS_EXTENSION,
+  MODERN_PROTOCOL_VERSION,
+  SKILLS_EXTENSION,
+} from '../src/runtime/index.ts'
 import type { Nitro } from 'nitro/types'
 import type { Client } from '@modelcontextprotocol/client'
 
@@ -248,6 +253,39 @@ describe('a built Nitro app using the module', () => {
     })
   })
 
+  it('serves the skills folder, verified by the official skills client', async () => {
+    const skills = new SkillsClient(client)
+    const { skills: entries } = await skills.list()
+    expect(entries.map((skill) => skill.uri)).toEqual([
+      'skill://acme/billing/refunds/SKILL.md',
+      'skill://code-review/SKILL.md',
+    ])
+    const [refunds, review] = entries
+    // The nested skill owns its files; the YAML date stays the string the file has.
+    expect(refunds!.resources).toHaveLength(2)
+    expect(review!.frontmatter).toMatchObject({ name: 'code-review', created: '2026-01-01' })
+    expect(await skills.read(review!, 'references/checklist.md')).toMatchObject({
+      verified: true,
+      text: '- Tests\n- Names\n',
+    })
+    const logo = await skills.read(refunds!, 'templates/logo.png')
+    expect([...logo.bytes]).toEqual([0x89, 0x50, 0x4e, 0x47, 0, 255])
+    expect((await adminClient.listResources()).resources).toEqual([])
+  })
+
+  it('serves folder skills before the index skills of the current request', async () => {
+    const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
+    await using indexed = await createMcpTestClient(handler, {
+      url: 'http://localhost/indexed/mcp',
+      headers: { authorization: 'Bearer index-token', 'x-org': 'acme' },
+    })
+    const { skills } = await new SkillsClient(indexed).list()
+    expect(skills.map((skill) => skill.uri)).toEqual([
+      'skill://runtime-guide/SKILL.md',
+      'skill://acme/policy/SKILL.md',
+    ])
+  })
+
   it('keeps the second server on its own definitions', async () => {
     const { tools } = await adminClient.listTools()
 
@@ -278,7 +316,10 @@ describe('a built Nitro app using the module', () => {
   })
 
   it('leaves a server without an extensions file advertising only what it serves itself', () => {
-    expect(client.getServerCapabilities()?.extensions).toEqual({ [EVENTS_EXTENSION]: {} })
+    expect(client.getServerCapabilities()?.extensions).toEqual({
+      [EVENTS_EXTENSION]: {},
+      [SKILLS_EXTENSION]: { directoryRead: true },
+    })
   })
 
   it('publishes a Server Card and catalog entry only for endpoints that opted in', async () => {

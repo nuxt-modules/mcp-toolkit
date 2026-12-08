@@ -1,0 +1,2 @@
+# Skill fixtures are served byte for byte, digests included, so Windows checkouts must not rewrite their line endings.
+packages/nitro-mcp-toolkit/test/fixtures/**/skills/** -text

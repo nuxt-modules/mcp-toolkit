@@ -87,6 +87,7 @@ export default defineNuxtModule<ModuleOptions>({
         const instance = createModule({
           ...config,
           ...(typeof config.auth === 'string' ? { auth: resolvePath(nuxt.options.rootDir, resolveAlias(config.auth, nuxt.options.alias)) } : {}),
+          ...(config.skills ? { skills: (typeof config.skills === 'string' ? [config.skills] : config.skills).map(folder => resolvePath(nuxt.options.rootDir, resolveAlias(folder, nuxt.options.alias))) } : {}),
           route,
           dir: [...new Set(dirs.flatMap(root => layers.map(layer => resolvePath(layer.server, root))))],
         })

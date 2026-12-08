@@ -118,3 +118,7 @@ Use the DevTools MCP Inspector launcher or `@nuxtjs/mcp-toolkit/testing`. Test b
 ## Events (experimental)
 
 `defineMcpEvent` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) with webhook and poll delivery. Read [events](references/events.md) before adding an event type, webhook storage, or a ChatGPT, eve, or AI SDK subscriber.
+
+## Skills (experimental)
+
+A server serves Agent Skills over MCP (SEP-2640) with no extension file. Put each skill in its own directory under `server/mcp/skills/<path>/` with a `SKILL.md` whose frontmatter has `name` (lowercase, matching the directory) and `description`; supporting files sit beside it. To serve skills kept elsewhere, such as a repository's `skills/` or `.agents/skills/`, set `mcp: { skills: ['skills', '.agents/skills'] }` (root-relative) instead of symlinking. The folder is inlined at build time and a broken skill fails the build with `mcp.INVALID_SKILL`. For skills that depend on the caller, return `[{ path, files }]` from `defineMcpServer({ skills: (event) => ... })`; files are strings or `Uint8Array`, and `SKILL.md` carries its own frontmatter. Do not compute digests, listings or `skill://` resources yourself, and do not install the SDK's `SkillsExtension`: the toolkit serves `skills/list`, `skills/get`, directory reads and file reads on both engines. Docs: `/core/skills`.

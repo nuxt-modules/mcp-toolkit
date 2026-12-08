@@ -84,6 +84,53 @@ async function discoverDirectory(dir: string): Promise<DiscoveredDefinition[]> {
   return perDir.flat()
 }
 
+/** A skill under `<dir>/skills/`: the directory of a `SKILL.md`, and every file it owns. */
+export interface DiscoveredSkill {
+  /** Path under `skills/`, such as `acme/billing/refunds`. */
+  path: string
+  /** Absolute path of the skill's directory. */
+  dir: string
+  /** Paths relative to `dir`, sorted. A nested skill's files belong to it, not to this one. */
+  files: string[]
+}
+
+/** The skill folders an endpoint serves: `skills/` in each definitions root, then `extra`, in priority order. */
+export function skillFolders(
+  dir: string | readonly string[],
+  extra: readonly string[] = [],
+): string[] {
+  return [...(typeof dir === 'string' ? [dir] : dir).map((root) => join(root, 'skills')), ...extra]
+}
+
+/**
+ * Find every skill in `folders`, each a directory such as `server/mcp/skills`.
+ * A directory holding a `SKILL.md` is a skill, and a file belongs to the
+ * deepest skill containing it. The first folder holding a skill path wins.
+ */
+export async function discoverSkills(folders: readonly string[]): Promise<DiscoveredSkill[]> {
+  const skills = new Map<string, DiscoveredSkill>()
+  for (const base of folders) {
+    const paths = (
+      await glob('**/*', { cwd: base, onlyFiles: true, expandDirectories: false })
+    ).sort((a, b) => a.localeCompare(b))
+    const owners = paths
+      .filter((path) => basename(path) === 'SKILL.md')
+      .map((path) => dirname(path))
+      .filter((path) => path !== '.')
+      // Deepest first, so a nested skill claims its own files.
+      .sort((a, b) => b.length - a.length)
+    const found = new Map<string, DiscoveredSkill>(
+      owners.map((path) => [path, { path, dir: join(base, path), files: [] }]),
+    )
+    for (const path of paths) {
+      const owner = owners.find((candidate) => path.startsWith(`${candidate}/`))
+      if (owner) found.get(owner)!.files.push(relative(owner, path))
+    }
+    for (const [path, skill] of found) if (!skills.has(path)) skills.set(path, skill)
+  }
+  return [...skills.values()].sort((a, b) => a.path.localeCompare(b.path))
+}
+
 /**
  * The optional extensions file beside the three directories, `extensions.ts` or
  * its former name `plugins.ts`. Its default export is installed on the

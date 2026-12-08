@@ -47,6 +47,8 @@ export type {
   McpTaskStatus,
   McpTasksOptions,
 } from './tasks.ts'
+export { SKILLS_EXTENSION } from './skills.ts'
+export type { McpSkill, McpSkills } from './skills.ts'
 export { defineMcpPrompt } from './prompt.ts'
 export { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 export { defineMcpResource } from './resource.ts'

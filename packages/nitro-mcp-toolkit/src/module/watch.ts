@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { watch } from 'node:fs/promises'
+import { stat, watch } from 'node:fs/promises'
 // `fs.watch` is the one caller that must be handed the platform's own
 // separators: on Windows libuv compares the paths it reports against the one it
 // was given and aborts the process when they differ, so a `/` here would take
@@ -12,6 +12,7 @@ import {
   discoverDefinitions,
   discoverExtensions,
   discoverServerConfig,
+  discoverSkills,
   isExtensionsFile,
   isServerConfigFile,
 } from './discover.ts'
@@ -44,32 +45,59 @@ function watchableRoot(dir: string): string {
  * — a moved folder reports only itself, and on Linux a recursive watch attaches
  * to a new subdirectory too late to report what was written into it.
  */
-function couldChangeServed(dir: string, path: string): boolean {
+function couldChangeServed(dir: string, path: string, scope: WatchScope): boolean {
+  if (isUnder(skillsOf(dir, scope), path)) return true
+  if (scope === 'skills') return false
+
   if (extname(path) && !DEFINITION_FILE_RE.test(path)) return false
 
   if (isExtensionsFile(dir, path) || isServerConfigFile(dir, path)) return true
 
-  return DEFINITION_DIRS.some((definitionDir) => {
-    const scanned = join(dir, definitionDir)
-
-    return (
-      path === scanned || path.startsWith(`${scanned}${sep}`) || scanned.startsWith(`${path}${sep}`)
-    )
-  })
+  return DEFINITION_DIRS.some((definitionDir) => isUnder(join(dir, definitionDir), path))
 }
 
-/** What the generated modules would import, as one string to compare against. */
-async function served(dir: string): Promise<string> {
-  const [definitions, plugins, config] = await Promise.all([
-    discoverDefinitions(dir),
-    discoverExtensions(dir),
-    discoverServerConfig(dir),
+/** A definitions root, or a skill folder named in module options. */
+type WatchScope = 'definitions' | 'skills'
+
+function skillsOf(dir: string, scope: WatchScope): string {
+  return scope === 'skills' ? dir : join(dir, 'skills')
+}
+
+/** Whether `path` is `scanned`, inside it, or a directory on the way to it. */
+function isUnder(scanned: string, path: string): boolean {
+  return (
+    path === scanned || path.startsWith(`${scanned}${sep}`) || scanned.startsWith(`${path}${sep}`)
+  )
+}
+
+/**
+ * What the generated modules would import, as one string to compare against.
+ * Skill files are inlined rather than imported, so their edit times count too.
+ */
+async function served(dir: string, scope: WatchScope): Promise<string> {
+  const definitionsOnly = <T>(scan: () => Promise<T[]>) =>
+    scope === 'skills' ? Promise.resolve([]) : scan()
+  const [definitions, plugins, config, skills] = await Promise.all([
+    definitionsOnly(() => discoverDefinitions(dir)),
+    definitionsOnly(() => discoverExtensions(dir)),
+    definitionsOnly(() => discoverServerConfig(dir)),
+    discoverSkills([skillsOf(dir, scope)]),
   ])
+  const skillFiles = await Promise.all(
+    skills.flatMap((skill) =>
+      skill.files.map(async (file) => {
+        const path = join(skill.dir, file)
+        const stats = await stat(path).catch(() => undefined)
+        return `${path}@${stats?.mtimeMs}:${stats?.size}`
+      }),
+    ),
+  )
 
   return [
     ...definitions.map((definition) => definition.file),
     ...plugins.map((path) => basename(path)),
     ...config.map((path) => basename(path)),
+    ...skillFiles,
   ].join('|')
 }
 
@@ -88,6 +116,7 @@ export function watchDefinitions(
   nitro: McpNitro,
   dir: string,
   reload: McpNitroHost['reload'],
+  scope: WatchScope = 'definitions',
 ): void {
   const controller = new AbortController()
 
@@ -99,12 +128,12 @@ export function watchDefinitions(
   const startedEmpty = !existsSync(dir)
 
   void (async () => {
-    let generated = startedEmpty ? '' : await served(dir)
+    let generated = startedEmpty ? '' : await served(dir, scope)
 
     const reloadIfChanged = async (): Promise<void> => {
       await new Promise((settle) => setTimeout(settle, SETTLE_MS))
 
-      const current = await served(dir)
+      const current = await served(dir, scope)
 
       if (current === generated) return
 
@@ -136,12 +165,14 @@ export function watchDefinitions(
 
           if (done) break
 
-          // `rename` is what an added or removed file reports; `change` is an edit.
+          // `rename` is what an added or removed file reports; `change` is an edit,
+          // which only matters for skill files, since nothing imports them.
+          const changed = value.filename ? resolve(root, value.filename) : undefined
           if (
             inside &&
-            value.eventType === 'rename' &&
-            value.filename &&
-            couldChangeServed(dir, resolve(root, value.filename))
+            changed &&
+            (value.eventType === 'rename' || isUnder(skillsOf(dir, scope), changed)) &&
+            couldChangeServed(dir, changed, scope)
           ) {
             await reloadIfChanged()
           }
