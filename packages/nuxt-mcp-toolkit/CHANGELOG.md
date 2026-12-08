@@ -1,5 +1,11 @@
 # @nuxtjs/mcp-toolkit
 
+## 0.24.6
+
+### Patch Changes
+
+- [#486](https://github.com/nuxt-modules/mcp-toolkit/pull/486) [`680b128`](https://github.com/nuxt-modules/mcp-toolkit/commit/680b128ee42e0675c426843ac15f7179b6a5ef9e) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Send `useMcpElicitation()` requests on the stream of the request being handled, so `form()`, `confirm()` and `url()` no longer hang. They previously went to the client's standalone SSE stream, which the client opens only after `connect()` returns, and which a client may not open at all: a request sent before that stream existed was dropped, and the tool call waited until it timed out.
+
 ## 0.24.5
 
 ### Patch Changes
