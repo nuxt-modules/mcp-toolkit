@@ -36,6 +36,8 @@ The 1.0 migration targets the current published MCP specification, presently `20
 
 Both published packages go through the same flow: add a changeset, merge, and the `release` workflow opens a "Version Packages" PR; merging that PR publishes to npm and creates a GitHub Release per package. `main` publishes stable 0.x versions under `latest`, while `v1` publishes `1.0.0-beta.N` under `beta`. Breaking changes on the stable 0.x line use `minor` changesets; the 1.0 stack uses `major` changesets.
 
+`v0` is cut from `main` for 0.x maintenance after 1.0. It runs its own copy of the release workflow and publishes with `--tag 0x`, so a 0.x patch never takes `latest` back from 1.x; npm refuses `0.x` as a tag because it is a semver range. Until the 1.0 cutover, 0.x fixes still land on `main`, which owns `latest`; after it, open them against `v0`.
+
 `v1` is in Changesets prerelease mode with the `beta` tag, and its Changesets base branch is `v1`. The release workflow runs automatically after merges into `main` or `v1`: pending changesets open a version PR against that branch, and merging the version PR publishes its packages. Do not merge a version PR, enter or exit prerelease mode, or dispatch a release without the maintainer's explicit instruction. The foundation activates beta mode and includes major changesets for both packages; versions change in the generated version PR.
 
 **Every user-facing change to a published package needs a changeset.** Before opening a PR that touches `packages/nuxt-mcp-toolkit` or `packages/nitro-mcp-toolkit`, run `pnpm changeset` and commit the generated `.changeset/*.md` file alongside the code.

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 interface LifecycleCase {
-  id: 'plain' | 'schema' | 'thrown' | 'protocol'
+  id: 'plain' | 'object' | 'schema' | 'thrown' | 'protocol'
   label: string
   handlerLines: { muted?: string, code: string }[]
   stageLabel: string
@@ -29,7 +29,28 @@ const cases: LifecycleCase[] = [
       { text: '  }]', accent: 'primary' },
       { text: '}', accent: 'muted' },
     ],
-    note: 'Without outputSchema, strings, numbers, booleans, arrays, and plain objects become a single text block.',
+    note: 'Without outputSchema, strings, numbers, booleans, and arrays become a single text block.',
+  },
+  {
+    id: 'object',
+    label: 'Plain object',
+    handlerLines: [
+      { muted: '// no outputSchema', code: '' },
+      { code: 'return { id: \'A-19\', total: 42 }' },
+    ],
+    stageLabel: 'Structure object',
+    wireStatus: 'structuredContent',
+    wireTone: 'primary',
+    wireLines: [
+      { text: '{', accent: 'muted' },
+      { text: '  "structuredContent": { "id": "A-19", "total": 42 },', accent: 'primary' },
+      { text: '  "content": [{' },
+      { text: '    "type": "text",' },
+      { text: '    "text": "{\\"id\\":\\"A-19\\",\\"total\\":42}"' },
+      { text: '  }]' },
+      { text: '}', accent: 'muted' },
+    ],
+    note: 'A plain object is sent as structuredContent, mirrored as compact JSON text, even without outputSchema.',
   },
   {
     id: 'schema',
@@ -46,7 +67,7 @@ const cases: LifecycleCase[] = [
       { text: '  "structuredContent": { "quotient": 5 },', accent: 'primary' },
       { text: '  "content": [{' },
       { text: '    "type": "text",' },
-      { text: '    "text": "{\\"quotient\\": 5}"' },
+      { text: '    "text": "{\\"quotient\\":5}"' },
       { text: '  }]' },
       { text: '}', accent: 'muted' },
     ],
@@ -73,7 +94,7 @@ const cases: LifecycleCase[] = [
       { text: '  }]' },
       { text: '}', accent: 'muted' },
     ],
-    note: 'Thrown Errors and H3 errors become in-band isError results so the model can read the failure and recover.',
+    note: 'H3 and evlog errors become isError results with their message. Any other thrown error becomes mcp.TOOL_FAILED, with its details kept in the server logs.',
   },
   {
     id: 'protocol',
