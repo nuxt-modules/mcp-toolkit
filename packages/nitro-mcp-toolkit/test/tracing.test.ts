@@ -374,6 +374,8 @@ describe('built-in tracing', () => {
     const VERCEL = Symbol.for('@vercel/request-context')
     interface Sent {
       name: string
+      traceId: string
+      parentSpanId?: string
       spanId: string
       startTimeUnixNano: string
       endTimeUnixNano: string
@@ -381,8 +383,13 @@ describe('built-in tracing', () => {
       events: unknown[]
       attributes: unknown[]
     }
-    const reported: { resourceSpans: { scopeSpans: { spans: Sent[] }[] }[] }[] = []
-    const telemetry = {
+    const reported: {
+      resourceSpans: { resource: { attributes: unknown[] }; scopeSpans: { spans: Sent[] }[] }[]
+    }[] = []
+    const telemetry: {
+      rootSpanContext?: { traceId: string; spanId: string; traceFlags: number }
+      reportSpans: (data: (typeof reported)[number]) => void
+    } = {
       rootSpanContext: {
         traceId: '0af7651916cd43dd8448eb211c80319c',
         spanId: 'b7ad6b7169203331',
@@ -428,6 +435,9 @@ describe('built-in tracing', () => {
           { key: 'mcp.response.bytes', value: { intValue: 40 } },
         ]),
       )
+      expect(reported[0]!.resourceSpans[0]!.resource.attributes).toEqual([
+        { key: 'service.name', value: { stringValue: 'nitro-mcp-toolkit' } },
+      ])
       const failed = sent.find((span) => span.name === 'tools/call boom')!
       expect(failed.status).toEqual({ code: 2 })
       expect(failed.events[0]).toMatchObject({
@@ -435,6 +445,23 @@ describe('built-in tracing', () => {
         attributes: expect.arrayContaining([
           { key: 'exception.message', value: { stringValue: 'boom' } },
         ]),
+      })
+
+      // Without Vercel's root span, spans join the request's traceparent instead.
+      reported.length = 0
+      telemetry.rootSpanContext = undefined
+      await using traced = await serve(
+        { tools: [add] },
+        { headers: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' } },
+      )
+      await traced.callTool({ name: 'add', arguments: { a: 1, b: 2 } })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const joined = reported
+        .flatMap((data) => data.resourceSpans[0]!.scopeSpans[0]!.spans)
+        .find((span) => span.name === 'tools/call add')!
+      expect(joined).toMatchObject({
+        traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+        parentSpanId: '00f067aa0ba902b7',
       })
     } finally {
       Reflect.deleteProperty(globalThis, VERCEL)

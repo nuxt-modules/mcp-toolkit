@@ -221,7 +221,11 @@ function dated(value: unknown): string | undefined {
 }
 
 function clientTrace(meta: Record<string, unknown> | undefined): McpSpanContext | undefined {
-  const match = typeof meta?.traceparent === 'string' && TRACEPARENT.exec(meta.traceparent.trim())
+  return traceparent(meta?.traceparent)
+}
+
+function traceparent(value: unknown): McpSpanContext | undefined {
+  const match = typeof value === 'string' && TRACEPARENT.exec(value.trim())
   if (!match) return undefined
   const [, version, traceId, spanId, flags] = match
   if (version === 'ff' || /^0+$/.test(traceId!) || /^0+$/.test(spanId!)) return undefined
@@ -516,7 +520,10 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
     ): Promise<Response> {
       if (event.req.method !== 'POST') return next(event)
       const api: OpenTelemetry = Reflect.get(globalThis, API_KEY) ?? {}
-      const tracer = options.tracer ?? api.trace?.getTracer('nitro-mcp-toolkit') ?? vercelTracer()
+      const tracer =
+        options.tracer ??
+        api.trace?.getTracer('nitro-mcp-toolkit') ??
+        vercelTracer(traceparent(event.req.headers.get('traceparent')))
       if (!tracer) return next(event)
 
       const trace = await begin(event, tracer, api, limits).catch((error: unknown) => {

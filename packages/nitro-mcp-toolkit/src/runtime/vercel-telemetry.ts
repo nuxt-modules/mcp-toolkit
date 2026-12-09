@@ -35,19 +35,29 @@ function flags(context: McpSpanContext): number {
   return HAS_IS_REMOTE | (context.isRemote ? IS_REMOTE : 0) | (context.traceFlags & 0xff)
 }
 
+function serviceName(): string {
+  const env: Record<string, string | undefined> | undefined = Reflect.get(
+    globalThis,
+    'process',
+  )?.env
+  return env?.OTEL_SERVICE_NAME || env?.VERCEL_GIT_REPO_SLUG || 'nitro-mcp-toolkit'
+}
+
 /**
  * A tracer that hands MCP spans straight to Vercel's request telemetry, as
- * OTLP JSON, when the app registered no tracer provider. `undefined` outside
- * a Vercel function or with Vercel tracing off.
+ * OTLP JSON, when the app registered no tracer provider. Spans join Vercel's
+ * root span, or else the request's `traceparent`, as `@vercel/otel`'s
+ * propagators do. `undefined` outside a Vercel function or with Vercel tracing off.
  *
  * @internal
  */
-export function vercelTracer(): McpTracer | undefined {
+export function vercelTracer(inbound: McpSpanContext | undefined): McpTracer | undefined {
   const requestContext: { get?(): { telemetry?: VercelTelemetry } | undefined } | undefined =
     Reflect.get(globalThis, REQUEST_CONTEXT)
   const telemetry = requestContext?.get?.()?.telemetry
   if (!telemetry) return undefined
-  const root = telemetry.rootSpanContext
+  const root = telemetry.rootSpanContext ?? inbound
+  const resource = { attributes: attributes({ 'service.name': serviceName() }) }
   const traceId = root?.traceId ?? randomHex(16)
 
   return {
@@ -81,7 +91,7 @@ export function vercelTracer(): McpTracer | undefined {
           telemetry.reportSpans({
             resourceSpans: [
               {
-                resource: { attributes: [] },
+                resource,
                 scopeSpans: [
                   {
                     scope: { name: 'nitro-mcp-toolkit' },
