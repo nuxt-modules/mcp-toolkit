@@ -1,20 +1,17 @@
 # Nuxt MCP Starter
 
-A Nuxt 4.6 or later app with one tool, one resource, and one prompt, using explicit imports from `@nuxtjs/mcp-toolkit/server`.
+A Nuxt 4.7 or later app with one tool, one resource, and one prompt, using explicit imports from `@nuxtjs/mcp-toolkit/server`.
 
-## Copy the beta template
-
-Copy `apps/mcp-starter` from the `v1` branch after the implementation stack has merged there. Install `@nuxtjs/mcp-toolkit@beta` explicitly in the copied application; the template manifest's current `^0.24.3` dependency selects the stable line until the release process updates it.
+## Copy the template
 
 ```sh
-npx giget@latest gh:nuxt-modules/mcp-toolkit/apps/mcp-starter#v1 my-nuxt-mcp
+npx giget@latest gh:nuxt-modules/mcp-toolkit/apps/mcp-starter my-nuxt-mcp
 cd my-nuxt-mcp
-pnpm add @nuxtjs/mcp-toolkit@beta
-pnpm exec nuxt prepare
+pnpm install
 pnpm dev
 ```
 
-Before the first beta publication, use the exact package-preview installation command on the reviewed PR. Preview packages let you test the implementation before merging the beta version PR.
+The template depends on `@nuxtjs/mcp-toolkit` 1.x and Nuxt 4.7 or later; `package.json` is the source of truth for both versions. For the 0.x template, copy from the `v0` branch (`…/apps/mcp-starter#v0`).
 
 The site serves at `http://localhost:3000`; connect an MCP client to `http://localhost:3000/mcp`. See [connection](https://mcp-toolkit.nuxt.dev/getting-started/connection) and [OAuth](https://mcp-toolkit.nuxt.dev/getting-started/oauth). Configure authentication before exposing private data.
 

@@ -2,7 +2,7 @@ I'm using the Nuxt MCP 1.0 beta starter from `nuxt-modules/mcp-toolkit` (`apps/m
 
 Scaffolded it with:
 
-- `npx giget@latest gh:nuxt-modules/mcp-toolkit/apps/mcp-starter#v1 my-app`
+- `npx giget@latest gh:nuxt-modules/mcp-toolkit/apps/mcp-starter my-app`
 
 After the implementation stack lands on `v1`, install `@nuxtjs/mcp-toolkit@beta` explicitly, run `pnpm exec nuxt prepare`, then `pnpm dev`. Before the first beta publication, use the exact reviewed PR package-preview installation command. Requires Nuxt 4.6 or later.
 

@@ -9,10 +9,10 @@ seo:
 ::landing-hero
 ---
 badge:
-  label: 1.0 Beta · Nitro 2 & 3 · h3-mcp
+  label: 1.0 · Nitro 2 & 3 · h3-mcp
   to: /1.x/getting-started/migration
 command: npx skills add https://mcp-toolkit.nuxt.dev
-installCommand: pnpm add @nuxtjs/mcp-toolkit@beta
+installCommand: pnpm add @nuxtjs/mcp-toolkit
 linkLabel: Get Started
 linkTo: /1.x/getting-started/installation
 secondary:
@@ -190,7 +190,7 @@ Browse discovered schemas, run tools with generated forms, and inspect responses
 
 ::landing-cta
 ---
-installCommand: pnpm add @nuxtjs/mcp-toolkit@beta
+installCommand: pnpm add @nuxtjs/mcp-toolkit
 links:
   - label: Get Started
     to: /1.x/getting-started/installation
@@ -207,5 +207,5 @@ links:
 Get started with Nuxt MCP Toolkit
 
 #description
-Install the 1.0 beta and connect your Nuxt app to any MCP client.
+Install 1.0 and connect your Nuxt app to any MCP client.
 ::
