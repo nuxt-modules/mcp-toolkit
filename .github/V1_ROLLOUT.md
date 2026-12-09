@@ -83,4 +83,6 @@ Do not run `changeset publish` locally. The release workflow remains responsible
 
 ## General availability
 
-Promotion is a separate maintainer decision after beta testing. Prepare the stable 1.0 versions, remove prerelease state and the CI merge restriction deliberately, and review the integration branch's PR into `main`. Only then does the existing stable release flow publish 1.0 on `latest`.
+Promotion is a separate maintainer decision after beta testing. The cutover branch exits prerelease mode, makes `main` the Changesets base branch and the only release branch, removes the CI merge restriction, and makes 1.x the default docs version with 0.x cloned from `v0`. `main` is an ancestor of `v1`, so the cutover lands by fast-forwarding `main`, which keeps the history that a squash merge would flatten. The release workflow on `main` then opens a version PR for `1.0.0`; merging it publishes 1.0 on `latest`.
+
+0.x maintenance continues on `v0`, cut from `main` before the cutover, which publishes under the `0x` dist-tag.

@@ -24,27 +24,25 @@ The repo pins Node in `.node-version` and pnpm in `packageManager`. Run from the
 
 ## Branches
 
-1.0 work targets `v1`, the integration branch, with small dependent PRs following [the rollout plan](.github/V1_ROLLOUT.md). Stable 0.x work continues on `main`. Do not open the integration branch or its stack against `main` before GA; CI rejects that route.
+`main` carries 1.x: open pull requests against it. 0.x maintenance lives on `v0`; open 0.x fixes against `v0`. The `v1` integration branch is retired, and [the rollout plan](.github/V1_ROLLOUT.md) records how 1.0 was built. Commits carry no `Co-Authored-By`, Amp thread, or other agent trailers.
 
-Open pull requests for 1.0 work against `v1` (`gh pr create --base v1`). Commits on `v1` carry no `Co-Authored-By`, Amp thread, or other agent trailers.
-
-Built-in MCP Apps are excluded from the 1.0 beta: do not restore `defineMcpApp`, `useMcpApp`, the `/app` package export, `app/mcp` discovery, or Vue widget bundling from the prototype. Move server-side App handlers into regular `server/mcp/tools` definitions. General metadata, resources, and plugins remain supported; a later Apps integration requires its own review.
+Built-in MCP Apps are excluded from 1.0: do not restore `defineMcpApp`, `useMcpApp`, the `/app` package export, `app/mcp` discovery, or Vue widget bundling from the prototype. Move server-side App handlers into regular `server/mcp/tools` definitions. General metadata, resources, and plugins remain supported; a later Apps integration requires its own review.
 
 The 1.0 migration targets the current published MCP specification, presently `2026-07-28`; verify the revision before release. Audit old Nuxt APIs before porting them, following the keep/replace/remove decisions and compatibility gate in [the rollout plan](.github/V1_ROLLOUT.md#specification-alignment). Retire Code Mode, protocol-session helpers, SDK escape hatches, and the old provider runtime instead of wrapping them for API compatibility. Legacy client support belongs in the shared engine; it does not require preserving obsolete toolkit APIs. Do not advertise full specification or client compatibility without tests of the packed framework consumers.
 
 ## Releasing and changesets
 
-Both published packages go through the same flow: add a changeset, merge, and the `release` workflow opens a "Version Packages" PR; merging that PR publishes to npm and creates a GitHub Release per package. `main` publishes stable 0.x versions under `latest`, while `v1` publishes `1.0.0-beta.N` under `beta`. Breaking changes on the stable 0.x line use `minor` changesets; the 1.0 stack uses `major` changesets.
+Both published packages go through the same flow: add a changeset, merge, and the `release` workflow opens a "Version Packages" PR; merging that PR publishes to npm and creates a GitHub Release per package. `main` publishes 1.x under `latest`; `scripts/release-channel.ts` refuses any other branch and any active prerelease state there.
 
-`v0` is cut from `main` for 0.x maintenance after 1.0. It runs its own copy of the release workflow and publishes with `--tag 0x`, so a 0.x patch never takes `latest` back from 1.x; npm refuses `0.x` as a tag because it is a semver range. Until the 1.0 cutover, 0.x fixes still land on `main`, which owns `latest`; after it, open them against `v0`.
+`v0` was cut from `main` before 1.0 for 0.x maintenance. It runs its own copy of the release workflow and publishes with `--tag 0x`, so a 0.x patch never takes `latest` back from 1.x; npm refuses `0.x` as a tag because it is a semver range. Breaking changes on 0.x use `minor` changesets.
 
-`v1` is in Changesets prerelease mode with the `beta` tag, and its Changesets base branch is `v1`. The release workflow runs automatically after merges into `main` or `v1`: pending changesets open a version PR against that branch, and merging the version PR publishes its packages. Do not merge a version PR, enter or exit prerelease mode, or dispatch a release without the maintainer's explicit instruction. The foundation activates beta mode and includes major changesets for both packages; versions change in the generated version PR.
+Do not merge a version PR, enter or exit prerelease mode, or dispatch a release without the maintainer's explicit instruction.
 
 **Every user-facing change to a published package needs a changeset.** Before opening a PR that touches `packages/nuxt-mcp-toolkit` or `packages/nitro-mcp-toolkit`, run `pnpm changeset` and commit the generated `.changeset/*.md` file alongside the code.
 
 - **When to add one:** any change that affects the public API, adds a feature, fixes a bug, or introduces a breaking change in either package.
 - **When you can skip:** changes confined to `apps/*` (docs, playground, mcp-starter, nitro-playground) or repo tooling (CI config, lint config, test refactors) that don't touch a published package.
-- **Bump type:** `patch` for fixes, `minor` for features. On `main`, both packages remain pre-1.0 (`0.x`), so a breaking change is also `minor`. The 1.0 migration on `v1` uses `major` changesets to target `1.0.0-beta.N`.
+- **Bump type:** `patch` for fixes, `minor` for features, `major` for breaking changes on `main`. On `v0`, a breaking change is `minor`.
 - **Description:** write from the consumer's perspective — what changed and how to use it. Look at existing files in `.changeset/` for tone and depth.
 
 A PR without a changeset for a user-facing change should not be merged. For the rare change that genuinely needs no release note, run `pnpm changeset add --empty`.
@@ -100,7 +98,7 @@ Never:
 - Commit secrets, `.env` files, or API keys.
 - Loosen an assertion, widen a type, skip, or delete a test to make it pass; fix the cause.
 - Edit `node_modules/` or generated files (`.nuxt/`, `dist/`).
-- Push to `main` or `v1` directly, push with `--force` (use `--force-with-lease` on your own feature branch), or push tags.
+- Push to `main` or `v0` directly, push with `--force` (use `--force-with-lease` on your own feature branch), or push tags.
 - Run `gh pr merge`, `gh pr close`, or `gh release create`; merge a version PR; enter or exit Changesets prerelease mode; or dispatch a release. Releases are automated.
 
 Local git work (branches, commits, stashes, resets) needs no approval. Pushing a branch or opening a PR needs an explicit request in the current task.

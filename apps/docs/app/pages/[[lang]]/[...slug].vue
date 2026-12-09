@@ -22,6 +22,9 @@ const notice = computed(() => {
   if (beta) {
     return { beta: false, label: 'New', text: `${beta.label} is in beta`, more: `, ${version.value.label} stays stable`, link: `Try ${beta.label}`, to: `/${beta.slug}` }
   }
+  if (version.value.slug !== DEFAULT_DOCS_VERSION.slug) {
+    return { beta: false, label: 'Older version', text: `You are reading the ${version.value.label} docs`, more: `, and ${DEFAULT_DOCS_VERSION.label} is the current release`, link: `${DEFAULT_DOCS_VERSION.label} docs`, to: `/${DEFAULT_DOCS_VERSION.slug}` }
+  }
   return undefined
 })
 
