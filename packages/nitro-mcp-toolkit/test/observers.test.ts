@@ -229,6 +229,23 @@ describe('observers', () => {
     expect(refused).not.toHaveProperty('estimatedResponseTokens')
   })
 
+  it('does not serialize a result to measure it when nothing observes the call', async () => {
+    const serializations = async (options: Pick<McpHandlerOptions, 'tracing'>) => {
+      let count = 0
+      const rows = { toJSON: () => (count++, [1, 2, 3]) }
+      const handler = createMcpHandler({
+        ...options,
+        tools: [defineMcpTool({ name: 'rows', handler: () => ({ rows }) })],
+      })
+      await using client = await createMcpTestClient(handler)
+      await client.callTool({ name: 'rows' })
+      return count
+    }
+
+    // No OpenTelemetry tracer is registered, so the default tracing opens no scope.
+    expect(await serializations({})).toBe(await serializations({ tracing: false }))
+  })
+
   it('reports a missing scope as a refused operation and a denied scope decision', async () => {
     const { observer, operations, auth } = recorder()
     const handler = serve({

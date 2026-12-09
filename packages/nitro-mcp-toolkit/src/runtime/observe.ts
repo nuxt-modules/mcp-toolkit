@@ -397,9 +397,12 @@ async function observe<R>(
     }
     throw error
   } finally {
-    if (info.signal?.aborted) settled = { ...settled!, outcome: 'cancelled' }
-    const durationMs = performance.now() - startedAt
-    finish(scopes, { ...settled!, ...responseSize(settled!.result), durationMs })
+    // Sizing serializes the whole result, so only an operation someone observes pays for it.
+    if (scopes.some(({ scope }) => scope.end)) {
+      if (info.signal?.aborted) settled = { ...settled!, outcome: 'cancelled' }
+      const durationMs = performance.now() - startedAt
+      finish(scopes, { ...settled!, ...responseSize(settled!.result), durationMs })
+    }
   }
 }
 
