@@ -15,7 +15,7 @@ import type { ExtensionPlugin, HandlerOptions, PluginOptions, Subscription } fro
 import type { McpNotifier } from '../context.ts'
 import type { McpEngine, McpEngineSpec } from '../engine.ts'
 import type { McpCatalog, McpCatalogTool } from '../definition.ts'
-import type { StandardJSONSchemaV1 } from '../spec.ts'
+import type { StandardJSONSchemaV1, StandardTypedV1 } from '../spec.ts'
 import type { McpExtension } from '../extension.ts'
 
 type EngineTool = Exclude<
@@ -242,6 +242,28 @@ function reservedExpansion(uriTemplate: string) {
   }
 }
 
+type Converting = StandardTypedV1 & {
+  '~standard': { jsonSchema?: StandardJSONSchemaV1.Converter }
+}
+
+// h3-mcp 0.2.0 converts every tool's input schema again on each `tools/list`;
+// convert it once per side and target, and keep the schema's own validator.
+function convertOnce(schema: StandardTypedV1): Converting {
+  const standard = (schema as Converting)['~standard']
+  const converter = standard.jsonSchema
+  if (!converter) return schema
+  const converted = new Map<string, Record<string, unknown>>()
+  const once = (side: 'input' | 'output') => (options: StandardJSONSchemaV1.Options) => {
+    const key = `${side} ${options.target}`
+    let json = converted.get(key)
+    if (!json) converted.set(key, (json = converter[side](options)))
+    return json
+  }
+  return {
+    '~standard': { ...standard, jsonSchema: { input: once('input'), output: once('output') } },
+  }
+}
+
 function toEngineTool(
   { call: run, inputSchema, ...tool }: McpCatalogTool,
   natural: Record<string, unknown> | undefined,
@@ -260,7 +282,7 @@ function toEngineTool(
     ? {
         ...tool,
         ...outputSchema,
-        inputSchema,
+        inputSchema: convertOnce(inputSchema),
         handler: (args: unknown, event: H3Event) => call(args, event),
       }
     : { ...tool, ...outputSchema, handler: (event: H3Event) => call(undefined, event) }
