@@ -267,9 +267,9 @@ jobs:
       - name: Audit published surface
         run: pnpm run lint:package
 
-      - name: Verify packed consumer on Node, Bun and Deno
+      - name: Verify packed consumer on Node, Bun, Deno and workerd
         env:
-          MCP_TEST_RUNTIMES: bun,deno
+          MCP_TEST_RUNTIMES: bun,deno,workerd
         run: npm exec --yes --package=bun@1.4.0 --package=deno@2.9.6 -- pnpm run test:package
 
   publish:

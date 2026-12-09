@@ -120,7 +120,35 @@ void [clerk, okta, workos, mcp, mcp2]
   )
   run(process.execPath, ['runtime.ts'])
   for (const runtime of (process.env.MCP_TEST_RUNTIMES ?? '').split(',').filter(Boolean)) {
-    assert(['bun', 'deno'].includes(runtime), `Unknown test runtime: ${runtime}`)
+    assert(['bun', 'deno', 'workerd'].includes(runtime), `Unknown test runtime: ${runtime}`)
+    if (runtime === 'workerd') {
+      run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', 'miniflare@5.20261207.1'])
+      await cp(
+        join(root, 'packages/nitro-mcp-toolkit/test/fixtures/consumer/worker.ts'),
+        join(temporary, 'worker.ts'),
+      )
+      // Bundled the way Wrangler resolves Worker code. From 2026-08-04, workerd turns on
+      // Node.js APIs by default, so the date before it proves the runtime needs none.
+      await writeFile(join(temporary, 'workerd.ts'), `
+import assert from 'node:assert/strict'
+import { Miniflare } from 'miniflare'
+import { rolldown } from 'rolldown'
+const bundle = await rolldown({ input: './worker.ts', platform: 'browser', resolve: { conditionNames: ['workerd', 'worker', 'browser', 'import', 'default'] } })
+const { output: [chunk] } = await bundle.generate({ format: 'esm', codeSplitting: false })
+const worker = new Miniflare({ workers: [{ config: {
+  name: 'consumer',
+  compatibilityDate: '2026-08-03',
+  manifest: { mainModule: 'worker.mjs', modules: { 'worker.mjs': { type: 'esm', contents: chunk.code } } },
+} }] })
+try {
+  const response = await worker.dispatchFetch('http://localhost/')
+  assert.equal(await response.text(), 'MCP runtime checks passed')
+  console.log('Runtime checks passed in workerd without Node.js APIs.')
+} finally { await worker.dispose() }
+`)
+      run(process.execPath, ['workerd.ts'])
+      continue
+    }
     run(
       runtime,
       runtime === 'deno'
