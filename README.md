@@ -15,7 +15,7 @@
 
 A Nuxt module to easily create a [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server directly in your Nuxt application. Define MCP tools, resources, and prompts with zero configuration - just create files and they're automatically discovered and registered.
 
-1.0 uses the shared Nitro MCP runtime and requires Nuxt 4.6 or later. Use complete Standard Schema inputs, explicit request events, and independent endpoint directories; see the [Nuxt package guide](packages/nuxt-mcp-toolkit/README.md) and [migration guide](apps/docs/content/1.getting-started/6.migration.md). Built-in MCP Apps are deferred.
+The 1.0 beta uses the shared Nitro MCP runtime and requires Nuxt 4.6 or later. Use complete Standard Schema inputs, explicit request events, and independent endpoint directories; see the [Nuxt package guide](packages/nuxt-mcp-toolkit/README.md) and [beta migration guide](apps/docs/content/1.getting-started/6.migration.md). Built-in MCP Apps are deferred.
 
 ## ✨ Features
 
@@ -66,13 +66,13 @@ Review my MCP implementation
 
 <!-- automd:file src=".github/snippets/installation.md" -->
 
-Requires Nuxt 4.6 or later.
+This branch documents the 1.0 beta API and requires Nuxt 4.6 or later. Install the beta explicitly:
 
 ```sh
-pnpm add @nuxtjs/mcp-toolkit zod
+pnpm add @nuxtjs/mcp-toolkit@beta zod
 ```
 
-0.x stays available under the `0x` tag (`pnpm add @nuxtjs/mcp-toolkit@0x`).
+Before the first beta publication, use the exact package-preview command from the reviewed PR. An unversioned install selects stable 0.x while `latest` remains there.
 
 Register the module and create typed definitions using the [Nuxt package guide](packages/nuxt-mcp-toolkit/README.md). Existing applications should follow the [migration guide](apps/docs/content/1.getting-started/6.migration.md).
 
