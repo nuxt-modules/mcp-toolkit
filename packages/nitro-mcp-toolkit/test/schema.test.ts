@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { createMcpHandler, defineMcpPrompt } from '../src/runtime/index.ts'
+import { createMcpHandler, defineMcpPrompt, defineMcpTool } from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 
 describe('prompt arguments reach the engine', () => {
@@ -60,5 +60,36 @@ describe('prompt arguments reach the engine', () => {
     }
 
     expect((await client.listPrompts()).prompts[0]).toEqual(first)
+  })
+})
+
+describe('tool input schemas', () => {
+  it('converts each schema to JSON Schema once, however often tools are listed', async () => {
+    let conversions = 0
+    const value = z.object({ id: z.string() })
+    const counted = {
+      '~standard': {
+        ...value['~standard'],
+        jsonSchema: {
+          input: (options: { target: string }) => {
+            conversions++
+            return value['~standard'].jsonSchema.input(options)
+          },
+          output: (options: { target: string }) => value['~standard'].jsonSchema.output(options),
+        },
+      },
+    }
+    const handler = createMcpHandler({
+      tools: [defineMcpTool({ name: 'lookup', inputSchema: counted, handler: ({ id }) => id })],
+    })
+
+    await using client = await createMcpTestClient(handler)
+    for (let i = 0; i < 5; i++) await client.listTools()
+    const refused = await client.callTool({ name: 'lookup', arguments: { id: 1 } })
+    const accepted = await client.callTool({ name: 'lookup', arguments: { id: 'a' } })
+
+    expect(conversions).toBe(1)
+    expect(refused.isError).toBe(true)
+    expect(accepted.content).toEqual([{ type: 'text', text: 'a' }])
   })
 })
