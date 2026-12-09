@@ -47,18 +47,17 @@ const AI_CATALOG_ID = '#mcp/ai-catalog'
 
 const tracedOnVercel = new WeakSet<McpNitro>()
 
-/** On Vercel, register `@vercel/otel` once for every endpoint that keeps its spans. */
+/**
+ * On Vercel, spans reach Vercel's tracing without any install. When the app has
+ * `@vercel/otel`, register it once, so the app's own spans are exported too.
+ */
 function traceOnVercel(nitro: McpNitro): void {
   if (!nitro.options.preset.startsWith('vercel') || tracedOnVercel.has(nitro)) return
   tracedOnVercel.add(nitro)
-  if (!vercelOTelInstalled()) {
-    nitro.logger.warn(
-      'Run `pnpm add @vercel/otel` (or `npm i @vercel/otel`) to send MCP spans to Vercel tracing and MCP observability.',
-    )
-    return
+  if (vercelOTelInstalled()) {
+    nitro.options.virtual[VERCEL_TRACING] = renderVercelTracing
+    nitro.options.plugins.push(VERCEL_TRACING)
   }
-  nitro.options.virtual[VERCEL_TRACING] = renderVercelTracing
-  nitro.options.plugins.push(VERCEL_TRACING)
   nitro.logger.info(
     'MCP spans go to Vercel tracing. Add a sampling rule under Settings > Tracing to see them in MCP observability.',
   )

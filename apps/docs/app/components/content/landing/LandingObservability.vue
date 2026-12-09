@@ -333,7 +333,7 @@ const attributes = [
               </TransitionGroup>
 
               <p class="px-4 py-3 font-sans text-xs text-muted leading-relaxed">
-                On the <code class="font-mono text-highlighted">vercel</code> preset, the module registers <code class="font-mono text-highlighted">@vercel/otel</code> for you. Add a sampling rule under <span class="text-highlighted">Settings › Tracing</span>, and calls appear in Vercel's MCP observability, grouped by client, tool, and outcome.
+                On Vercel, MCP spans reach Vercel's tracing with nothing to install. Add a sampling rule under <span class="text-highlighted">Settings › Tracing</span>, and calls appear in Vercel's MCP observability, grouped by client, tool, and outcome.
               </p>
             </div>
 

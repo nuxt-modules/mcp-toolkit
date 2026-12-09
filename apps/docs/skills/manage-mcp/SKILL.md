@@ -101,7 +101,7 @@ Definition `scopes` check verified `event.context.oauth` claims before invocatio
 
 Native Nuxt middleware runs before MCP, and its context reaches handlers. `event.context.mcp` provides cancellation, progress, logging, and continuation data. `event.context.mcp.notifier` sends list/resource changes; the engine's `notify` function remains request-scoped. See [middleware](references/middleware.md).
 
-For server observability, use the `mcp:request`, `mcp:operation`, and `mcp:auth` Nitro hooks, or `observers` in `defineMcpServer` and `createMcpHandler`. OpenTelemetry server spans are on by default and go to the app's tracer provider; on the `vercel` preset the module registers `@vercel/otel`, and the project needs a sampling rule under Settings > Tracing. `evlog()` ships as an observer under `@nuxtjs/mcp-toolkit/evlog` and is on automatically with `evlog/nuxt`. Don't log `operation.arguments` or the raw `event` without redaction. See [middleware and hooks](references/middleware.md).
+For server observability, use the `mcp:request`, `mcp:operation`, and `mcp:auth` Nitro hooks, or `observers` in `defineMcpServer` and `createMcpHandler`. OpenTelemetry server spans are on by default and go to the app's tracer provider; on Vercel they reach Vercel's tracing with nothing to install (the module registers `@vercel/otel` on the `vercel` preset when the app has it), and the project needs a sampling rule under Settings > Tracing. `evlog()` ships as an observer under `@nuxtjs/mcp-toolkit/evlog` and is on automatically with `evlog/nuxt`. Don't log `operation.arguments` or the raw `event` without redaction. See [middleware and hooks](references/middleware.md).
 
 ## Client compatibility
 
