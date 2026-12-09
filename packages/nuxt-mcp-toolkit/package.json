@@ -114,6 +114,7 @@
     "@modelcontextprotocol/client": "^2.0.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@opentelemetry/api": "^1.9.0",
+    "@vercel/otel": "^2.3.0",
     "evlog": ">=2.38.0",
     "vue": "^3.5.41"
   },
@@ -125,6 +126,9 @@
       "optional": true
     },
     "@opentelemetry/api": {
+      "optional": true
+    },
+    "@vercel/otel": {
       "optional": true
     },
     "evlog": {

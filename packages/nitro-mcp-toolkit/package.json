@@ -117,13 +117,6 @@
     "bench:consumer": "node benchmarks/consumer.ts"
   },
   "dependencies": {
-    "@opentelemetry/api-logs": "^0.223.0",
-    "@opentelemetry/instrumentation": "^0.223.2",
-    "@opentelemetry/resources": "^2.12.1",
-    "@opentelemetry/sdk-logs": "^0.223.2",
-    "@opentelemetry/sdk-metrics": "^2.12.1",
-    "@opentelemetry/sdk-trace-base": "^2.12.1",
-    "@vercel/otel": "^2.3.0",
     "h3": "^2.0.8",
     "h3-mcp": "0.2.0",
     "jose": "^6.2.14",
@@ -136,10 +129,17 @@
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/api-logs": "^0.223.0",
     "@opentelemetry/context-async-hooks": "^2.12.1",
     "@opentelemetry/core": "^2.12.1",
+    "@opentelemetry/instrumentation": "^0.223.2",
+    "@opentelemetry/resources": "^2.12.1",
+    "@opentelemetry/sdk-logs": "^0.223.2",
+    "@opentelemetry/sdk-metrics": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@sentry/core": "11.20.0",
     "@valibot/to-json-schema": "^1.8.0",
+    "@vercel/otel": "^2.3.0",
     "@vitest/coverage-v8": "^5.1.2",
     "evlog": "^2.39.0",
     "hookable": "^6.1.2",
@@ -159,6 +159,7 @@
     "@modelcontextprotocol/client": "^2.0.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@opentelemetry/api": "^1.9.0",
+    "@vercel/otel": "^2.3.0",
     "evlog": ">=2.38.0",
     "nitro": "3.0.260610-beta || ^3.0.261103-rc || ^3.0.0",
     "nitropack": "^2.13.4"
@@ -171,6 +172,9 @@
       "optional": true
     },
     "@opentelemetry/api": {
+      "optional": true
+    },
+    "@vercel/otel": {
       "optional": true
     },
     "evlog": {
