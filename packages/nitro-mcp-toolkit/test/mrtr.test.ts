@@ -64,12 +64,13 @@ describe('defineRequestState', () => {
     alice.req.headers.set('x-user', 'alice')
     const forAlice = await bound.seal({ step: 1 }, alice)
 
+    // Opened one at a time: an eager rejection awaited later counts as unhandled.
     for (const attempt of [
-      defineRequestState({ key }).open(withState(`${sealed.slice(0, -2)}xx`)),
-      defineRequestState({ key: 'o'.repeat(32) }).open(withState(sealed)),
-      bound.open(withState(forAlice)),
+      () => defineRequestState({ key }).open(withState(`${sealed.slice(0, -2)}xx`)),
+      () => defineRequestState({ key: 'o'.repeat(32) }).open(withState(sealed)),
+      () => bound.open(withState(forAlice)),
     ]) {
-      const error = await attempt.then(
+      const error = await attempt().then(
         () => undefined,
         (reason: unknown) => reason,
       )
