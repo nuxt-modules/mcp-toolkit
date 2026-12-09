@@ -894,17 +894,17 @@ Note that MCP clients still negotiate the 2025 revision by default, so a client 
 
 ## Runtimes
 
-The runtime uses web-standard APIs and adds no Node built-ins. Packed-package smoke checks cover Node 24.19.0, Deno 2.9.6, Bun 1.4.0 and Cloudflare's local workerd runtime (Wrangler 4.128.0), without `nodejs_compat`. They exercise both protocol revisions, schemas, resources, prompts, opaque-token OAuth, origin checks and tool selection. They do not establish provider-login or deployed-host compatibility.
+The runtime uses web-standard APIs and adds no Node built-ins. Packed-package smoke checks cover Node 24.19.0, Deno 2.9.6, Bun 1.4.0 and Cloudflare's workerd (through Miniflare 5.20261207.1) at compatibility date `2026-08-03`, the last one before workerd turns on Node.js APIs by default, so the Worker runs with no `process`, `Buffer` or `node:` modules. They exercise both protocol revisions, schemas, resources, prompts, opaque-token OAuth, origin checks and tool selection. They do not establish provider-login or deployed-host compatibility.
 
 Bun 1.3.14 fails legacy requests after a size-limited body is cloned; the same checks pass on Bun 1.4.0. Use the tested version or rerun the checks on your deployment's runtime.
 
-A separate Worker entry invokes the same runtime checks. After building the package, run it locally with Wrangler and request the printed URL:
+A separate Worker entry (`test/fixtures/consumer/worker.ts`) invokes the same runtime checks. `MCP_TEST_RUNTIMES=workerd pnpm test:package` bundles it from the packed package and runs it in workerd; to try it by hand, build the package, run it with Wrangler and request the printed URL:
 
 ```sh
-wrangler dev packages/nitro-mcp-toolkit/test/fixtures/consumer/worker.ts --compatibility-date 2026-09-04
+wrangler dev packages/nitro-mcp-toolkit/test/fixtures/consumer/worker.ts --compatibility-date 2026-08-03
 ```
 
-A successful response is `MCP runtime checks passed`; no Node compatibility flag is required.
+A successful response is `MCP runtime checks passed`.
 
 Windows is supported: discovery, the imports generated from the paths it finds, and the dev watcher all speak `/` there, and a CI job keeps it that way.
 
@@ -952,7 +952,7 @@ Thrown tool error messages, and `HTTPError.data`, are returned to the caller. Ca
 
 ## Distribution checks
 
-The optional Nitro peer accepts the tested `3.0.260610-beta` and `3.0.261103-rc` (the release Nuxt 4.7 requires), and stable `3.x`. `pnpm test:package` packs the package, installs it with ordinary npm peer resolution outside the workspace, checks a runtime-only install, checks public declarations, and builds the real playground with both protocol eras and its protected admin endpoint. It uses Node 24 or later to run TypeScript directly. Set `MCP_TEST_RUNTIMES=bun,deno` to run the same smoke checks with those executables on `PATH`. CI runs the tested Bun and Deno versions as well. Declaration checking currently uses `skipLibCheck` because the upstream H3 declarations reference optional host-runtime types.
+The optional Nitro peer accepts the tested `3.0.260610-beta` and `3.0.261103-rc` (the release Nuxt 4.7 requires), and stable `3.x`. `pnpm test:package` packs the package, installs it with ordinary npm peer resolution outside the workspace, checks a runtime-only install, checks public declarations, and builds the real playground with both protocol eras and its protected admin endpoint. It uses Node 24 or later to run TypeScript directly. Set `MCP_TEST_RUNTIMES=bun,deno` to run the same smoke checks with those executables on `PATH`, and add `workerd` to run them in a Worker; the script installs Miniflare in the throwaway consumer. CI runs all three. Declaration checking currently uses `skipLibCheck` because the upstream H3 declarations reference optional host-runtime types.
 
 For catalog comparisons between Git revisions, run `pnpm bench:nitro <baseline-ref> [candidate-ref]`. See [the benchmark workflow and methodology](https://github.com/nuxt-modules/mcp-toolkit/tree/main/packages/nitro-mcp-toolkit/benchmarks).
 
