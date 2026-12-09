@@ -22,6 +22,9 @@ import { z } from 'zod'
 import type { McpHooks } from '../src/runtime/index.ts'
 
 const protocol = '2026-07-28'
+/** Rows in the `large` workload's result, about 300 KB on the wire. */
+export const LARGE_ROWS = 2000
+type Workload = 'call' | 'catalog' | 'subset' | 'selection' | 'large'
 type Fetcher = (request: Request) => Promise<Response>
 type Fixture = { fetch: Fetcher; url: string; close: () => Promise<void> }
 
@@ -221,6 +224,12 @@ async function registerBenchmarks() {
         tools: definitions.map((definition) => defineMcpTool(definition)),
       })
       fixtures.set(`${count}/toolkit`, await createFixture(toolkit.fetch))
+      // A revision without per-caller catalogs ignores `toolEnabled` and measures the plain path.
+      const perCaller = createMcpHandler({
+        tools: definitions.map((definition) => defineMcpTool(definition)),
+        toolEnabled: async () => true,
+      })
+      fixtures.set(`${count}/perCaller`, await createFixture(perCaller.fetch))
       for (const [name, observers] of Object.entries(observed)) {
         const handler = createMcpHandler({
           tools: definitions.map((definition) => defineMcpTool(definition)),
@@ -236,20 +245,61 @@ async function registerBenchmarks() {
         }),
       )
     }
+    const rows = Array.from({ length: LARGE_ROWS }, (_, i) => ({
+      id: i,
+      name: `row-${i}`,
+      tags: ['a', 'b'],
+      score: i / 3,
+    }))
+    const large = Array.from({ length: 10 }, (_, i) => ({
+      name: `tool-${i}`,
+      inputSchema: z.object({ value: z.number() }),
+      handler: () => ({ rows }),
+    }))
+    const bareLarge = defineMcpHandler({
+      name: 'nitro-mcp-server',
+      version: '0.0.0',
+      tools: large.map((definition) =>
+        defineTool({
+          ...definition,
+          handler: () => ({
+            content: [{ type: 'text' as const, text: JSON.stringify({ rows }) }],
+            structuredContent: { rows },
+          }),
+        }),
+      ),
+    })
+    fixtures.set(
+      'large/bare',
+      await createFixture(async (request) => {
+        const event = new H3Event(request)
+        return toResponse(await bareLarge(event), event)
+      }),
+    )
+    for (const [name, observers] of Object.entries({ toolkit: [], ...observed })) {
+      const handler = createMcpHandler({
+        tools: large.map((definition) => defineMcpTool(definition)),
+        observers,
+      })
+      fixtures.set(`large/${name}`, await createFixture(handler.fetch))
+    }
   })
   afterAll(async () => {
     await Promise.all([...fixtures.values()].map((fixture) => fixture.close()))
   })
   for (const count of [10, 100, 1000]) {
     for (const transport of ['memory', 'http'] as const) {
-      for (const workload of ['call', 'catalog', 'subset', 'selection'] as const) {
+      for (const workload of ['call', 'catalog', 'subset', 'selection', 'large'] as const) {
+        // A result's size does not depend on the catalog, so one catalog size covers it.
+        if (workload === 'large' && count !== 10) continue
         test(`${count}/${transport}/${workload}`, async ({ bench }) => {
           const implementations =
             workload === 'subset' || workload === 'selection'
               ? ['toolkit']
-              : workload === 'call' && observing
+              : (workload === 'call' || workload === 'large') && observing
                 ? ['toolkit', 'bare', ...Object.keys(observed)]
                 : ['toolkit', 'bare']
+          if (workload === 'call' || workload === 'catalog') implementations.push('perCaller')
           const file = (directory: string, implementation: string) =>
             join(directory, `${count}-${transport}-${workload}-${implementation}.json`)
           const registrations = implementations.map((implementation) =>
@@ -259,7 +309,9 @@ async function registerBenchmarks() {
                 ? { writeResult: file(process.env.MCP_BENCH_WRITE, implementation) }
                 : {},
               async () => {
-                const fixture = fixtures.get(`${count}/${implementation}`)
+                const fixture = fixtures.get(
+                  `${workload === 'large' ? 'large' : count}/${implementation}`,
+                )
                 assert(fixture, 'Benchmark fixture was not prepared')
                 await exercise(fixture, count, transport, workload)
               },
@@ -328,7 +380,7 @@ export async function exercise(
   fixture: Pick<Fixture, 'fetch' | 'url'>,
   count: number,
   transport: 'memory' | 'http',
-  workload: 'call' | 'catalog' | 'subset' | 'selection',
+  workload: Workload,
 ) {
   let cursor: string | undefined
   let found = 0
@@ -386,6 +438,15 @@ export async function exercise(
         cursors.add(next)
       }
       cursor = next
+    } else if (workload === 'large') {
+      const { content, structuredContent } = z
+        .object({
+          content: z.tuple([z.object({ text: z.string() })]),
+          structuredContent: z.object({ rows: z.array(z.unknown()) }),
+        })
+        .parse(result)
+      assert.equal(structuredContent.rows.length, LARGE_ROWS)
+      assert.equal(content[0].text, JSON.stringify(structuredContent))
     } else {
       assert('content' in result && Array.isArray(result.content))
       assert.equal(result.content[0].text, '42')
