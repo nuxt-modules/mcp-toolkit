@@ -45,9 +45,18 @@ const VERCEL_TRACING = '#mcp/vercel-tracing'
 const AI_CATALOG = '/.well-known/ai-catalog.json'
 const AI_CATALOG_ID = '#mcp/ai-catalog'
 
+const tracedOnVercel = new WeakSet<McpNitro>()
+
 /** On Vercel, register `@vercel/otel` once for every endpoint that keeps its spans. */
 function traceOnVercel(nitro: McpNitro): void {
-  if (!nitro.options.preset.startsWith('vercel') || VERCEL_TRACING in nitro.options.virtual) return
+  if (!nitro.options.preset.startsWith('vercel') || tracedOnVercel.has(nitro)) return
+  tracedOnVercel.add(nitro)
+  if (!vercelOTelInstalled()) {
+    nitro.logger.warn(
+      'Run `pnpm add @vercel/otel` (or `npm i @vercel/otel`) to send MCP spans to Vercel tracing and MCP observability.',
+    )
+    return
+  }
   nitro.options.virtual[VERCEL_TRACING] = renderVercelTracing
   nitro.options.plugins.push(VERCEL_TRACING)
   nitro.logger.info(
@@ -148,6 +157,17 @@ function oneRootFile(route: string, name: string, paths: string[]): string | und
   }
 
   return paths[0]
+}
+
+// Resolved from the toolkit, as the bundler resolves `nitro-mcp-toolkit/vercel`'s import.
+function vercelOTelInstalled(): boolean {
+  try {
+    createRequire(import.meta.url).resolve('@vercel/otel')
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'MODULE_NOT_FOUND') return false
+    throw error
+  }
 }
 
 // Resolved from the toolkit, as the bundler resolves the observer's `evlog/toolkit` import.
