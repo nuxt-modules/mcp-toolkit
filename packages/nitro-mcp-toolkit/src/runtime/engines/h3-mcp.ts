@@ -8,6 +8,7 @@ import {
   findCancellation,
 } from '../cancellation.ts'
 import { asProtocolError, protocolData } from '../errors.ts'
+import { MODERN_PROTOCOL_VERSION } from '../protocol.ts'
 import { jsonSchema } from '../schema.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
@@ -321,6 +322,16 @@ function toEngine(catalog: McpCatalog) {
   }
 }
 
+function calledTool(event: H3Event): string | undefined {
+  const { headers } = event.req
+  if (
+    headers.get('mcp-protocol-version') !== MODERN_PROTOCOL_VERSION ||
+    headers.get('mcp-method') !== 'tools/call'
+  )
+    return undefined
+  return headers.get('mcp-name') ?? undefined
+}
+
 /** h3-mcp 0.2.0 never expires a session and caps them only when told to. */
 function withSessionLimit(session: McpEngineSpec['session']): McpEngineSpec['session'] {
   if (session === true) return { maxSessions: ENGINE_MAX_SESSIONS }
@@ -390,15 +401,20 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
     const { notify, onListen } = createNotifier()
     let lastSelection: readonly McpCatalogTool[] | undefined
     let lastTools: EngineTool[] = []
+    const forEra = (tool: EngineTool, event: H3Event) => engine.perEra.get(tool)?.(event) ?? tool
     const tools = (event: H3Event) => {
       const selection = selectTools(event)
+      // h3-mcp 0.2.0 resolves and scans every tool on each request. A modern
+      // call names its tool in `Mcp-Name`, which h3-mcp checks against the
+      // body, so it only needs that one; drop this once h3-mcp caches lists.
+      const name = calledTool(event)
+      const called = name === undefined ? undefined : selection.find((tool) => tool.name === name)
+      if (called) return [forEra(engine.byEntry.get(called)!, event)]
       if (selection !== lastSelection) {
         lastSelection = selection
         lastTools = selection.map((tool) => engine.byEntry.get(tool)!)
       }
-      return engine.perEra.size
-        ? lastTools.map((tool) => engine.perEra.get(tool)?.(event) ?? tool)
-        : lastTools
+      return engine.perEra.size ? lastTools.map((tool) => forEra(tool, event)) : lastTools
     }
 
     const guardCancellation = exposesCancellation(era, session)
