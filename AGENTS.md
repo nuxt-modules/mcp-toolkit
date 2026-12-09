@@ -133,6 +133,8 @@ Both published packages go through the same flow: add a changeset, merge, and th
 
 **Both packages publish through npm trusted publishing, with no npm token.** They belong to two npm accounts (the Nuxt org owns `@nuxtjs/mcp-toolkit`, a personal account owns the unscoped `nitro-mcp-toolkit`), and each has a trusted publisher for `nuxt-modules/mcp-toolkit` and `release.yml` configured on npmjs.com. `pnpm publish` exchanges the job's OIDC token (`id-token: write`) for a per-package token, so one `changeset publish` covers both accounts. A new package needs its own trusted publisher before its first release. When the exchange fails, pnpm only warns and falls back to configured credentials; with none configured, the `PUT` comes back `404 Not Found`, npm's way of saying "not authorized". That 404 is how the rejected `NPM_TOKEN_ALPHA` granular token broke `nitro-mcp-toolkit@0.5.0`.
 
+**0.x maintenance moves to `v0` once 1.0 owns `main`.** Cut `v0` from `main` before the 1.0 merge; the same `release` workflow runs there and publishes with `--tag 0x`, so a 0.x patch never takes `latest` back from 1.x. Install it with `@nuxtjs/mcp-toolkit@0x`; npm refuses `0.x` as a tag because it is a semver range. Open 0.x fixes as PRs against `v0`.
+
 `prepack` runs `obuild` in the Nitro package and `nuxt-module-build` in the Nuxt package, so a stale `dist` can never be published, which matters because `dev:prepare` leaves stubs there.
 
 ### MCP Starter (`apps/mcp-starter/`)
