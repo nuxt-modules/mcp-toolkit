@@ -369,4 +369,103 @@ describe('built-in tracing', () => {
       register()
     }
   })
+
+  it("reports to Vercel's request telemetry as OTLP JSON when no provider is registered", async () => {
+    const VERCEL = Symbol.for('@vercel/request-context')
+    interface Sent {
+      name: string
+      traceId: string
+      parentSpanId?: string
+      spanId: string
+      startTimeUnixNano: string
+      endTimeUnixNano: string
+      status: unknown
+      events: unknown[]
+      attributes: unknown[]
+    }
+    const reported: {
+      resourceSpans: { resource: { attributes: unknown[] }; scopeSpans: { spans: Sent[] }[] }[]
+    }[] = []
+    const telemetry: {
+      rootSpanContext?: { traceId: string; spanId: string; traceFlags: number }
+      reportSpans: (data: (typeof reported)[number]) => void
+    } = {
+      rootSpanContext: {
+        traceId: '0af7651916cd43dd8448eb211c80319c',
+        spanId: 'b7ad6b7169203331',
+        traceFlags: 0,
+      },
+      reportSpans: (data: (typeof reported)[number]) => reported.push(data),
+    }
+    Reflect.set(globalThis, VERCEL, { get: () => ({ telemetry }) })
+    const boom = defineMcpTool({
+      name: 'boom',
+      handler: () => {
+        throw new Error('boom')
+      },
+    })
+    try {
+      await using withProvider = await serve({ tools: [add] })
+      await withProvider.callTool({ name: 'add', arguments: { a: 1, b: 1 } })
+      expect(await span('tools/call add')).toBeDefined()
+      expect(reported).toEqual([])
+
+      unregister()
+      await using client = await serve({ tools: [add, boom] })
+      await client.callTool({ name: 'add', arguments: { a: 2, b: 3 } })
+      await client.callTool({ name: 'boom', arguments: {} })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      const sent = reported.flatMap((data) => data.resourceSpans[0]!.scopeSpans[0]!.spans)
+      const call = sent.find((span) => span.name === 'tools/call add')!
+      expect(call).toMatchObject({
+        traceId: '0af7651916cd43dd8448eb211c80319c',
+        parentSpanId: 'b7ad6b7169203331',
+        kind: 2,
+        status: { code: 0 },
+        flags: 769,
+        events: [],
+      })
+      expect(call.spanId).toMatch(/^[0-9a-f]{16}$/)
+      expect(BigInt(call.endTimeUnixNano)).toBeGreaterThanOrEqual(BigInt(call.startTimeUnixNano))
+      expect(call.attributes).toEqual(
+        expect.arrayContaining([
+          { key: 'vercel.rpc.outcome', value: { stringValue: 'success' } },
+          { key: 'gen_ai.tool.name', value: { stringValue: 'add' } },
+          { key: 'mcp.response.bytes', value: { intValue: 40 } },
+        ]),
+      )
+      expect(reported[0]!.resourceSpans[0]!.resource.attributes).toEqual([
+        { key: 'service.name', value: { stringValue: 'nitro-mcp-toolkit' } },
+      ])
+      const failed = sent.find((span) => span.name === 'tools/call boom')!
+      expect(failed.status).toEqual({ code: 2 })
+      expect(failed.events[0]).toMatchObject({
+        name: 'exception',
+        attributes: expect.arrayContaining([
+          { key: 'exception.message', value: { stringValue: 'boom' } },
+        ]),
+      })
+
+      // Without Vercel's root span, spans join the request's traceparent instead.
+      reported.length = 0
+      telemetry.rootSpanContext = undefined
+      await using traced = await serve(
+        { tools: [add] },
+        { headers: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' } },
+      )
+      await traced.callTool({ name: 'add', arguments: { a: 1, b: 2 } })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const joined = reported
+        .flatMap((data) => data.resourceSpans[0]!.scopeSpans[0]!.spans)
+        .find((span) => span.name === 'tools/call add')!
+      expect(joined).toMatchObject({
+        traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+        parentSpanId: '00f067aa0ba902b7',
+      })
+    } finally {
+      Reflect.deleteProperty(globalThis, VERCEL)
+      register()
+    }
+  })
 })

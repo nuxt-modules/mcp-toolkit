@@ -53,8 +53,8 @@ export interface McpServerOptions {
   origin?: false | { allow?: string[]; allowMissing?: boolean }
   /**
    * OpenTelemetry server spans, one per MCP message, written to the app's
-   * tracer provider. On the `vercel` preset the module registers
-   * `@vercel/otel` when the app has none. `false` turns spans off.
+   * tracer provider. On Vercel, with no provider, spans go to Vercel's
+   * tracing directly. `false` turns spans off.
    *
    * @example
    * ```ts

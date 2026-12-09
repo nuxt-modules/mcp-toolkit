@@ -1,6 +1,7 @@
 import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
 import { estimateTokens, rejection } from './observe.ts'
 import { readMessages } from './stream.ts'
+import { vercelTracer } from './vercel-telemetry.ts'
 import type { H3Event } from 'h3'
 import type { McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
 
@@ -220,7 +221,11 @@ function dated(value: unknown): string | undefined {
 }
 
 function clientTrace(meta: Record<string, unknown> | undefined): McpSpanContext | undefined {
-  const match = typeof meta?.traceparent === 'string' && TRACEPARENT.exec(meta.traceparent.trim())
+  return traceparent(meta?.traceparent)
+}
+
+function traceparent(value: unknown): McpSpanContext | undefined {
+  const match = typeof value === 'string' && TRACEPARENT.exec(value.trim())
   if (!match) return undefined
   const [, version, traceId, spanId, flags] = match
   if (version === 'ff' || /^0+$/.test(traceId!) || /^0+$/.test(spanId!)) return undefined
@@ -348,8 +353,8 @@ function outcomeOf(
 
 /**
  * Built-in MCP tracing: one OpenTelemetry server span per JSON-RPC message,
- * written through whichever provider the app registered, and nothing at all
- * when it registered none.
+ * written through whichever provider the app registered. With none, spans go
+ * straight to Vercel's request telemetry on Vercel, and nowhere elsewhere.
  *
  * @internal
  */
@@ -515,7 +520,10 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
     ): Promise<Response> {
       if (event.req.method !== 'POST') return next(event)
       const api: OpenTelemetry = Reflect.get(globalThis, API_KEY) ?? {}
-      const tracer = options.tracer ?? api.trace?.getTracer('nitro-mcp-toolkit')
+      const tracer =
+        options.tracer ??
+        api.trace?.getTracer('nitro-mcp-toolkit') ??
+        vercelTracer(traceparent(event.req.headers.get('traceparent')))
       if (!tracer) return next(event)
 
       const trace = await begin(event, tracer, api, limits).catch((error: unknown) => {
