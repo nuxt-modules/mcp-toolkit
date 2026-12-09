@@ -1,6 +1,6 @@
 # Migration and troubleshooting — 1.0
 
-Nuxt MCP Toolkit 1.0 uses `nitro-mcp-toolkit` and h3-mcp for protocol handling. Nuxt supplies discovery, layers, auto-imports, and development tooling. Requires Nuxt 4.6 or later, on Nitro 2 or Nitro 3 (including `3.0.261103-rc`, used by Nuxt 4.7). The 1.0 line is in beta, so APIs can still change between beta releases.
+Nuxt MCP Toolkit 1.0 uses `nitro-mcp-toolkit` and h3-mcp for protocol handling. Nuxt supplies discovery, layers, auto-imports, and development tooling. Requires Nuxt 4.6 or later, on Nitro 2 or Nitro 3 (including `3.0.261103-rc`, used by Nuxt 4.7).
 
 Contents:
 
@@ -97,9 +97,9 @@ JSON Schema’s `examples` annotation can describe expected inputs. Zod 4 emits 
 
 ## MCP Apps are deferred
 
-The 1.0 beta focuses on tools, resources, prompts, authentication, streaming, and MCP client compatibility. Built-in MCP Apps support is deferred.
+1.0 focuses on tools, resources, prompts, authentication, streaming, and MCP client compatibility. Built-in MCP Apps support is deferred.
 
-The beta removes:
+1.0 removes:
 
 - `defineMcpApp` and the `McpApp*` types.
 - `useMcpApp` and the `@nuxtjs/mcp-toolkit/app` entrypoint.
@@ -121,9 +121,9 @@ export default defineMcpTool({
 })
 ```
 
-The client can call `status` as a regular tool. The beta does not generate or render a Vue widget for its result.
+The client can call `status` as a regular tool. 1.0 does not generate or render a Vue widget for its result.
 
-General resources and custom metadata remain available. Apps may return as a separately reviewed integration. Applications that require the existing built-in widget integration can remain on the 0.x release while testing the beta separately.
+General resources and custom metadata remain available. Apps may return as a separately reviewed integration. Applications that require the existing built-in widget integration can remain on 0.x (the `0x` tag).
 
 ## Verify your migrated application
 
