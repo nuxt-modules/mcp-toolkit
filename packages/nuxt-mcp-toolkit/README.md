@@ -6,11 +6,11 @@ Requires Nuxt 4.6 or later. The default endpoint supports the modern `2026-07-28
 
 ## Install
 
-```sh
-pnpm add @nuxtjs/mcp-toolkit zod
-```
+Install the beta explicitly. Before its first publication, use the exact PR preview package command; stable 0.x remains on `latest`.
 
-0.x stays available under the `0x` tag.
+```sh
+pnpm add @nuxtjs/mcp-toolkit@beta zod
+```
 
 ```ts
 export default defineNuxtConfig({
@@ -108,11 +108,11 @@ export default defineMcpTool({
 
 Replace the example upstream URL. `maxAge` is seconds; the default cache key hashes the function arguments. Set `swr` explicitly. For private data, authorize each call and include the verified user/tenant identity in those arguments.
 
-Standalone Nitro 3 uses `nitro/cache` for the cached function and `nitro-mcp-toolkit` for tool helpers. Storage and worker lifecycle setup depend on the installed Nitro version; [the caching guide](https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/caching) covers those differences. The old tool-level `cache` option is not part of 1.0.
+Standalone Nitro 3 uses `nitro/cache` for the cached function and `nitro-mcp-toolkit` for tool helpers. Storage and worker lifecycle setup depend on the installed Nitro version; [the caching guide](https://github.com/nuxt-modules/mcp-toolkit/blob/v1/apps/docs/content/2.tools/3.errors-caching.md) covers those differences. The old tool-level `cache` option is not part of the current beta API.
 
 ## Examples and metadata
 
-Use JSON Schema examples when documenting expected input; Zod 4 emits them from `.meta({ examples })`. MCP `_meta` is a separate extension-metadata field. `_meta.inputExamples` is a custom client convention, not a core MCP feature, and the old typed top-level `inputExamples` helper is not available in 1.0. See [annotations and metadata](https://mcp-toolkit.nuxt.dev/1.x/core/tools/annotations-metadata).
+Use JSON Schema examples when documenting expected input; Zod 4 emits them from `.meta({ examples })`. MCP `_meta` is a separate extension-metadata field. `_meta.inputExamples` is a custom client convention, not a core MCP feature, and the old typed top-level `inputExamples` helper is not currently available in the beta. See [annotations and metadata](https://github.com/nuxt-modules/mcp-toolkit/blob/v1/apps/docs/content/2.tools/2.annotations.md).
 
 ## OAuth
 
@@ -183,7 +183,7 @@ Built-in MCP Apps are deferred. Vue files under `app/mcp` do not generate tools 
 
 1.0 replaces the SDK-based Nuxt runtime. Code Mode, direct SDK-server access, global registry-query helpers, and ambient session/elicitation/logger wrappers are removed. Use complete schemas, explicit request events, configured servers, application storage, and the engine's continuation helpers.
 
-Read the [migration guide](https://github.com/nuxt-modules/mcp-toolkit/blob/main/apps/docs/content/1.getting-started/6.migration.md) and [documentation](https://mcp-toolkit.nuxt.dev/1.x).
+Read the [migration guide](https://github.com/nuxt-modules/mcp-toolkit/blob/v1/apps/docs/content/1.getting-started/6.migration.md) and [documentation](https://mcp-toolkit.nuxt.dev/1.x).
 
 ## License
 

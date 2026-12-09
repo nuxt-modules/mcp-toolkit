@@ -4,7 +4,7 @@
 
 The modern protocol has no session identifier. Authentication and capabilities belong to the current request. A user preference, draft, or workflow must therefore have an application identity and storage model of its own.
 
-1.0 removes `mcp.sessions`, `useMcpSession`, and `invalidateMcpSession`. Use application storage keyed by verified user and tenant identity, or explicit opaque handles passed as tool arguments. Reauthorize every read and mutation.
+The beta removes `mcp.sessions`, `useMcpSession`, and `invalidateMcpSession`. Use application storage keyed by verified user and tenant identity, or explicit opaque handles passed as tool arguments. Reauthorize every read and mutation.
 
 ## Store preferences for a verified user
 
