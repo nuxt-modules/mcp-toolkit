@@ -206,6 +206,19 @@ describe('enabled', () => {
     expect(runs).toBe(3)
   })
 
+  it('checks only the called tool for a call', async () => {
+    const checked: string[] = []
+    const handler = serve({
+      toolEnabled: (tool) => {
+        checked.push(tool.name)
+        return true
+      },
+    })
+    await using ada = await as(handler, 'ada')
+    await ada.callTool({ name: 'ping', arguments: {} })
+    expect(checked).toEqual(['ping'])
+  })
+
   it('reports a call to a hidden tool to observers', async () => {
     const decisions: McpAuthDecision[] = []
     const handler = serve({

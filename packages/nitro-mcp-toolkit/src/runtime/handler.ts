@@ -691,7 +691,7 @@ export function serveWithEngine<Plugins>(
             if (
               perCaller &&
               refused.call.kind === 'tool' &&
-              !(await enabledTools(event)).some((tool) => tool.name === refused.call.name)
+              !(await enabledByName(event, refused.call.name))
             )
               return true
             notifyAuth(observers, {
@@ -871,28 +871,40 @@ export function serveWithEngine<Plugins>(
   )
   // Only an endpoint whose catalog depends on the caller pays for any of this.
   const perCaller = toolEnabled !== undefined || catalog.tools.some((tool) => tool.enabled)
-  const enabledByEvent = new WeakMap<H3Event, Promise<readonly McpCatalogTool[]>>()
+  const enabledByEvent = new WeakMap<H3Event, Promise<boolean>[]>()
+  const everyTool = catalog.tools.map((_tool, index) => index)
   const selections = new WeakMap<H3Event, readonly McpCatalogTool[]>()
 
   function visibleTools(event: H3Event): readonly McpCatalogTool[] {
     return selections.get(event) ?? selectTools(event.req.headers.get('x-mcp-tools')).tools
   }
 
-  function enabledTools(event: H3Event): Promise<readonly McpCatalogTool[]> {
-    let tools = enabledByEvent.get(event)
-    if (!tools) enabledByEvent.set(event, (tools = checkEnabled(event)))
-    return tools
+  /** Whether this caller has the tool at `index`, decided at most once per request. */
+  function isEnabled(event: H3Event, index: number): Promise<boolean> {
+    let checked = enabledByEvent.get(event)
+    if (!checked) enabledByEvent.set(event, (checked = []))
+    return (checked[index] ??= checkEnabled(catalog.tools[index]!, event))
   }
 
-  async function checkEnabled(event: H3Event): Promise<readonly McpCatalogTool[]> {
-    const allowed = await Promise.all(
-      catalog.tools.map(
-        async (tool) =>
-          (!toolEnabled || (await toolEnabled(summaries.get(tool.name)!, event))) &&
-          (!tool.enabled || (await tool.enabled(event))),
-      ),
+  async function checkEnabled(tool: McpCatalogTool, event: H3Event): Promise<boolean> {
+    return (
+      (!toolEnabled || (await toolEnabled(summaries.get(tool.name)!, event))) &&
+      (!tool.enabled || (await tool.enabled(event)))
     )
-    return catalog.tools.filter((_tool, index) => allowed[index])
+  }
+
+  function enabledByName(event: H3Event, name: string): Promise<boolean> {
+    const entry = toolsByName.get(name)
+    return entry ? isEnabled(event, entry.index) : Promise.resolve(false)
+  }
+
+  /** The tools at `indexes`, in catalog order, that this caller has. */
+  async function enabledTools(
+    event: H3Event,
+    indexes: readonly number[],
+  ): Promise<readonly McpCatalogTool[]> {
+    const allowed = await Promise.all(indexes.map((index) => isEnabled(event, index)))
+    return indexes.flatMap((index, at) => (allowed[at] ? [catalog.tools[index]!] : []))
   }
 
   /** The tools `tools/list` and `tools/call` name in this request's body, a legacy batch included. */
@@ -914,7 +926,7 @@ export function serveWithEngine<Plugins>(
       )
         calls.add(message.params.name)
     }
-    return list || calls.size ? { calls } : undefined
+    return list || calls.size ? { list, calls } : undefined
   }
 
   // Runs once origin and authentication pass, so `enabled` and `toolEnabled` see the caller.
@@ -922,7 +934,17 @@ export function serveWithEngine<Plugins>(
     const header = event.req.headers.get('x-mcp-tools')
     const touched = await toolMessages(event)
     if (header === null && !touched) return undefined
-    const tools = await enabledTools(event)
+    const requested = parseMcpToolsHeader(header)
+    // Only a listing without `X-MCP-Tools` can show every tool; otherwise check
+    // the tools this request names, and the feedback tool its error hints point to.
+    const named = new Set(touched?.calls)
+    for (const name of requested ?? []) named.add(name)
+    if (feedbackFeature?.tool.name) named.add(feedbackFeature.tool.name)
+    const indexes =
+      touched?.list && !requested
+        ? everyTool
+        : [...named].flatMap((name) => toolsByName.get(name)?.index ?? []).sort((a, b) => a - b)
+    const tools = await enabledTools(event, indexes)
     const enabledNames = new Set(tools.map((tool) => tool.name))
     for (const name of touched?.calls ?? [])
       if (toolNames.has(name) && !enabledNames.has(name))
@@ -934,7 +956,6 @@ export function serveWithEngine<Plugins>(
           kind: 'tool',
           name,
         })
-    const requested = parseMcpToolsHeader(header)
     if (requested) {
       const unknownNames = unknownToolNames(enabledNames, requested)
       if (unknownNames.length) return unknownToolsResponse(unknownNames)
