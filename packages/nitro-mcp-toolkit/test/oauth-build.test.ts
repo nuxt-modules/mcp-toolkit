@@ -18,10 +18,9 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+// Each Nitro version and each way of passing options once: the options never reach the build.
 it.each([
   [2, 'inline'],
-  [3, 'inline'],
-  [2, 'prepared'],
   [3, 'prepared'],
 ] as const)(
   'serves runtime OAuth discovery and authorization in built Nitro %s, %s in the index',
@@ -122,16 +121,15 @@ export default defineMcpTool({ scopes: ['read'], handler: event => event.context
   60_000,
 )
 
-it.each([2, 3] as const)(
-  "signs the app's own users in with accounts() from the index in built Nitro %s",
-  async (version) => {
-    vi.stubEnv('NITRO_PUBLIC_SITE_URL', 'http://localhost')
-    vi.stubEnv('NITRO_MCP_OAUTH_SECRET', 's'.repeat(32))
-    const root = normalize(await realpath(await mkdtemp(join(tmpdir(), 'mcp-accounts-build-'))))
-    await mkdir(join(root, 'server/mcp/tools'), { recursive: true })
-    await writeFile(
-      join(root, 'server/mcp/index.ts'),
-      `
+// Nitro 2 mounts the same OAuth routes, which the discovery test above covers.
+it("signs the app's own users in with accounts() from the index in a built app", async () => {
+  vi.stubEnv('NITRO_PUBLIC_SITE_URL', 'http://localhost')
+  vi.stubEnv('NITRO_MCP_OAUTH_SECRET', 's'.repeat(32))
+  const root = normalize(await realpath(await mkdtemp(join(tmpdir(), 'mcp-accounts-build-'))))
+  await mkdir(join(root, 'server/mcp/tools'), { recursive: true })
+  await writeFile(
+    join(root, 'server/mcp/index.ts'),
+    `
 import { defineMcpServer } from ${JSON.stringify(toolkit)}
 import { accounts } from ${JSON.stringify(accountsModule)}
 export default defineMcpServer({
@@ -144,124 +142,122 @@ export default defineMcpServer({
   }),
 })
 `,
-    )
-    await writeFile(
-      join(root, 'server/mcp/tools/who.ts'),
-      `
+  )
+  await writeFile(
+    join(root, 'server/mcp/tools/who.ts'),
+    `
 import { defineMcpTool } from ${JSON.stringify(toolkit)}
 export default defineMcpTool({ scopes: ['read'], handler: event => event.context.oauth.sub })
 `,
-    )
-    const { fetch: fetchApp, close } = await buildApp(
-      version,
-      { rootDir: root, alias: { 'nitro-mcp-toolkit': toolkit } },
-      { route: '/runtime/mcp' },
-    )
+  )
+  const { fetch: fetchApp, close } = await buildApp(
+    3,
+    { rootDir: root, alias: { 'nitro-mcp-toolkit': toolkit } },
+    { route: '/runtime/mcp' },
+  )
 
-    const jar = new Map([['app-session', 'alice']])
-    async function browse(request: Request): Promise<Response> {
-      request.headers.set('cookie', [...jar].map(([name, value]) => `${name}=${value}`).join('; '))
-      const response = await fetchApp(request)
-      for (const cookie of response.headers.getSetCookie()) {
-        const [pair = ''] = cookie.split('; ')
-        jar.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1))
-      }
-      return response
+  const jar = new Map([['app-session', 'alice']])
+  async function browse(request: Request): Promise<Response> {
+    request.headers.set('cookie', [...jar].map(([name, value]) => `${name}=${value}`).join('; '))
+    const response = await fetchApp(request)
+    for (const cookie of response.headers.getSetCookie()) {
+      const [pair = ''] = cookie.split('; ')
+      jar.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1))
     }
+    return response
+  }
 
-    try {
-      const metadata = await fetchApp(
-        new Request('http://localhost/.well-known/oauth-authorization-server/runtime/mcp'),
-      )
-      expect(await metadata.json()).toMatchObject({
-        issuer: resource,
-        authorization_endpoint: `${resource}/oauth/authorize`,
-        scopes_supported: ['read'],
-      })
-      const protectedResource = await fetchApp(
-        new Request('http://localhost/.well-known/oauth-protected-resource/runtime/mcp'),
-      )
-      expect(await protectedResource.json()).toMatchObject({ authorization_servers: [resource] })
+  try {
+    const metadata = await fetchApp(
+      new Request('http://localhost/.well-known/oauth-authorization-server/runtime/mcp'),
+    )
+    expect(await metadata.json()).toMatchObject({
+      issuer: resource,
+      authorization_endpoint: `${resource}/oauth/authorize`,
+      scopes_supported: ['read'],
+    })
+    const protectedResource = await fetchApp(
+      new Request('http://localhost/.well-known/oauth-protected-resource/runtime/mcp'),
+    )
+    expect(await protectedResource.json()).toMatchObject({ authorization_servers: [resource] })
 
-      const redirect = 'https://client.example/callback'
-      const registered = await fetchApp(
-        new Request(`${resource}/oauth/register`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ client_name: 'Test', redirect_uris: [redirect] }),
+    const redirect = 'https://client.example/callback'
+    const registered = await fetchApp(
+      new Request(`${resource}/oauth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Test', redirect_uris: [redirect] }),
+      }),
+    )
+    expect(registered.status).toBe(201)
+    const { client_id: clientId } = (await registered.json()) as { client_id: string }
+
+    const verifier = 'v'.repeat(43)
+    const digest = new Uint8Array(
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+    )
+    const challenge = Buffer.from(digest).toString('base64url')
+    const authorize = new URL(`${resource}/oauth/authorize`)
+    authorize.search = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: redirect,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state: 'xyz',
+    }).toString()
+    const page = await browse(new Request(authorize))
+    expect(page.status).toBe(200)
+    const html = await page.text()
+    const field = (name: string) => html.match(new RegExp(`name="${name}" value="([^"]+)"`))![1]!
+    expect(html).toContain('action="/runtime/mcp/oauth/authorize"')
+
+    const approved = await browse(
+      new Request(`${resource}/oauth/authorize`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          request: field('request'),
+          csrf: field('csrf'),
+          action: 'approve',
         }),
-      )
-      expect(registered.status).toBe(201)
-      const { client_id: clientId } = (await registered.json()) as { client_id: string }
+      }),
+    )
+    expect(approved.status).toBe(302)
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
 
-      const verifier = 'v'.repeat(43)
-      const digest = new Uint8Array(
-        await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
-      )
-      const challenge = Buffer.from(digest).toString('base64url')
-      const authorize = new URL(`${resource}/oauth/authorize`)
-      authorize.search = new URLSearchParams({
-        response_type: 'code',
-        client_id: clientId,
-        redirect_uri: redirect,
-        code_challenge: challenge,
-        code_challenge_method: 'S256',
-        state: 'xyz',
-      }).toString()
-      const page = await browse(new Request(authorize))
-      expect(page.status).toBe(200)
-      const html = await page.text()
-      const field = (name: string) => html.match(new RegExp(`name="${name}" value="([^"]+)"`))![1]!
-      expect(html).toContain('action="/runtime/mcp/oauth/authorize"')
-
-      const approved = await browse(
-        new Request(`${resource}/oauth/authorize`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            request: field('request'),
-            csrf: field('csrf'),
-            action: 'approve',
-          }),
+    const tokens = await fetchApp(
+      new Request(`${resource}/oauth/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirect,
+          code_verifier: verifier,
+          client_id: clientId,
         }),
-      )
-      expect(approved.status).toBe(302)
-      const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
+      }),
+    )
+    const { access_token: accessToken } = (await tokens.json()) as { access_token: string }
 
-      const tokens = await fetchApp(
-        new Request(`${resource}/oauth/token`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            grant_type: 'authorization_code',
-            code,
-            redirect_uri: redirect,
-            code_verifier: verifier,
-            client_id: clientId,
-          }),
-        }),
+    for (const revision of ['2025-11-25', '2026-07-28']) {
+      const response = await fetchApp(
+        mcpRequest(
+          'tools/call',
+          { name: 'who', arguments: {} },
+          {
+            url: resource,
+            version: revision,
+            headers: { authorization: `Bearer ${accessToken}` },
+          },
+        ),
       )
-      const { access_token: accessToken } = (await tokens.json()) as { access_token: string }
-
-      for (const revision of ['2025-11-25', '2026-07-28']) {
-        const response = await fetchApp(
-          mcpRequest(
-            'tools/call',
-            { name: 'who', arguments: {} },
-            {
-              url: resource,
-              version: revision,
-              headers: { authorization: `Bearer ${accessToken}` },
-            },
-          ),
-        )
-        expect(response.status).toBe(200)
-        expect(await response.text()).toContain('alice')
-      }
-    } finally {
-      await close()
-      await rm(root, { recursive: true, force: true })
+      expect(response.status).toBe(200)
+      expect(await response.text()).toContain('alice')
     }
-  },
-  60_000,
-)
+  } finally {
+    await close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 60_000)

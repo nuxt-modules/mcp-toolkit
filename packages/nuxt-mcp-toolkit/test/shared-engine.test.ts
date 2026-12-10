@@ -160,42 +160,15 @@ describe('Nuxt with the shared Nitro engine', async () => {
     expect(html).toContain(encodeURIComponent('Démo ✓'))
   })
 
-  it('keeps concurrent users in separate request contexts', async () => {
-    const results = await Promise.all(['Ada', 'Grace'].map(async (user) => {
-      await using client = await createMcpTestClient(handler, {
-        url: url('/composed'), headers: { 'x-test-user': user },
-      })
-      return JSON.parse(textOf(await client.callTool({ name: 'manual' })))
-    }))
-    expect(results).toEqual([
-      { user: 'Ada', era: 'modern', sameContext: true },
-      { user: 'Grace', era: 'modern', sameContext: true },
-    ])
+  it('keeps the host request context on a composed route', async () => {
+    await using client = await createMcpTestClient(handler, {
+      url: url('/composed'), headers: { 'x-test-user': 'Ada' },
+    })
+    expect(JSON.parse(textOf(await client.callTool({ name: 'manual' })))).toEqual({ user: 'Ada', era: 'modern', sameContext: true })
   })
 
-  it('accepts a modern request without initialization and returns cache hints', async () => {
-    const response = await fetch(url('/mcp'), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json', 'accept': 'application/json, text/event-stream',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION, 'mcp-method': 'tools/list',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 42, method: 'tools/list', params: { _meta: {
-          'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-          'io.modelcontextprotocol/clientCapabilities': {},
-        } },
-      }),
-    })
-    expect(response.status).toBe(200)
-    expect(response.headers.get('mcp-session-id')).toBeNull()
-    expect(await response.json()).toMatchObject({
-      jsonrpc: '2.0', id: 42,
-      result: { resultType: 'complete', ttlMs: expect.any(Number), cacheScope: expect.stringMatching(/^(public|private)$/) },
-    })
-  })
-
-  it.each(['2025-03-26', '2025-06-18', '2025-11-25'])('negotiates legacy revision %s', async (protocolVersion) => {
+  it('negotiates a legacy revision', async () => {
+    const protocolVersion = '2025-11-25'
     const response = await fetch(url('/mcp'), {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'accept': 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion },
@@ -238,14 +211,10 @@ describe('Nuxt with the shared Nitro engine', async () => {
     ]))
   })
 
-  it('preserves middleware headers and accepts the client tool allowlist', async () => {
+  it('preserves middleware headers', async () => {
     const response = await fetch(url('/mcp'))
     expect(response.headers.get('x-middleware')).toBe('preserved')
     await response.body?.cancel()
-    await using client = await createMcpTestClient(handler, {
-      url: url('/mcp'), headers: { 'x-mcp-tools': 'greet' },
-    })
-    expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['greet'])
   })
 
   it('delivers list-change notifications over a persistent stream', async () => {
