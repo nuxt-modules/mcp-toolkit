@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import { assembleReleasePlan } from '@changesets/assemble-release-plan'
 import { readConfig } from '@changesets/config'
 import { readPreState } from '@changesets/pre'
-import { readChangesets } from '@changesets/read'
 import { getPackages } from '@manypkg/get-packages'
 import { releaseChannel } from './release-channel.ts'
 
@@ -36,7 +35,16 @@ describe('release channel', () => {
 
     const state = await readPreState(root)
     assert.equal(releaseChannel('main', state), 'beta')
-    const plan = assembleReleasePlan(await readChangesets(root), packages, result.config, state)
+    // A version PR consumes every pending changeset, so plan from a fixed one like the repo's own.
+    const changeset = {
+      id: 'fix',
+      summary: 'A fix.',
+      releases: [
+        { name: 'nitro-mcp-toolkit', type: 'patch' as const },
+        { name: '@nuxtjs/mcp-toolkit', type: 'patch' as const },
+      ],
+    }
+    const plan = assembleReleasePlan([changeset], packages, result.config, state)
 
     const releases = plan.releases.filter(release => release.type !== 'none')
     assert.deepEqual(releases.map(release => release.name).sort(), ['@nuxtjs/mcp-toolkit', 'nitro-mcp-toolkit'])
