@@ -24,8 +24,10 @@ function withOrigin(
 describe('which browsers reach the endpoint', () => {
   it('serves a page the app serves to itself in development', async () => {
     await using client = await withOrigin('http://localhost')
-
     await expect(client.callTool({ name: 'ping' })).resolves.toBeDefined()
+
+    await using ipv6 = await withOrigin('http://[::1]:3000', {}, 'http://[::1]:3000/mcp')
+    await expect(ipv6.callTool({ name: 'ping' })).resolves.toBeDefined()
   })
 
   it('refuses a page on another origin', async () => {
