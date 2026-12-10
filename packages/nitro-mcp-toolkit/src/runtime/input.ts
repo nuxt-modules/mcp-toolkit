@@ -247,12 +247,6 @@ const invalidRequestState = () => mcpErrors.INVALID_REQUEST_STATE()
 export function defineRequestState<T = unknown>(
   options: RequestStateOptions,
 ): RequestStateCodec<T> {
-  const subtle = globalThis.crypto?.subtle
-  if (subtle === undefined)
-    throw configError(
-      'mcp.INVALID_REQUEST_STATE_OPTIONS',
-      'defineRequestState requires the Web Crypto API (crypto.subtle)',
-    )
   const keyBytes =
     typeof options.key === 'string' ? utf8.encode(options.key) : Uint8Array.from(options.key)
   if (keyBytes.byteLength < 32)
@@ -270,11 +264,15 @@ export function defineRequestState<T = unknown>(
 
   let imported: Promise<CryptoKey> | undefined
   const cryptoKey = () =>
-    (imported ??= subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, [
-      'sign',
-    ]))
+    (imported ??= crypto.subtle.importKey(
+      'raw',
+      keyBytes,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    ))
   const sign = async (input: string) =>
-    new Uint8Array(await subtle.sign('HMAC', await cryptoKey(), utf8.encode(input)))
+    new Uint8Array(await crypto.subtle.sign('HMAC', await cryptoKey(), utf8.encode(input)))
   const bindTag = async (event: H3Event, by: (event: H3Event) => string) =>
     toBase64Url((await sign(BIND_LABEL + by(event))).slice(0, 16))
 
