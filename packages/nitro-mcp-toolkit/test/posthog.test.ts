@@ -294,6 +294,35 @@ describe('posthog()', () => {
     },
   )
 
+  it.each([
+    ['groups calls by the conversation Claude Code names', 'claude-code/2.1.0 (cli)', true],
+    ['ignores the same key from a client that does not define it', 'curl/8.14.1', false],
+  ])('%s in _meta', async (_, userAgent, grouped) => {
+    const { client, captured } = await serve({}, {}, { headers: { 'user-agent': userAgent } })
+    await using _client = client
+    const call = (conversation: string, id: string) =>
+      client.callTool({
+        name: 'lookup',
+        arguments: { id },
+        _meta: { 'com.anthropic/session': conversation },
+      })
+
+    await call('Conv-A', 'o_1')
+    await call('Conv-A', 'o_2')
+    await call('conv-a', 'o_3')
+    await vi.waitFor(() => expect(byEvent(captured, '$mcp_tool_call')).toHaveLength(3))
+
+    const ids = byEvent(captured, '$mcp_tool_call').map((event) => event.properties.$session_id)
+    if (grouped) {
+      const hash = (id: string) =>
+        `ses_${createHash('sha256').update(`com.anthropic/session:${id}`).digest('hex').slice(0, 32)}`
+      expect(ids).toEqual([hash('Conv-A'), hash('Conv-A'), hash('conv-a')])
+    } else {
+      expect(new Set(ids).size).toBe(3)
+    }
+    expect(JSON.stringify(captured)).not.toMatch(/conv-a/i)
+  })
+
   it('sends feedback as $mcp_feedback, and not as a tool call', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
     const { client, captured } = await serve({ feedback: feedback() })

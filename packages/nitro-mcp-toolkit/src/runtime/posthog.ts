@@ -321,6 +321,62 @@ async function hashed(sessionId: string): Promise<string> {
   return `ses_${(await sha256(sessionId)).slice(0, 32)}`
 }
 
+const PRINTABLE = /^[\x20-\x7e]{1,128}$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const VSCODE = ['visual studio code', 'visual studio code - insiders']
+
+/**
+ * The `_meta` key each client names its conversation with, as PostHog's own
+ * MCP SDK reads them. A key is trusted only from the client that defines it,
+ * recognized by its user agent or client name, both lowercased.
+ */
+const CONVERSATION_KEYS: {
+  key: string
+  shape: RegExp
+  is: (agent: string, name: string) => boolean
+}[] = [
+  { key: 'openai/session', shape: PRINTABLE, is: (agent) => agent.startsWith('openai-mcp/') },
+  {
+    key: 'sessionId',
+    shape: UUID,
+    is: (agent, name) => agent.startsWith('codex-mcp-client/') || name === 'codex-mcp-client',
+  },
+  {
+    key: 'vscode.conversationId',
+    shape: UUID,
+    is: (agent, name) =>
+      VSCODE.some((product) => agent.startsWith(`${product}/`) || name === product),
+  },
+  {
+    key: 'com.anthropic/session',
+    shape: PRINTABLE,
+    is: (agent, name) =>
+      agent === 'claude-user' ||
+      agent.startsWith('claude-code/') ||
+      name === 'anthropic/claudeai' ||
+      name === 'claude-code',
+  },
+  {
+    key: 'gen_ai.conversation.id',
+    shape: PRINTABLE,
+    is: (agent, name) =>
+      agent.startsWith('cursor/') || name === 'cursor' || name === 'cursor-vscode',
+  },
+]
+
+/** The conversation the client named in `_meta`, as `key:id`, so stateless calls share a session. */
+function clientConversation(event: H3Event): string | undefined {
+  const mcp = event.context.mcp
+  if (!mcp?.meta) return undefined
+  const agent = event.req.headers.get('user-agent')?.toLowerCase() ?? ''
+  const name = mcp.clientInfo?.name.toLowerCase() ?? ''
+  const row = CONVERSATION_KEYS.find((candidate) => candidate.is(agent, name))
+  if (!row) return undefined
+  const id = mcp.meta[row.key]
+  if (typeof id !== 'string' || !row.shape.test(id)) return undefined
+  return `${row.key}:${row.shape === UUID ? id.toLowerCase() : id}`
+}
+
 /**
  * Send MCP tool calls, failures and agent feedback to PostHog MCP Analytics,
  * through the `posthog-node` client your app already created. Events follow
@@ -359,6 +415,9 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
   }
 
   async function session(event: H3Event, sessionId: string | undefined): Promise<string> {
+    // The client's conversation outlives a legacy session, and is all a 2026-07-28 call carries.
+    const conversation = clientConversation(event)
+    if (conversation) return hashed(conversation)
     if (sessionId) return hashed(sessionId)
     let id = sessions.get(event)
     if (!id) {
