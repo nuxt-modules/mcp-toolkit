@@ -44,6 +44,7 @@ import type { McpTracingOptions } from './tracing.ts'
 import type { ExtensionPlugin, PluginOptions } from 'h3-mcp'
 import type { Icon } from './spec.ts'
 import { assertSupported } from './engine.ts'
+import { LOOPBACK_HOSTS } from './oauth-url.ts'
 import { isExtensionResult, isMcpExtension, servedExtensions } from './extension.ts'
 import type { McpExtension } from './extension.ts'
 import { skillsFeature } from './skills.ts'
@@ -390,8 +391,6 @@ class AccessDenied extends HTTPError {
     super({ status: 403, statusText: 'Forbidden' })
   }
 }
-
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 // The loopback test is not optional: `event.url` reads the `Host` header, which
 // DNS rebinding sets to the attacker's own name — matching its `Origin`.

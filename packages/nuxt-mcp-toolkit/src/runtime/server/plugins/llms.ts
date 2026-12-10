@@ -1,6 +1,6 @@
 import type { ModuleOptions as LlmsOptions, LLMsSection } from 'nuxt-llms'
 import type { McpServerInfo } from 'nitro-mcp-toolkit'
-import { defineNitroPlugin } from 'nitropack/runtime'
+import { useServerHooks } from 'nuxt/server'
 import servers from '#nuxt-mcp-toolkit/config.mjs'
 
 const SECTION_TITLE = 'MCP Server'
@@ -32,11 +32,12 @@ function buildMcpLlmsSection(options: LlmsOptions, mounted: { route: string, ser
   }
 }
 
-export default defineNitroPlugin((nitroApp) => {
-  nitroApp.hooks.hook('llms:generate', async (_event, options) => {
+// `nuxt/server` hooks run on any server builder, where nuxt-llms calls `llms:generate`.
+export default () => {
+  useServerHooks().hook('llms:generate', async (_event, options) => {
     if (options.sections.some(section => section.title === SECTION_TITLE)) return
 
     const mounted = await Promise.all(servers.filter(server => server.llms).map(async ({ route, load }) => ({ route, server: await load() })))
     options.sections.push(buildMcpLlmsSection(options, mounted))
   })
-})
+}

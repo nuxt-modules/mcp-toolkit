@@ -14,7 +14,7 @@ import { H3Event as Event } from 'h3'
 import { isNodeEvent, serveNodeEvent } from '../node-event.ts'
 import { connectorOptions, oauthServer } from '../oauth.ts'
 import { setCaller } from '../caller.ts'
-import { normalizeUrl } from '../oauth-url.ts'
+import { LOOPBACK_HOSTS, normalizeUrl } from '../oauth-url.ts'
 import { envValue } from './env.ts'
 import { refuseCallbackUrl } from '../webhook.ts'
 import type { H3Event } from 'h3/generic'
@@ -209,7 +209,6 @@ const ASSERTION_ALGORITHMS = ['RS256', 'PS256', 'ES256', 'EdDSA']
 // Nothing records a used `jti`, so an assertion must expire soon after it is made.
 const ASSERTION_MAX_TTL = 300
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const DANGEROUS_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:', 'file:', 'blob:'])
 const VERIFIER = /^[\w.~-]{43,128}$/
 const CONSENT_COOKIE = '__Host-mcp-oauth-consent'

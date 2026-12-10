@@ -1,7 +1,8 @@
 import { configError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+/** Loopback hosts as `URL.hostname` writes them, which keeps an IPv6 address's brackets. @internal */
+export const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const SITE_URL_ENV = ['NUXT_PUBLIC_SITE_URL', 'NUXT_SITE_URL', 'NITRO_PUBLIC_SITE_URL'] as const
 
 export function assertAbsoluteHttpUrl(value: string, label: string, allowQuery = false): URL {
