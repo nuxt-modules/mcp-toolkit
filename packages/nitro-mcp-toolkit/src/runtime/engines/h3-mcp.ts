@@ -10,6 +10,7 @@ import {
 import { asProtocolError, protocolData } from '../errors.ts'
 import { MODERN_PROTOCOL_VERSION } from '../protocol.ts'
 import { jsonSchema } from '../schema.ts'
+import { vercelDeadline } from '../vercel-telemetry.ts'
 import { createGate } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { ExtensionPlugin, HandlerOptions, PluginOptions, Subscription } from 'h3-mcp'
@@ -361,6 +362,9 @@ function withSessionLimit(session: McpEngineSpec['session']): McpEngineSpec['ses
   return { ...session, maxSessions: ENGINE_MAX_SESSIONS }
 }
 
+/** Time left before the deadline to close a listen stream and send its spans. */
+const LISTEN_DEADLINE_MARGIN_MS = 5000
+
 function createNotifier() {
   const listeners = new Set<Subscription>()
   const each = (send: (subscription: Subscription) => Promise<void>) => () => {
@@ -378,8 +382,20 @@ function createNotifier() {
     notify,
     onListen(subscription: Subscription) {
       listeners.add(subscription)
+      // A platform that kills the invocation at a deadline (Vercel's
+      // `maxDuration`) would cut the stream mid-flight; end it first with a
+      // `complete` result, so the client listens again and the span is sent.
+      const deadline = vercelDeadline()
+      const timer =
+        deadline === undefined
+          ? undefined
+          : setTimeout(
+              () => void subscription.close(),
+              Math.max(0, deadline - Date.now() - LISTEN_DEADLINE_MARGIN_MS),
+            )
       subscription.onClosed(() => {
         listeners.delete(subscription)
+        clearTimeout(timer)
       })
     },
   }

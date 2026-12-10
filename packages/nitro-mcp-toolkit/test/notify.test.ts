@@ -18,6 +18,32 @@ function serve() {
   })
 }
 
+function listen(handler: McpHandler, id: number) {
+  return handler.fetch(
+    new Request('http://localhost/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+        'mcp-method': 'subscriptions/listen',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method: 'subscriptions/listen',
+        params: {
+          notifications: { toolsListChanged: true },
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      }),
+    }),
+  )
+}
+
 describe('handler.notify', () => {
   it('pushes list-changed events to a client listening for them', async () => {
     const handler = serve()
@@ -56,32 +82,6 @@ describe('handler.notify', () => {
 })
 
 describe.skipIf(!onSdk)('subscriptions/listen capacity', () => {
-  function listen(handler: McpHandler, id: number) {
-    return handler.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-          'mcp-method': 'subscriptions/listen',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id,
-          method: 'subscriptions/listen',
-          params: {
-            notifications: { toolsListChanged: true },
-            _meta: {
-              'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-              'io.modelcontextprotocol/clientCapabilities': {},
-            },
-          },
-        }),
-      }),
-    )
-  }
-
   it('counts open subscriptions across requests to one endpoint', async () => {
     const handler = serve()
     const open = await Promise.all(Array.from({ length: 1024 }, (_, id) => listen(handler, id)))
@@ -125,5 +125,23 @@ describe('event.context.mcp.notifier', () => {
     await vi.waitFor(() => expect(seen).toEqual(['resources']))
 
     await subscription.close()
+  })
+})
+
+describe.skipIf(onSdk)('subscriptions/listen on Vercel', () => {
+  it("ends the stream with a complete result before the invocation's deadline", async () => {
+    const VERCEL = Symbol.for('@vercel/request-context')
+    // Vercel ends the invocation 5.1 s from now; the stream must finish first.
+    const deadline = Date.now() + 5100
+    Reflect.set(globalThis, VERCEL, { get: () => ({ deadline }) })
+    try {
+      const response = await listen(serve(), 1)
+      expect(response.headers.get('content-type')).toContain('text/event-stream')
+      const body = await response.text()
+      expect(Date.now()).toBeLessThan(deadline)
+      expect(body).toContain('"resultType":"complete"')
+    } finally {
+      Reflect.deleteProperty(globalThis, VERCEL)
+    }
   })
 })
