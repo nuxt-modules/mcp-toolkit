@@ -2,6 +2,7 @@ import { asProtocolError, configError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
 import { modelOf } from './intent.ts'
 import { scrub } from './scrub.ts'
+import { operationTraceId } from './tracing.ts'
 import { defineMcpTool } from './tool.ts'
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from './spec.ts'
 import type { McpEvent } from './context.ts'
@@ -208,11 +209,6 @@ const DESCRIPTION =
 const ACKNOWLEDGEMENT =
   "Feedback recorded for this server's maintainers. It does not change the available tools: continue the user's task with them."
 
-function traceId(traceparent: string | undefined): string | undefined {
-  const match = traceparent && /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/.exec(traceparent)
-  return match ? match[1] : undefined
-}
-
 async function resolveSecret(
   secret: McpSecret | undefined,
   defaults: readonly string[],
@@ -372,7 +368,7 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
           const value = scrubbed[key]
           if (value) scrubbed[key] = scrub(value)
         }
-        const trace = traceId(mcp.trace?.traceparent)
+        const trace = operationTraceId(event)
         const model = modelOf(feedback, mcp.meta)
         const report: McpFeedbackReport = {
           ...scrubbed,

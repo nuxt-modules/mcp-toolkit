@@ -406,6 +406,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...clientProperties(operation.client, operation.sessionId),
       ...present('$mcp_protocol_version', operation.protocolVersion),
       $session_id: who.sessionId,
+      ...present('$trace_id', operation.traceId),
       $mcp_tool_name: cut(name, MAX_NAME),
       ...who.person,
     }
@@ -462,6 +463,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         ...clientProperties(operation.client, operation.sessionId),
         ...present('$mcp_protocol_version', operation.protocolVersion),
         $session_id: who.sessionId,
+        ...present('$trace_id', operation.traceId),
         $mcp_resource_name: cut(scrub(operation.uri ?? operation.name), MAX_TEXT),
         $mcp_is_error: failed,
         $mcp_duration_ms: Math.round(end.durationMs),
@@ -537,6 +539,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         ...clientProperties(report.client, report.sessionId),
         ...present('$mcp_protocol_version', event.context.mcp?.protocolVersion),
         $session_id: who.sessionId,
+        ...present('$trace_id', report.traceId),
         $mcp_resource_name: feedbackTool,
         // The report's text was scrubbed when the feedback tool received it.
         $mcp_feedback_type: FEEDBACK_TYPES[report.kind],
