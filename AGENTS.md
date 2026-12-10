@@ -32,7 +32,7 @@ The 1.0 migration targets the current published MCP specification, presently `20
 
 ## Releasing and changesets
 
-Both published packages go through the same flow: add a changeset, merge, and the `release` workflow opens a "Version Packages" PR; merging that PR publishes to npm and creates a GitHub Release per package. `main` publishes 1.x under `latest`; `scripts/release-channel.ts` refuses any other branch and any active prerelease state there.
+Both published packages go through the same flow: add a changeset, merge, and the `release` workflow opens a "Version Packages" PR; merging that PR publishes to npm and creates a GitHub Release per package. `main` is in Changesets prerelease mode with the `beta` tag, so each version PR publishes the next `1.0.0-beta.N` under `beta` while `latest` stays on 0.x. `scripts/release-channel.ts` refuses any other branch and any other prerelease tag. Going stable means `changeset pre exit` plus a major changeset announcing 1.0 on `latest`, as in `702042b`.
 
 `v0` was cut from `main` before 1.0 for 0.x maintenance. It runs its own copy of the release workflow and publishes with `--tag 0x`, so a 0.x patch never takes `latest` back from 1.x; npm refuses `0.x` as a tag because it is a semver range. Breaking changes on 0.x use `minor` changesets.
 
