@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { H3Event } from 'h3'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import {
@@ -9,6 +10,7 @@ import {
   defineMcpTool,
   protectedResourceMetadataUrl,
 } from '../src/runtime/index.ts'
+import { callerOf } from '../src/runtime/caller.ts'
 import { clerk } from '../src/runtime/oauth/clerk.ts'
 import { workos } from '../src/runtime/oauth/workos.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
@@ -448,6 +450,25 @@ describe('createMcpOAuth jwt', () => {
       expect((await endpoint.fetch(ping(RESOURCE, token))).status).toBe(401)
     }
   })
+
+  it.each([
+    clerk({ resource: RESOURCE, publishableKey: `pk_test_${btoa('acme.clerk.accounts.dev$')}` }),
+    workos({ resource: RESOURCE, issuer: 'https://acme.authkit.app' }),
+  ])(
+    'attributes a user token to the user and a client_credentials token to a service ($issuer)',
+    async (setup) => {
+      const oauth = createMcpOAuth({ ...setup, jwt: { ...setup.jwt, jwks: jwksUrl } })
+      const caller = async (claims: Record<string, unknown>) => {
+        const event = new H3Event(new Request(RESOURCE))
+        const token = await sign(claims, RESOURCE, String(setup.issuer))
+        expect(await oauth.auth.validate!({ scheme: 'bearer', token }, event)).toBe(true)
+        return callerOf(event)
+      }
+      expect(await caller({ client_id: 'client_9' })).toEqual({ id: 'ada', type: 'user' })
+      expect(await caller({ client_id: 'ada' })).toEqual({ id: 'ada', type: 'service' })
+      expect(await caller({ azp: 'ada' })).toEqual({ id: 'ada', type: 'service' })
+    },
+  )
 
   it('rejects proof-bound tokens presented without a proof', async () => {
     expect(

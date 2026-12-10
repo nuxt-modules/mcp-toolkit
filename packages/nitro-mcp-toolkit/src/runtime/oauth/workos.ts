@@ -41,6 +41,8 @@ export function workos(
   return {
     ...(options.resource ? { resource: options.resource } : {}),
     issuer,
+    // AuthKit's `sub` is the WorkOS user ID, or the app's own with Standalone Connect.
+    subjectIsUserId: true,
     jwt: { jwks: `${issuer}/oauth2/jwks` },
     ...(options.scopes ? { scopes: options.scopes } : {}),
     ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),

@@ -49,7 +49,7 @@ export interface McpPostHogOptions {
   /**
    * Attribute events to a person. By default a call is attributed to the
    * app's user ID when the endpoint knows `sub` is one (`accounts()`,
-   * `betterAuth()`, `subjectIsUserId`), with no person properties. Other calls,
+   * `betterAuth()`, `clerk()`, `workos()`, `subjectIsUserId`), with no person properties. Other calls,
    * service tokens and API keys included, carry the session as their distinct
    * id and create no person profile.
    */

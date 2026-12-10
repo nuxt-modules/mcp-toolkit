@@ -114,7 +114,7 @@ export interface McpOperationInfo {
   traceId?: string
   /**
    * Who authenticated the call, when the endpoint knows its `sub` is the app's
-   * user ID (`accounts()`, `betterAuth()`, `subjectIsUserId`) or a service
+   * user ID (`accounts()`, `betterAuth()`, `clerk()`, `workos()`, `subjectIsUserId`) or a service
    * token, API key or app token made it. Never an email address.
    */
   caller?: McpCaller

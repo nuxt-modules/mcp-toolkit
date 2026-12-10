@@ -163,9 +163,11 @@ export interface McpOAuthOptions {
   apiKeys?: McpOAuthApiKeys
   /**
    * The access token's `sub` is the app's own user ID, as with `betterAuth()`,
-   * which sets it. The evlog and PostHog observers then attribute each call to
-   * that user, and copy no other claim. Leave it off when `sub` can be an email
-   * address or another personal detail.
+   * `clerk()` and `workos()`, which set it. The evlog and PostHog observers then
+   * attribute each call to that user, and copy no other claim. A token whose
+   * `sub` is its `client_id` or `azp`, as client_credentials tokens are, counts
+   * as a service. Leave it off when `sub` can be an email address or another
+   * personal detail.
    */
   subjectIsUserId?: boolean
   /** @internal Set by `accounts()`, which issues tokens itself. */
@@ -628,9 +630,14 @@ export function buildMcpOAuth(
       if (verifyJwt && !(await verifyJwt(credential.token, event))) return false
       if (verifyToken && !(await verifyToken(credential.token, event)))
         return refuse(event, 'verify_rejected')
-      const sub = context.oauth?.sub
+      const claims = context.oauth
+      const sub = claims?.sub
+      // A client_credentials token names its client as `sub` (RFC 9068), so it acts as a service.
       if (options.subjectIsUserId && typeof sub === 'string')
-        setCaller(event, { id: sub, type: 'user' })
+        setCaller(event, {
+          id: sub,
+          type: sub === claims?.client_id || sub === claims?.azp ? 'service' : 'user',
+        })
       return true
     },
   }
