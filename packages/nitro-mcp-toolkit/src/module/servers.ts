@@ -100,7 +100,7 @@ export function registerServer(
   nitro: Nitro,
   instance: Omit<McpServerInstance, 'exportName'>,
   onTypes: McpNitroHost['onTypes'],
-): McpServerInstance {
+): void {
   const name = exportName(instance.slug)
   const list = instances.get(nitro) ?? []
   const collision = list.find((entry) => entry.exportName === name)
@@ -113,8 +113,7 @@ export function registerServer(
     )
   }
 
-  const registered = { ...instance, exportName: name }
-  list.push(registered)
+  list.push({ ...instance, exportName: name })
   instances.set(nitro, list)
 
   nitro.options.virtual[SERVERS_SPECIFIER] = () => renderServers(list)
@@ -130,6 +129,4 @@ export function registerServer(
       schedulePatch(nitro)
     })
   }
-
-  return registered
 }

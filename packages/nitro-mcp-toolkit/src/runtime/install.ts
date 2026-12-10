@@ -1,5 +1,6 @@
 import { isNodeEvent, urlOf } from './node-event.ts'
 import { slugify } from './route.ts'
+import { hex, toBase64 } from './encoding.ts'
 import type { H3Event as McpRequestEvent } from 'h3/generic'
 import type { McpHandler } from './handler.ts'
 import type { McpNodeEvent } from './node-event.ts'
@@ -28,7 +29,7 @@ export function mcpInstallLink({ client, name, url }: McpInstallLinkOptions): st
     return `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name, type: 'http', url }))}`
   }
   const config = new TextEncoder().encode(JSON.stringify({ type: 'http', url }))
-  return `cursor://anysphere.cursor-deeplink/mcp/install?name=${encodeURIComponent(name)}&config=${encodeURIComponent(btoa(String.fromCharCode(...config)))}`
+  return `cursor://anysphere.cursor-deeplink/mcp/install?name=${encodeURIComponent(name)}&config=${encodeURIComponent(toBase64(config))}`
 }
 
 export interface McpInstallBadgeOptions {
@@ -63,7 +64,7 @@ const ICONS: Record<McpInstallClient, string> = {
 }
 
 // Colors land inside SVG attributes, so only bare hex digits get through.
-function hex(value: string | undefined, fallback: string): string {
+function hexColor(value: string | undefined, fallback: string): string {
   return value !== undefined && /^(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)
     ? value
     : fallback
@@ -93,9 +94,9 @@ function textWidth(text: string): number {
 export function mcpInstallBadge(options: McpInstallBadgeOptions = {}): string {
   const { client = 'cursor', icon = true } = options
   const label = options.label || LABELS[client]
-  const color = hex(options.color, '171717')
-  const textColor = hex(options.textColor, 'ffffff')
-  const borderColor = hex(options.borderColor, '404040')
+  const color = hexColor(options.color, '171717')
+  const textColor = hexColor(options.textColor, 'ffffff')
+  const borderColor = hexColor(options.borderColor, '404040')
 
   const width = Math.ceil((icon ? 26 : 0) + textWidth(label) + (icon ? 24 : 22))
   const escaped = label
@@ -155,7 +156,7 @@ async function discoveryResponse(
 
   const body = JSON.stringify(build(url))
   const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(body))
-  const etag = `"${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}"`
+  const etag = `"${hex(digest)}"`
   const responseHeaders = new Headers({
     ...DISCOVERY_CORS,
     'cache-control': 'public, max-age=3600',

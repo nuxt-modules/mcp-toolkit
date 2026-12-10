@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   createMcpOAuth,
   defineMcpObserver,
@@ -9,11 +8,11 @@ import {
   defineMcpTool,
 } from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 import type { McpAuthDecision, McpHandlerOptions } from '../src/runtime/index.ts'
 
 const resource = 'https://example.com/mcp'
 const metadata = 'https://example.com/.well-known/oauth-protected-resource/mcp'
-const envelope = 'io.modelcontextprotocol/'
 
 /** Without a JWKS: a token is valid when it starts with `user:`, and the rest is its scope. */
 const oauth = createMcpOAuth({
@@ -70,36 +69,6 @@ function serve(options: Partial<McpHandlerOptions> = {}) {
     resources: [changelog, billing, notes],
     prompts: [review],
     ...options,
-  })
-}
-
-function modern(
-  method: string,
-  params: Record<string, unknown>,
-  headers: Record<string, string> = {},
-) {
-  return new Request('http://localhost/mcp', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-      'mcp-method': method,
-      ...headers,
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          ...(params._meta as Record<string, unknown> | undefined),
-          [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-          [`${envelope}clientCapabilities`]: {},
-        },
-      },
-    }),
   })
 }
 
@@ -185,7 +154,7 @@ describe('an OAuth endpoint with anonymous', () => {
   it('still refuses a presented token it cannot verify, and any other credential header', async () => {
     const handler = serve()
     const list = (headers: Record<string, string> = {}) =>
-      handler.fetch(modern('tools/list', {}, headers))
+      handler.fetch(mcpRequest('tools/list', {}, { headers }))
     const refused = await list({ authorization: 'Bearer forged' })
     expect(refused.status).toBe(401)
     expect(refused.headers.get('www-authenticate')).toContain('error="invalid_token"')
@@ -203,7 +172,7 @@ describe('an OAuth endpoint with anonymous', () => {
       }),
     })
     const list = (headers: Record<string, string>) =>
-      handler.fetch(modern('tools/list', {}, headers))
+      handler.fetch(mcpRequest('tools/list', {}, { headers }))
     expect((await list({ 'x-api-key': 'wrong-key' })).status).toBe(401)
     expect((await list({ 'x-api-key': 'good-key' })).status).toBe(200)
   })
@@ -211,7 +180,7 @@ describe('an OAuth endpoint with anonymous', () => {
   it('ignores claims middleware set on a caller without a token', async () => {
     const before = created
     const response = await serve().fetch(
-      modern('tools/call', { name: 'create-doc', arguments: {} }, { 'mcp-name': 'create-doc' }),
+      mcpRequest('tools/call', { name: 'create-doc', arguments: {} }),
       { oauth: { sub: 'spoofed', scope: 'docs:write' } },
     )
     const { result } = (await response.json()) as { result: { isError?: boolean } }
@@ -222,13 +191,13 @@ describe('an OAuth endpoint with anonymous', () => {
   it('answers 401 with the challenge when a caller without a token reads a private resource or prompt', async () => {
     const handler = serve()
     for (const request of [
-      modern('resources/read', { uri: 'docs://billing' }, { 'mcp-name': 'docs://billing' }),
-      // A progress token makes the engine stream; the refusal still comes first.
-      modern(
-        'prompts/get',
-        { name: 'review', _meta: { progressToken: 1 } },
-        { 'mcp-name': 'review' },
+      mcpRequest(
+        'resources/read',
+        { uri: 'docs://billing' },
+        { headers: { 'mcp-name': 'docs://billing' } },
       ),
+      // A progress token makes the engine stream; the refusal still comes first.
+      mcpRequest('prompts/get', { name: 'review' }, { meta: { progressToken: 1 } }),
     ]) {
       const response = await handler.fetch(request)
       expect(response.status).toBe(401)
@@ -238,7 +207,11 @@ describe('an OAuth endpoint with anonymous', () => {
       await expect(response.json()).resolves.toMatchObject({ error: { code: -32001 } })
     }
     const read = await handler.fetch(
-      modern('resources/read', { uri: 'docs://changelog' }, { 'mcp-name': 'docs://changelog' }),
+      mcpRequest(
+        'resources/read',
+        { uri: 'docs://changelog' },
+        { headers: { 'mcp-name': 'docs://changelog' } },
+      ),
     )
     expect(read.status).toBe(200)
   })
@@ -290,7 +263,7 @@ describe('an OAuth endpoint with anonymous', () => {
 describe('an OAuth endpoint without anonymous', () => {
   it('still answers 401 to a caller without a token, and advertises no securitySchemes', async () => {
     const handler = createMcpHandler({ name: 'test', version: '1.0.0', oauth, tools: [createDoc] })
-    expect((await handler.fetch(modern('tools/list', {}))).status).toBe(401)
+    expect((await handler.fetch(mcpRequest('tools/list'))).status).toBe(401)
     await using client = await createMcpTestClient(handler, {
       headers: { authorization: 'Bearer user:openid' },
     })

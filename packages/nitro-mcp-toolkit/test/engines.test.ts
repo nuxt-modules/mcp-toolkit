@@ -14,6 +14,7 @@ import {
 import { h3McpEngine } from '../src/runtime/engines/h3-mcp.ts'
 import { sdkEngine } from '../src/runtime/engines/sdk.ts'
 import type { McpEngineSpec, McpEngineSupport } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const tools = [
   defineMcpTool({ name: 'first', handler: () => 'one' }),
@@ -117,28 +118,7 @@ describe('engine support', () => {
 
   it('serves toolkit extensions from extensionPlugins on the default engine', async () => {
     const handler = createMcpHandler({}, { extensionPlugins: [mcpTasks()] })
-    const response = await handler.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': '2026-07-28',
-          'mcp-method': 'server/discover',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'server/discover',
-          params: {
-            _meta: {
-              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-              'io.modelcontextprotocol/clientCapabilities': {},
-            },
-          },
-        }),
-      }),
-    )
+    const response = await handler.fetch(mcpRequest('server/discover'))
     expect(await response.text()).toContain('"io.modelcontextprotocol/tasks":{}')
   })
 
@@ -191,30 +171,11 @@ describe('multi-round-trip input', () => {
     const handler = createMcpHandler({ tools: [remove] }, setup)
     const call = async (params: Record<string, unknown> = {}) => {
       const response = await handler.fetch(
-        new Request('http://localhost/mcp', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'mcp-protocol-version': '2026-07-28',
-            'mcp-method': 'tools/call',
-            'mcp-name': 'remove',
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: {
-              name: 'remove',
-              arguments: {},
-              ...params,
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-                'io.modelcontextprotocol/clientCapabilities': { elicitation: {} },
-              },
-            },
-          }),
-        }),
+        mcpRequest(
+          'tools/call',
+          { name: 'remove', arguments: {}, ...params },
+          { capabilities: { elicitation: {} } },
+        ),
       )
       return z
         .object({

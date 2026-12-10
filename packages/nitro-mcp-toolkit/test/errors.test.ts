@@ -187,10 +187,7 @@ async function serve(engine: McpEngine<never> | typeof h3McpEngine, era: Era) {
       prompts,
       auth: {
         schemes: ['bearer'],
-        validate: (credential, event) => {
-          event.context.oauth = { sub: 'user_1', scope: credential.token }
-          return true
-        },
+        validate: ({ token }) => ({ sub: 'user_1', scope: token }),
       },
       observers: [
         defineMcpObserver({
@@ -340,10 +337,7 @@ describe('agent-facing guidance', () => {
       tools,
       auth: {
         schemes: ['bearer'],
-        validate: (_credential, event) => {
-          event.context.oauth = { sub: 'user_1', scope: 'read' }
-          return true
-        },
+        validate: () => ({ sub: 'user_1', scope: 'read' }),
       },
     })
     // The modern revision answers HTTP 403, which the SDK client reports without the body.

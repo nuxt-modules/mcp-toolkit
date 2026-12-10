@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, normalize, resolve } from 'pathe'
 import { createModule } from './shared.ts'
 import type { McpModuleOptions } from './options.ts'
+import type { McpEndpoint } from './nitro.ts'
 import type { McpHooks } from '../runtime/hooks.ts'
 import type { NitroModule } from 'nitropack/types'
 
@@ -17,15 +18,7 @@ declare module 'nitropack/types' {
   interface NitroRuntimeHooks extends McpHooks {}
 }
 
-/**
- * A Nitro 2 module serving one MCP endpoint. `handlerId` is the generated
- * module a route or a plugin imports to reach that endpoint's handler.
- */
-export type McpNitroModule = NitroModule & {
-  handlerId: string
-  /** The name this endpoint's handler has on `nitro-mcp-toolkit/servers`. */
-  exportName: string
-}
+export type McpNitroModule = NitroModule & McpEndpoint
 
 /** Serve file-discovered MCP definitions in Nitro 2 while preserving its H3 v1 host. */
 export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
@@ -43,9 +36,7 @@ export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
   const module = createModule(options, true)
 
   return {
-    name: module.name,
-    handlerId: module.handlerId,
-    exportName: module.exportName,
+    ...module,
     setup(nitro) {
       // Generated modules import `nitro-mcp-toolkit` by name, which a host that only
       // depends on it through another package, such as Nuxt under pnpm, cannot resolve.

@@ -32,13 +32,11 @@ export function resolveSchema(schema: StandardTypedV1 | undefined): StandardType
   return converted
 }
 
-type Converting = StandardTypedV1 & {
-  '~standard': {
-    jsonSchema?: {
-      input: (options: { target: string }) => Record<string, unknown>
-      output: (options: { target: string }) => Record<string, unknown>
-    }
-  }
+/** A schema's JSON Schema converter, when its library has one. @internal */
+export function converterOf(schema: StandardTypedV1): StandardJSONSchemaV1.Converter | undefined {
+  const standard: StandardTypedV1.Props & { jsonSchema?: StandardJSONSchemaV1.Converter } =
+    schema['~standard']
+  return standard.jsonSchema
 }
 
 /**
@@ -51,7 +49,7 @@ export function jsonSchema(
   schema: StandardTypedV1,
   side: 'input' | 'output',
 ): Record<string, unknown> {
-  const converter = (schema as Converting)['~standard'].jsonSchema
+  const converter = converterOf(schema)
   if (!converter)
     throw configError(
       'mcp.INVALID_SCHEMA',

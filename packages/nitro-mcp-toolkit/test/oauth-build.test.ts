@@ -4,11 +4,9 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join, normalize } from 'pathe'
-import { build as build3, createNitro as nitro3 } from 'nitro/builder'
-import { build as build2, createNitro as nitro2 } from 'nitropack/core'
-import mcp3 from '../src/module/index.ts'
-import mcp2 from '../src/module/nitro2.ts'
 import { afterEach, expect, it, vi } from 'vitest'
+import { buildApp } from './helpers/built-app.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const toolkit = normalize(fileURLToPath(new URL('../src/runtime/index.ts', import.meta.url)))
 const resource = 'http://localhost/runtime/mcp'
@@ -66,53 +64,11 @@ import { defineMcpTool } from ${JSON.stringify(toolkit)}
 export default defineMcpTool({ scopes: ['read'], handler: event => event.context.oauth.sub })
 `,
     )
-    const config = { rootDir: root, dev: false, alias: { 'nitro-mcp-toolkit': toolkit } }
-    const moduleOptions = { route: '/runtime/mcp' }
-    async function start() {
-      if (version === 3) {
-        const nitro = await nitro3({
-          ...config,
-          preset: 'standard',
-          modules: [mcp3(moduleOptions)],
-        })
-        await build3(nitro)
-        const entry: { default: { fetch: (request: Request) => Promise<Response> } } = await import(
-          `${nitro.options.output.serverDir}/index.mjs`
-        )
-        return { fetch: entry.default.fetch, close: () => nitro.close() }
-      }
-      const nitro = await nitro2({
-        ...config,
-        preset: 'node-listener',
-        modules: [mcp2(moduleOptions)],
-      })
-      await build2(nitro)
-      const entry: { listener: Parameters<typeof createServer>[0] } = await import(
-        `${nitro.options.output.serverDir}/index.mjs`
-      )
-      const server = createServer(entry.listener)
-      server.listen(0, '127.0.0.1')
-      await once(server, 'listening')
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('Missing fixture port')
-      return {
-        fetch: (request: Request) =>
-          fetch(
-            new Request(
-              `http://127.0.0.1:${address.port}${new URL(request.url).pathname}`,
-              request,
-            ),
-          ),
-        async close() {
-          server.closeAllConnections()
-          await new Promise<void>((resolve, reject) =>
-            server.close((error) => (error ? reject(error) : resolve())),
-          )
-          await nitro.close()
-        },
-      }
-    }
-    const server = await start()
+    const server = await buildApp(
+      version,
+      { rootDir: root, alias: { 'nitro-mcp-toolkit': toolkit } },
+      { route: '/runtime/mcp' },
+    )
     try {
       const metadata = await server.fetch(
         new Request('http://localhost/.well-known/oauth-protected-resource/runtime/mcp', {
@@ -140,21 +96,15 @@ export default defineMcpTool({ scopes: ['read'], handler: event => event.context
           ['member', 200],
         ] as const) {
           const response = await server.fetch(
-            new Request(resource, {
-              method: 'POST',
-              headers: {
-                'content-type': 'application/json',
-                accept: 'application/json, text/event-stream',
-                'mcp-protocol-version': revision,
-                ...(token ? { authorization: `Bearer ${token}` } : {}),
+            mcpRequest(
+              'tools/call',
+              { name: 'who', arguments: {} },
+              {
+                url: resource,
+                version: revision,
+                headers: token ? { authorization: `Bearer ${token}` } : {},
               },
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                id: 1,
-                method: 'tools/call',
-                params: { name: 'who', arguments: {} },
-              }),
-            }),
+            ),
           )
           expect(response.status).toBe(status)
           if (status === 401)
@@ -202,48 +152,11 @@ import { defineMcpTool } from ${JSON.stringify(toolkit)}
 export default defineMcpTool({ scopes: ['read'], handler: event => event.context.oauth.sub })
 `,
     )
-    const config = { rootDir: root, dev: false, alias: { 'nitro-mcp-toolkit': toolkit } }
-    const moduleOptions = { route: '/runtime/mcp' }
-    let fetchApp: (request: Request) => Promise<Response>
-    let close: () => Promise<void>
-    if (version === 3) {
-      const nitro = await nitro3({ ...config, preset: 'standard', modules: [mcp3(moduleOptions)] })
-      await build3(nitro)
-      const entry: { default: { fetch: (request: Request) => Promise<Response> } } = await import(
-        `${nitro.options.output.serverDir}/index.mjs`
-      )
-      fetchApp = entry.default.fetch
-      close = () => nitro.close()
-    } else {
-      const nitro = await nitro2({
-        ...config,
-        preset: 'node-listener',
-        modules: [mcp2(moduleOptions)],
-      })
-      await build2(nitro)
-      const entry: { listener: Parameters<typeof createServer>[0] } = await import(
-        `${nitro.options.output.serverDir}/index.mjs`
-      )
-      const server = createServer(entry.listener)
-      server.listen(0, '127.0.0.1')
-      await once(server, 'listening')
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('Missing fixture port')
-      fetchApp = (request) => {
-        const url = new URL(request.url)
-        return fetch(
-          new Request(`http://127.0.0.1:${address.port}${url.pathname}${url.search}`, request),
-          { redirect: 'manual' },
-        )
-      }
-      close = async () => {
-        server.closeAllConnections()
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        )
-        await nitro.close()
-      }
-    }
+    const { fetch: fetchApp, close } = await buildApp(
+      version,
+      { rootDir: root, alias: { 'nitro-mcp-toolkit': toolkit } },
+      { route: '/runtime/mcp' },
+    )
 
     const jar = new Map([['app-session', 'alice']])
     async function browse(request: Request): Promise<Response> {
@@ -332,21 +245,15 @@ export default defineMcpTool({ scopes: ['read'], handler: event => event.context
 
       for (const revision of ['2025-11-25', '2026-07-28']) {
         const response = await fetchApp(
-          new Request(resource, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              accept: 'application/json, text/event-stream',
-              'mcp-protocol-version': revision,
-              authorization: `Bearer ${accessToken}`,
+          mcpRequest(
+            'tools/call',
+            { name: 'who', arguments: {} },
+            {
+              url: resource,
+              version: revision,
+              headers: { authorization: `Bearer ${accessToken}` },
             },
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              id: 1,
-              method: 'tools/call',
-              params: { name: 'who', arguments: {} },
-            }),
-          }),
+          ),
         )
         expect(response.status).toBe(200)
         expect(await response.text()).toContain('alice')

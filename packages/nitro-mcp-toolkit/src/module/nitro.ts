@@ -1,3 +1,13 @@
+/**
+ * A Nitro module serving one MCP endpoint. `handlerId` is the generated module
+ * a route or a plugin imports to reach that endpoint's handler.
+ */
+export interface McpEndpoint {
+  handlerId: string
+  /** The name this endpoint's handler has on `nitro-mcp-toolkit/servers`. */
+  exportName: string
+}
+
 export interface McpNitro {
   options: {
     rootDir: string

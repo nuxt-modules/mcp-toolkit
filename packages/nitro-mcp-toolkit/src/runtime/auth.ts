@@ -23,7 +23,7 @@ export type McpEngineAuthOptions = Omit<McpAuthOptions, 'validate'> & {
 export interface McpAuthOptions {
   /** @default true */
   enabled?: boolean
-  /** @default ['bearer'] */
+  /** @default ['bearer', 'api-key'] */
   schemes?: McpAuthScheme[]
   /** Static tokens accepted as-is. */
   tokens?: string[]

@@ -10,7 +10,7 @@ const INTERNAL_ERROR = -32603
 const INVALID_PARAMS = -32602
 
 /** Where every error the toolkit raises is documented, one heading per id. */
-export const MCP_ERRORS_URL = 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors'
+const MCP_ERRORS_URL = 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors'
 
 interface McpErrorOptions {
   message: string
@@ -206,7 +206,7 @@ export const mcpConfigErrorCatalog = {
     'Give each listed event type a `check` function, or set `eventsOptions.webhook` so emitted occurrences reach webhook subscribers.',
 } satisfies Record<string, string>
 
-export type McpConfigErrorId = keyof typeof mcpConfigErrorCatalog
+type McpConfigErrorId = keyof typeof mcpConfigErrorCatalog
 
 // The docs slug a heading the way GitHub does, which drops the dot.
 function errorLink(id: string): string {
@@ -235,7 +235,8 @@ function isObject(value: unknown): value is Record<PropertyKey, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** @internal */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return isObject(value) && !Array.isArray(value)
 }
 
@@ -301,7 +302,7 @@ export function protocolData(error: McpError): Record<string, unknown> | undefin
 }
 
 /** What an app meant the client to read from an error it threw. */
-export interface McpErrorGuidance {
+interface McpErrorGuidance {
   status?: number
   why?: string
   fix?: string

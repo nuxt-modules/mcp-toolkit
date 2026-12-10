@@ -1,4 +1,5 @@
 import { assertBodySize } from 'h3'
+import { isRecord } from './errors.ts'
 import type { H3Event } from 'h3'
 
 const CANCELLATION_METHODS = new Set(['notifications/cancelled', 'notifications/canceled'])
@@ -19,8 +20,12 @@ export function exposesCancellation(
   era: 'dual' | 'modern' | 'legacy' | undefined,
   session: boolean | { enabled?: boolean } | undefined,
 ): boolean {
-  const sessions = session === true || (typeof session === 'object' && session.enabled !== false)
-  return era !== 'modern' && !sessions
+  return era !== 'modern' && !sessionsEnabled(session)
+}
+
+/** Whether `session` turns legacy sessions on. @internal */
+export function sessionsEnabled(session: boolean | { enabled?: boolean } | undefined): boolean {
+  return session === true || (typeof session === 'object' && session.enabled !== false)
 }
 
 /** @internal */
@@ -41,9 +46,7 @@ export function engineBatchLimit(
 
 function isCancellation(message: unknown): boolean {
   return (
-    typeof message === 'object' &&
-    message !== null &&
-    'method' in message &&
+    isRecord(message) &&
     typeof message.method === 'string' &&
     CANCELLATION_METHODS.has(message.method)
   )
@@ -61,6 +64,24 @@ export function peekBody(event: H3Event, maxBodySize: number | undefined): Promi
   const body = readCopy(event, maxBodySize)
   peeked.set(event, { maxBodySize, body })
   return body
+}
+
+/** The engine's own POST limits, `undefined` where it has none. @internal */
+export interface EngineLimits {
+  maxBodySize: number | undefined
+  maxBatchSize: number | undefined
+}
+
+/**
+ * A POST body's messages, as tracing and `message` observers read them before
+ * origin and auth run: always bounded, and none for a batch the engine refuses.
+ *
+ * @internal
+ */
+export async function peekMessages(event: H3Event, limits: EngineLimits): Promise<unknown[]> {
+  const body = await peekBody(event, limits.maxBodySize ?? ENGINE_MAX_BODY_SIZE)
+  if (!Array.isArray(body)) return [body]
+  return limits.maxBatchSize !== undefined && body.length > limits.maxBatchSize ? [] : body
 }
 
 // Tracing and the cancellation guard both read the body; parse it once when
@@ -92,16 +113,4 @@ export async function findCancellation(
   const body = await peekBody(event, maxBodySize)
   if (Array.isArray(body)) return body.some(isCancellation) ? 'batch' : undefined
   return isCancellation(body) ? 'single' : undefined
-}
-
-/** @internal */
-export function batchedCancellationResponse(): Response {
-  return new Response(
-    JSON.stringify({
-      statusCode: 400,
-      message:
-        'MCP cancellation notifications cannot be batched on an endpoint without legacy sessions.',
-    }),
-    { status: 400, headers: { 'content-type': 'application/json' } },
-  )
 }

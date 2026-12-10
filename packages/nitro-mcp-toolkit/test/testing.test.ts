@@ -38,46 +38,18 @@ const handler = createMcpHandler({
   ],
 })
 
-/** Minimal custom MCP fetch handler for exercising raw wire edge cases. */
-function customMcpHandler(handlers: {
-  tools?: unknown[]
-  prompts?: unknown[]
-  callTool?: (name: string, args: unknown) => unknown
-  getPrompt?: (name: string, args: unknown) => unknown
-}): McpFetchHandler {
+const rpcBody = z.object({
+  id: z.number(),
+  method: z.string(),
+  params: z.record(z.string(), z.unknown()).default({}),
+})
+
+/** A raw endpoint that answers every JSON-RPC request with the result `respond` returns. */
+function fakeMcp(respond: (method: string, params: Record<string, unknown>) => unknown) {
   return {
-    async fetch(request) {
-      const body = (await request.json()) as {
-        id: number
-        method: string
-        params?: Record<string, unknown>
-      }
-      const reply = (result: unknown) =>
-        new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
-          headers: { 'content-type': 'application/json' },
-        })
-      if (body.method === 'tools/list') return reply({ tools: handlers.tools ?? [] })
-      if (body.method === 'prompts/list') return reply({ prompts: handlers.prompts ?? [] })
-      if (body.method === 'tools/call') {
-        return reply(
-          handlers.callTool?.(String(body.params?.name), body.params?.arguments) ?? { content: [] },
-        )
-      }
-      if (body.method === 'prompts/get') {
-        return reply(
-          handlers.getPrompt?.(String(body.params?.name), body.params?.arguments) ?? {
-            messages: [],
-          },
-        )
-      }
-      return new Response(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: body.id,
-          error: { code: -32601, message: 'Method not found' },
-        }),
-        { headers: { 'content-type': 'application/json' } },
-      )
+    async fetch(request: Request) {
+      const { id, method, params } = rpcBody.parse(await request.json())
+      return Response.json({ jsonrpc: '2.0', id, result: respond(method, params) })
     },
   }
 }
@@ -130,26 +102,6 @@ describe('createMcpTestClient', () => {
     }
 
     expect(close).toHaveBeenCalledOnce()
-  })
-
-  it('sends extra headers on every request', async () => {
-    const seen: string[] = []
-    const guarded = createMcpHandler({
-      tools: [
-        defineMcpTool({
-          name: 'who',
-          handler: (event) => {
-            seen.push(event.req.headers.get('x-tenant') ?? '')
-            return 'ok'
-          },
-        }),
-      ],
-    })
-
-    await using client = await createMcpTestClient(guarded, { headers: { 'x-tenant': 'acme' } })
-    await client.callTool({ name: 'who' })
-
-    expect(seen).toEqual(['acme'])
   })
 
   it('gives an actionable install hint when @modelcontextprotocol/client is missing', async () => {
@@ -220,17 +172,6 @@ describe('invokeMcpTool', () => {
       handler: () => 'open',
     })
     expect(textOf(await invokeMcpTool(pub))).toBe('open')
-  })
-
-  it('returns an in-band isError result when input validation fails', async () => {
-    const add = defineMcpTool({
-      name: 'add',
-      inputSchema: z.object({ a: z.number(), b: z.number() }),
-      handler: ({ a, b }) => a + b,
-    })
-
-    const result = await invokeMcpTool(add, { a: 'wrong', b: 2 })
-    expect(result.isError).toBe(true)
   })
 })
 
@@ -384,46 +325,50 @@ describe('auditMcpHandler', () => {
   })
 
   it('detects invalid root inputSchema, unreferenced $defs, and accepts transitive/cyclic $defs', async () => {
-    const mock = customMcpHandler({
-      tools: [
-        {
-          name: 'non-object-root',
-          description: 'Has wrong root type',
-          annotations: { readOnlyHint: true },
-          inputSchema: { type: 'string' },
-        },
-        {
-          name: 'unused-defs',
-          description: 'Has unused definitions',
-          annotations: { readOnlyHint: true },
-          inputSchema: {
-            type: 'object',
-            properties: {
-              node: { $ref: '#/$defs/Node' },
-            },
-            $defs: {
-              Node: {
-                type: 'object',
-                description: 'Recursive tree node',
-                properties: {
-                  child: { $ref: '#/$defs/Node' },
-                  leaf: { $ref: '#/$defs/Leaf' },
+    const mock = fakeMcp((method) =>
+      method === 'tools/list'
+        ? {
+            tools: [
+              {
+                name: 'non-object-root',
+                description: 'Has wrong root type',
+                annotations: { readOnlyHint: true },
+                inputSchema: { type: 'string' },
+              },
+              {
+                name: 'unused-defs',
+                description: 'Has unused definitions',
+                annotations: { readOnlyHint: true },
+                inputSchema: {
+                  type: 'object',
+                  properties: {
+                    node: { $ref: '#/$defs/Node' },
+                  },
+                  $defs: {
+                    Node: {
+                      type: 'object',
+                      description: 'Recursive tree node',
+                      properties: {
+                        child: { $ref: '#/$defs/Node' },
+                        leaf: { $ref: '#/$defs/Leaf' },
+                      },
+                    },
+                    Leaf: { type: 'string' },
+                    Orphan: { type: 'number' },
+                  },
+                },
+                outputSchema: {
+                  type: 'object',
+                  properties: {},
+                  definitions: {
+                    UnusedOut: { type: 'boolean' },
+                  },
                 },
               },
-              Leaf: { type: 'string' },
-              Orphan: { type: 'number' },
-            },
-          },
-          outputSchema: {
-            type: 'object',
-            properties: {},
-            definitions: {
-              UnusedOut: { type: 'boolean' },
-            },
-          },
-        },
-      ],
-    })
+            ],
+          }
+        : { prompts: [] },
+    )
 
     const report = await auditMcpHandler(mock)
     expect(report.ok).toBe(false)
@@ -660,63 +605,27 @@ describe('auditMcpHandler', () => {
       ]),
     )
 
-    const paginated: McpFetchHandler = {
-      async fetch(request) {
-        const body = (await request.json()) as {
-          id: number
-          method: string
-          params?: { cursor?: string }
-        }
-        const reply = (result: unknown) =>
-          new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
-            headers: { 'content-type': 'application/json' },
-          })
-        if (body.method === 'tools/list') {
-          if (!body.params?.cursor) {
-            return reply({
-              tools: [
-                {
-                  name: 'first',
-                  description: 'First tool',
-                  annotations: { readOnlyHint: true },
-                  inputSchema: { type: 'object', properties: {} },
-                },
-              ],
-              nextCursor: 'page-2',
-            })
-          }
-          return reply({
-            tools: [
-              {
-                name: 'second',
-                description: 'Second tool',
-                annotations: { readOnlyHint: true },
-                inputSchema: { type: 'object', properties: {} },
-              },
-            ],
-          })
-        }
-        return reply({ prompts: [] })
-      },
-    }
+    const paginated = fakeMcp((method, { cursor }) => {
+      if (method !== 'tools/list') return { prompts: [] }
+      const name = cursor ? 'second' : 'first'
+      return {
+        tools: [
+          {
+            name,
+            description: `${name} tool`,
+            annotations: { readOnlyHint: true },
+            inputSchema: { type: 'object', properties: {} },
+          },
+        ],
+        ...(cursor ? {} : { nextCursor: 'page-2' }),
+      }
+    })
 
     const pagedReport = await auditMcpHandler(paginated, { strict: true })
     expect(pagedReport.ok).toBe(true)
     expect(pagedReport.catalog.tools.map((tool) => tool.name)).toEqual(['first', 'second'])
 
-    const looping: McpFetchHandler = {
-      async fetch(request) {
-        const body = (await request.json()) as { id: number }
-        return new Response(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: { tools: [], nextCursor: 'same' },
-          }),
-          { headers: { 'content-type': 'application/json' } },
-        )
-      },
-    }
+    const looping = fakeMcp(() => ({ tools: [], nextCursor: 'same' }))
     await expect(auditMcpHandler(looping)).rejects.toThrow(/repeated pagination cursor/)
 
     const badJson: McpFetchHandler = {

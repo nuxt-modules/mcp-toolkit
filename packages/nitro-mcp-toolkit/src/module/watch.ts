@@ -16,9 +16,8 @@ import {
   isExtensionsFile,
   isServerConfigFile,
 } from './discover.ts'
+import { MODULE_FILE_RE } from './naming.ts'
 import type { McpNitro, McpNitroHost } from './nitro.ts'
-
-const DEFINITION_FILE_RE = /\.(?:ts|js|mts|mjs)$/
 
 /** Long enough for a `mkdir -p` and the writes that follow it to land together. */
 const SETTLE_MS = 50
@@ -49,7 +48,7 @@ function couldChangeServed(dir: string, path: string, scope: WatchScope): boolea
   if (isUnder(skillsOf(dir, scope), path)) return true
   if (scope === 'skills') return false
 
-  if (extname(path) && !DEFINITION_FILE_RE.test(path)) return false
+  if (extname(path) && !MODULE_FILE_RE.test(path)) return false
 
   if (isExtensionsFile(dir, path) || isServerConfigFile(dir, path)) return true
 

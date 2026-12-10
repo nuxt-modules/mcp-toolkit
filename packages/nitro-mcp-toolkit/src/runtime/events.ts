@@ -1,6 +1,7 @@
-import { configError, McpError } from './errors.ts'
+import { configError, isRecord, McpError } from './errors.ts'
 import { defineMcpExtension } from './extension.ts'
 import { describeIssues, jsonSchema, validate } from './schema.ts'
+import { sha256 } from './encoding.ts'
 import {
   VERIFIED_FOR_MS,
   canonicalJson,
@@ -10,7 +11,6 @@ import {
   randomId,
   refuseCallbackUrl,
   secretBytes,
-  sha256,
   verifyCallback,
 } from './webhook.ts'
 import type { H3Event } from 'h3'
@@ -94,11 +94,58 @@ function optionalInteger(params: Params, key: string): number | undefined {
   return value
 }
 
+async function argumentsOf(type: McpCatalogEvent, params: Params): Promise<unknown> {
+  if (!type.inputSchema) return undefined
+  const { value, issues } = await validate(type.inputSchema, params.arguments ?? {})
+  if (issues) throw invalidParams(`Invalid arguments: ${describeIssues(issues)}`)
+  return value
+}
+
+/** Read a page from `check`, refusing occurrences a client could not rely on. */
+async function read(
+  type: McpCatalogEvent,
+  args: unknown,
+  position: McpEventPosition,
+  event: H3Event,
+): Promise<McpEventCheckResult> {
+  const checked = await type.poll!(args, position, event)
+  // A read that starts from now returns only the position to resume from.
+  const occurrences = position.cursor === null ? [] : checked.events
+  for (const occurrence of occurrences) {
+    if (typeof occurrence.eventId !== 'string' || occurrence.eventId === '')
+      throw new McpError({
+        message: `The event ${JSON.stringify(type.name)} returned an occurrence without an eventId.`,
+      })
+    const { issues } = await validate(type.payloadSchema, occurrence.data)
+    if (issues)
+      throw new McpError({
+        message: `The event ${JSON.stringify(type.name)} returned data that does not match its payloadSchema: ${describeIssues(issues)}.`,
+      })
+  }
+  return { ...checked, events: occurrences }
+}
+
+function positionOf(params: Params): Pick<McpEventPosition, 'cursor' | 'maxAgeMs'> {
+  const cursor = params.cursor ?? null
+  if (cursor !== null && typeof cursor !== 'string')
+    throw invalidParams('cursor must be a string or null.')
+  const maxAgeMs = optionalInteger(params, 'maxAgeMs')
+  return { cursor, ...(maxAgeMs !== undefined ? { maxAgeMs } : {}) }
+}
+
+function wireOccurrence(
+  name: string,
+  { eventId, timestamp, data, _meta }: McpEventOccurrence,
+  now: string,
+) {
+  return { eventId, name, timestamp: timestamp ?? now, data, ...(_meta ? { _meta } : {}) }
+}
+
 /** @internal */
 export function createEventsBinding(
   events: readonly McpCatalogEvent[],
   options: McpEventsOptions = {},
-  report: (delivery: McpEventDelivery) => void = () => {},
+  report: (delivery: McpEventDelivery) => void,
 ): { extension: McpExtension; retry: () => Promise<void> } {
   const chatgpt = options.chatgpt ?? true
   const webhook = options.webhook === true ? {} : options.webhook || undefined
@@ -133,45 +180,6 @@ export function createEventsBinding(
     return type
   }
 
-  async function argumentsOf(type: McpCatalogEvent, params: Params): Promise<unknown> {
-    if (!type.inputSchema) return undefined
-    const { value, issues } = await validate(type.inputSchema, params.arguments ?? {})
-    if (issues) throw invalidParams(`Invalid arguments: ${describeIssues(issues)}`)
-    return value
-  }
-
-  /** Read a page from `check`, refusing occurrences a client could not rely on. */
-  async function read(
-    type: McpCatalogEvent,
-    args: unknown,
-    position: McpEventPosition,
-    event: H3Event,
-  ): Promise<McpEventCheckResult> {
-    const checked = await type.poll!(args, position, event)
-    // A read that starts from now returns only the position to resume from.
-    const occurrences = position.cursor === null ? [] : checked.events
-    for (const occurrence of occurrences) {
-      if (typeof occurrence.eventId !== 'string' || occurrence.eventId === '')
-        throw new McpError({
-          message: `The event ${JSON.stringify(type.name)} returned an occurrence without an eventId.`,
-        })
-      const { issues } = await validate(type.payloadSchema, occurrence.data)
-      if (issues)
-        throw new McpError({
-          message: `The event ${JSON.stringify(type.name)} returned data that does not match its payloadSchema: ${describeIssues(issues)}.`,
-        })
-    }
-    return { ...checked, events: occurrences }
-  }
-
-  function positionOf(params: Params) {
-    const cursor = params.cursor ?? null
-    if (cursor !== null && typeof cursor !== 'string')
-      throw invalidParams('cursor must be a string or null.')
-    const maxAgeMs = optionalInteger(params, 'maxAgeMs')
-    return { cursor, ...(maxAgeMs !== undefined ? { maxAgeMs } : {}) }
-  }
-
   async function poll(params: Params, event: H3Event) {
     const type = typeOf(params)
     if (!type.poll)
@@ -190,13 +198,7 @@ export function createEventsBinding(
     const now = new Date().toISOString()
     return {
       resultType: 'complete',
-      events: checked.events.map(({ eventId, timestamp, data, _meta }) => ({
-        eventId,
-        name: type.name,
-        timestamp: timestamp ?? now,
-        data,
-        ...(_meta ? { _meta } : {}),
-      })),
+      events: checked.events.map((occurrence) => wireOccurrence(type.name, occurrence, now)),
       cursor: checked.cursor,
       // An event type that cannot replay has no position to have skipped past.
       truncated: checked.cursor !== null && checked.truncated === true,
@@ -210,18 +212,19 @@ export function createEventsBinding(
     'events/poll': poll,
   }
   const served = webhook
-    ? webhookMethods(events, webhook, chatgpt, report, {
+    ? webhookMethods(
+        events,
+        webhook,
+        chatgpt,
+        report,
         typeOf,
-        argumentsOf,
-        positionOf,
-        read,
-        shapes: new Map(
+        new Map(
           listed.map((type) => [
             type.name,
             { input: shapeOf(type.inputSchema), payload: shapeOf(type.payloadSchema) },
           ]),
         ),
-      })
+      )
     : undefined
   if (served) Object.assign(methods, served.methods)
   return {
@@ -257,20 +260,6 @@ interface PendingDelivery {
 }
 
 type Target = Pick<McpWebhookSubscription, 'id' | 'name' | 'url' | 'secret'>
-
-interface EventsCore {
-  typeOf: (params: Params) => McpCatalogEvent
-  argumentsOf: (type: McpCatalogEvent, params: Params) => Promise<unknown>
-  positionOf: (params: Params) => Pick<McpEventPosition, 'cursor' | 'maxAgeMs'>
-  read: (
-    type: McpCatalogEvent,
-    args: unknown,
-    position: McpEventPosition,
-    event: H3Event,
-  ) => Promise<McpEventCheckResult>
-  /** The shape each event type's schemas have now. */
-  shapes: Map<string, McpWebhookSubscription['shapes']>
-}
 
 function subscriptionKey(name: string, id = ''): string {
   return `subscriptions:${encodeURIComponent(name)}:${id}`
@@ -358,7 +347,9 @@ function webhookMethods(
   webhook: McpWebhookOptions,
   chatgpt: boolean,
   report: (delivery: McpEventDelivery) => void,
-  { typeOf, argumentsOf, positionOf, read, shapes }: EventsCore,
+  typeOf: (params: Params) => McpCatalogEvent,
+  /** The shape each event type's schemas have now. */
+  shapes: Map<string, McpWebhookSubscription['shapes']>,
 ): { methods: Record<string, EventsMethod>; retry: () => Promise<void> } {
   const storage = webhook.storage ?? memoryStorage()
   const send = webhook.fetch ?? globalThis.fetch
@@ -489,13 +480,10 @@ function webhookMethods(
         subscriptionId: subscription.id,
         eventId: occurrence.eventId,
         webhookId: webhookId(occurrence),
-        body: JSON.stringify(
-          body(
-            subscription.name,
-            { ...occurrence, data },
-            advance ? position : subscription.cursor,
-          ),
-        ),
+        body: JSON.stringify({
+          ...wireOccurrence(subscription.name, { ...occurrence, data }, new Date().toISOString()),
+          cursor: advance ? position : subscription.cursor,
+        }),
         attempts: 0,
         nextAt: Date.now(),
       })
@@ -612,21 +600,6 @@ function webhookMethods(
     }
   }
 
-  function body(
-    name: string,
-    { eventId, timestamp, data, _meta }: McpEventOccurrence,
-    cursor: string | null,
-  ) {
-    return {
-      eventId,
-      name,
-      timestamp: timestamp ?? new Date().toISOString(),
-      data,
-      cursor,
-      ...(_meta ? { _meta } : {}),
-    }
-  }
-
   function webhookId(occurrence: McpEventOccurrence): string {
     return chatgpt ? occurrence.eventId : `msg_${randomId()}`
   }
@@ -725,10 +698,6 @@ function webhookMethods(
 
 function subscriberOf({ id, principal, name, arguments: args }: McpWebhookSubscription) {
   return { id, principal, name, arguments: args }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 /**

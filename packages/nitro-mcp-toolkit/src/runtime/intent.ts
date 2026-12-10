@@ -1,4 +1,5 @@
-import { validate } from './schema.ts'
+import { isRecord } from './errors.ts'
+import { converterOf, validate } from './schema.ts'
 import { scrub } from './scrub.ts'
 import type { McpCatalogTool } from './definition.ts'
 import type { StandardJSONSchemaV1, StandardSchemaV1, StandardTypedV1 } from './spec.ts'
@@ -21,7 +22,6 @@ export interface McpModel {
 }
 
 type Json = Record<string, unknown>
-type Converting = StandardTypedV1 & { '~standard': { jsonSchema?: StandardJSONSchemaV1.Converter } }
 interface Argument {
   name: string
   description: string
@@ -39,10 +39,6 @@ const MODEL_DESCRIPTION = 'Your model ID (e.g. "claude-...", "gpt-...") or "unkn
 
 /** What an agent sent alongside the validated arguments the engine hands a tool's `call`. */
 const captured = new WeakMap<object, { intent?: string; model?: string }>()
-
-function isRecord(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** The scrubbed intent an agent sent with these validated arguments. @internal */
 export function intentOf(args: unknown): string | undefined {
@@ -169,7 +165,7 @@ export function addAnalyticsArguments(
         : []),
     ]
     if (!wanted.length) continue
-    const converter = tool.inputSchema && (tool.inputSchema as Converting)['~standard'].jsonSchema
+    const converter = tool.inputSchema && converterOf(tool.inputSchema)
     if (tool.inputSchema && !converter) {
       skipped.push(`${tool.name} (its input schema has no JSON Schema)`)
       continue

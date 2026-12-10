@@ -1,6 +1,8 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
 import { ENGINE_MAX_SESSIONS } from '../cancellation.ts'
+import { isRecord } from '../errors.ts'
 import { onClose } from '../stream.ts'
+import { jsonError } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { Server, ServerContext } from '@modelcontextprotocol/server'
 import type { McpSessionOptions } from '../handler.ts'
@@ -13,23 +15,10 @@ interface Session {
   events: Map<RequestId, H3Event>
 }
 
-function refuse(status: number, error: string): Response {
-  return new Response(JSON.stringify({ error }), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })
-}
-
-function messages(body: unknown): unknown[] {
-  return Array.isArray(body) ? body : [body]
-}
-
 function requestIds(body: unknown): RequestId[] {
-  return messages(body).flatMap((message) =>
-    typeof message === 'object' &&
-    message !== null &&
+  return (Array.isArray(body) ? body : [body]).flatMap((message) =>
+    isRecord(message) &&
     'method' in message &&
-    'id' in message &&
     (typeof message.id === 'string' || typeof message.id === 'number')
       ? [message.id]
       : [],
@@ -37,8 +26,7 @@ function requestIds(body: unknown): RequestId[] {
 }
 
 function initializeId(body: unknown): RequestId | undefined {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined
-  if (!('method' in body) || body.method !== 'initialize') return undefined
+  if (!isRecord(body) || body.method !== 'initialize') return undefined
   return requestIds(body)[0]
 }
 
@@ -72,14 +60,9 @@ export function createSdkSessions(
       release()
       throw error
     }
-    if (!response.body || !ids.length) {
-      release()
-      return response
-    }
-    return new Response(onClose(response.body, release), {
-      status: response.status,
-      headers: response.headers,
-    })
+    if (ids.length) return onClose(response, release)
+    release()
+    return response
   }
 
   async function open(event: H3Event, body: unknown, requestId: RequestId): Promise<Response> {
@@ -110,15 +93,17 @@ export function createSdkSessions(
     serve(event: H3Event, body: unknown): Promise<Response> | Response {
       const id = event.req.headers.get('mcp-session-id')
       if (event.req.method === 'GET')
-        return id ? refuse(405, 'Method not allowed') : refuse(400, 'Missing MCP-Session-Id header')
+        return id
+          ? jsonError(405, 'Method not allowed')
+          : jsonError(400, 'Missing MCP-Session-Id header')
       if (!id) {
         const requestId = event.req.method === 'POST' ? initializeId(body) : undefined
         return requestId === undefined
-          ? refuse(400, 'Missing MCP-Session-Id header')
+          ? jsonError(400, 'Missing MCP-Session-Id header')
           : open(event, body, requestId)
       }
       const session = sessions.get(id)
-      if (!session) return refuse(404, 'Unknown MCP session ID')
+      if (!session) return jsonError(404, 'Unknown MCP session ID')
       return dispatch(session, event, body)
     },
   }

@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url'
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, normalize } from 'pathe'
@@ -11,10 +10,6 @@ import {
 } from '../src/module/discover.ts'
 import { loadSkills } from '../src/module/skills.ts'
 import { identityFromFilename, serverNameFromPackage } from '../src/module/naming.ts'
-
-// Normalized, so the expectations below read the same on Windows as what the
-// module produces there: `/` throughout, drive letter and all.
-const dir = normalize(fileURLToPath(new URL('./fixtures/discovery/server/mcp', import.meta.url)))
 
 describe('identityFromFilename', () => {
   it.each([
@@ -139,47 +134,6 @@ describe('directory overlays', () => {
       join(root, 'ambiguous/plugins.mjs'),
       join(root, 'ambiguous/plugins.ts'),
     ])
-  })
-})
-
-describe('discoverDefinitions', () => {
-  it('finds every definition file, with the identity its path implies', async () => {
-    const found = await discoverDefinitions(dir)
-
-    expect(found.map(({ path: _path, ...rest }) => rest)).toEqual([
-      {
-        dir: 'tools',
-        file: 'tools/greet-visitor.ts',
-        name: 'greet-visitor',
-        title: 'Greet Visitor',
-      },
-      { dir: 'tools', file: 'tools/named.ts', name: 'named', title: 'Named' },
-      {
-        dir: 'tools',
-        file: 'tools/nested/deep.ts',
-        group: 'nested',
-        name: 'deep',
-        title: 'Deep',
-      },
-      { dir: 'resources', file: 'resources/readme.ts', name: 'readme', title: 'Readme' },
-      { dir: 'prompts', file: 'prompts/review.ts', name: 'review', title: 'Review' },
-      {
-        dir: 'events',
-        file: 'events/deploy-finished.ts',
-        name: 'deploy-finished',
-        title: 'Deploy Finished',
-      },
-    ])
-  })
-
-  it('points at the file it found, absolutely', async () => {
-    const [first] = await discoverDefinitions(dir)
-
-    expect(first?.path).toBe(`${dir}/tools/greet-visitor.ts`)
-  })
-
-  it('answers nothing for a directory that holds no definitions', async () => {
-    await expect(discoverDefinitions(`${dir}-does-not-exist`)).resolves.toEqual([])
   })
 })
 

@@ -6,8 +6,8 @@ import {
   defineMcpResource,
   defineMcpTool,
 } from '../src/runtime/index.ts'
-import { MODERN_PROTOCOL_VERSION } from '../src/runtime/protocol.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const identity = {
   name: 'catalogue',
@@ -61,29 +61,9 @@ describe('what the server advertises', () => {
     })
     const send = async (method: string, params: Record<string, unknown>, extra = {}) => {
       const response = await handler.fetch(
-        new Request('http://localhost/mcp', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-            'mcp-method': method,
-            ...('name' in params ? { 'mcp-name': String(params.name) } : {}),
-            ...('uri' in params ? { 'mcp-name': String(params.uri) } : {}),
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method,
-            params: {
-              ...params,
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-                'io.modelcontextprotocol/clientCapabilities': {},
-                ...extra,
-              },
-            },
-          }),
+        mcpRequest(method, params, {
+          headers: 'uri' in params ? { 'mcp-name': String(params.uri) } : {},
+          meta: extra,
         }),
       )
       const text = await response.text()

@@ -1,13 +1,7 @@
-import type {
-  McpOAuthApiKeys,
-  McpOAuthOptions,
-  McpOAuthServiceToken,
-  McpOAuthSetup,
-} from '../oauth.ts'
+import { connectorOptions } from '../oauth.ts'
+import type { McpOAuthConnectorOptions, McpOAuthOptions, McpOAuthSetup } from '../oauth.ts'
 
-export interface BetterAuthOAuthOptions {
-  /** This MCP endpoint. Defaults to the route of the `mcp()` serving it. */
-  resource?: string
+export interface BetterAuthOAuthOptions extends McpOAuthConnectorOptions {
   /**
    * The `iss` of Better Auth's access tokens: its JWT plugin's `jwt.issuer`
    * when set, otherwise its base URL, which includes `basePath`.
@@ -27,14 +21,6 @@ export interface BetterAuthOAuthOptions {
    * @default `${basePath}/jwks` on this site
    */
   jwks?: string
-  /** Replaces the advertised scopes, which default to those the definitions declare. */
-  scopes?: string[]
-  /** Advertised beside the scopes the definitions declare. */
-  extraScopes?: string[]
-  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
-  serviceTokens?: McpOAuthServiceToken[]
-  /** API keys accepted beside access tokens. Runtime only: not in module options. */
-  apiKeys?: McpOAuthApiKeys
 }
 
 /**
@@ -47,14 +33,10 @@ export function betterAuth(
   const basePath = (options.basePath ?? '/api/auth').replace(/\/+$/, '')
 
   return {
-    ...(options.resource ? { resource: options.resource } : {}),
+    ...connectorOptions(options),
     issuer: options.issuer ?? (basePath || '/'),
     // Better Auth's OAuth provider sets `sub` to its own user ID.
     subjectIsUserId: true,
     jwt: { jwks: options.jwks ?? `${basePath}/jwks`, typ: 'at+jwt', requiredClaims: ['azp'] },
-    ...(options.scopes ? { scopes: options.scopes } : {}),
-    ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
-    ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
-    ...(options.apiKeys ? { apiKeys: options.apiKeys } : {}),
   }
 }

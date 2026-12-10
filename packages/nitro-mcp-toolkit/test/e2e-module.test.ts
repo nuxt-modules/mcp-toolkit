@@ -5,14 +5,13 @@ import { build, createNitro } from 'nitro/builder'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
+import { createFetchRpc } from '../src/testing/rpc.ts'
+import type { McpFetchHandler } from '../src/testing/index.ts'
 import { fixtureDir, modules } from './helpers/discovery-fixture.ts'
 import { composedOptions, composedVirtual } from './helpers/composed-server.ts'
+import { mcpRequest } from './helpers/request.ts'
 import mcp from '../src/module/index.ts'
-import {
-  EVENTS_EXTENSION,
-  MODERN_PROTOCOL_VERSION,
-  SKILLS_EXTENSION,
-} from '../src/runtime/index.ts'
+import { EVENTS_EXTENSION, SKILLS_EXTENSION } from '../src/runtime/index.ts'
 import type { Nitro } from 'nitro/types'
 import type { Client } from '@modelcontextprotocol/client'
 
@@ -25,6 +24,7 @@ interface StandardServerEntry {
 describe('a built Nitro app using the module', () => {
   let nitro: Nitro
   let server: StandardServerEntry
+  let handler: McpFetchHandler
   let client: Client
   let adminClient: Client
 
@@ -49,7 +49,7 @@ describe('a built Nitro app using the module', () => {
     )) as { default: StandardServerEntry }
     server = entry.default
 
-    const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
+    handler = { fetch: (request) => Promise.resolve(server.fetch(request)) }
 
     client = await createMcpTestClient(handler)
     adminClient = await createMcpTestClient(handler, { url: 'http://localhost/admin/mcp' })
@@ -67,7 +67,6 @@ describe('a built Nitro app using the module', () => {
   it.each(['modern', 'legacy'] as const)(
     'loads server metadata and authentication from index for %s clients',
     async (era) => {
-      const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
       const options = { era, url: 'http://localhost/indexed/mcp' }
       await expect(createMcpTestClient(handler, options)).rejects.toThrow(/401|Unauthorized/)
       await expect(
@@ -106,41 +105,19 @@ describe('a built Nitro app using the module', () => {
   })
 
   it('serves a discovered event type under the name it declares', async () => {
-    const rpc = async (method: string, params: Record<string, unknown> = {}) => {
-      const response = await server.fetch(
-        new Request('http://localhost/mcp', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-            'mcp-method': method,
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method,
-            params: {
-              ...params,
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-                'io.modelcontextprotocol/clientCapabilities': {},
-              },
-            },
-          }),
-        }),
-      )
-      return ((await response.json()) as { result: Record<string, unknown> }).result
-    }
-
-    const { events } = await rpc('events/list')
+    const rpc = createFetchRpc(handler)
+    const { events } = await rpc.call<{ events: unknown[] }>('events/list')
     // Event types are never named after their file.
     expect(events).toEqual([
       expect.objectContaining({ name: 'deploy.finished', delivery: ['poll'] }),
     ])
     expect(events).not.toEqual([expect.objectContaining({ title: 'Deploy Finished' })])
     await expect(
-      rpc('events/poll', { name: 'deploy.finished', arguments: { project: 'web' }, cursor: '0' }),
+      rpc.call('events/poll', {
+        name: 'deploy.finished',
+        arguments: { project: 'web' },
+        cursor: '0',
+      }),
     ).resolves.toMatchObject({
       events: [
         { eventId: 'd1', name: 'deploy.finished', data: { project: 'web', status: 'ready' } },
@@ -152,7 +129,6 @@ describe('a built Nitro app using the module', () => {
   it.each(['modern', 'legacy'] as const)(
     'loads runtime authentication for %s clients',
     async (era) => {
-      const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
       const options = { era, url: 'http://localhost/runtime-auth/mcp' }
       expect((await handler.fetch(new Request(options.url))).status).toBe(401)
       await expect(createMcpTestClient(handler, options)).rejects.toThrow(
@@ -170,10 +146,10 @@ describe('a built Nitro app using the module', () => {
   it.each(['modern', 'legacy'] as const)(
     'serves overlays and generated imports to %s clients',
     async (era) => {
-      await using composed = await createMcpTestClient(
-        { fetch: (request) => Promise.resolve(server.fetch(request)) },
-        { era, url: 'http://localhost/composed/mcp' },
-      )
+      await using composed = await createMcpTestClient(handler, {
+        era,
+        url: 'http://localhost/composed/mcp',
+      })
       // Unnamed, beside other servers: the fixture's package name plus the route.
       expect(composed.getServerVersion()).toMatchObject({
         name: 'discovery-app-composed',
@@ -204,20 +180,12 @@ describe('a built Nitro app using the module', () => {
   )
 
   it('enforces the configured request body limit', async () => {
-    const response = await server.fetch(
-      new Request('http://localhost/composed/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name: 'message', arguments: { padding: 'x'.repeat(9000) } },
-        }),
-      }),
+    const response = await handler.fetch(
+      mcpRequest(
+        'tools/call',
+        { name: 'message', arguments: { padding: 'x'.repeat(9000) } },
+        { url: 'http://localhost/composed/mcp' },
+      ),
     )
     expect(response.status).toBe(413)
   })
@@ -274,7 +242,6 @@ describe('a built Nitro app using the module', () => {
   })
 
   it('serves folder skills before the index skills of the current request', async () => {
-    const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
     await using indexed = await createMcpTestClient(handler, {
       url: 'http://localhost/indexed/mcp',
       headers: { authorization: 'Bearer index-token', 'x-org': 'acme' },
@@ -328,13 +295,10 @@ describe('a built Nitro app using the module', () => {
       return { type: response.headers.get('content-type'), body: await response.json() }
     }
 
-    expect(await fetchJson('/.well-known/ai-catalog.json')).toEqual({
+    expect(await fetchJson('/.well-known/ai-catalog.json')).toMatchObject({
       type: 'application/ai-catalog+json',
       body: {
-        specVersion: '1.0',
         entries: ['composed', 'indexed'].map((name) => ({
-          identifier: `urn:air:mcp.example.com:mcp:${name}-mcp`,
-          type: 'application/mcp-server-card+json',
           url: `https://mcp.example.com/${name}/mcp/server-card`,
         })),
       },

@@ -7,6 +7,7 @@ import {
   resolveRedactConfig,
 } from 'evlog/toolkit'
 import { callerOf } from './caller.ts'
+import { isRecord } from './errors.ts'
 import type { RequestLogger } from 'evlog'
 import type { H3Event } from 'h3'
 import type { BaseEvlogOptions } from 'evlog/toolkit'
@@ -34,10 +35,6 @@ export interface McpEvlogOptions extends BaseEvlogOptions {
 }
 
 type Fields = Record<string, unknown>
-
-function isRecord(value: unknown): value is Fields {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** Place a value at its wide-event path, so `redact` path rules such as `**.password` match. */
 function nest(path: readonly [string, ...string[]], value: unknown): Fields {

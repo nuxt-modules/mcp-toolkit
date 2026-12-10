@@ -67,6 +67,11 @@ export function createFetchRpc(
   let initialized = modern
   let sessionId: string | undefined
 
+  function fetchWithContext(request: Request): Promise<Response> {
+    const ctx = context?.()
+    return ctx === undefined ? handler.fetch(request) : handler.fetch(request, ctx)
+  }
+
   function buildHeaders(
     method: string,
     params?: Record<string, unknown>,
@@ -117,10 +122,7 @@ export function createFetchRpc(
       body: JSON.stringify(payload),
       ...(signal ? { signal } : {}),
     })
-    const ctx = context?.()
-    const response =
-      ctx !== undefined ? await handler.fetch(request, ctx) : await handler.fetch(request)
-    return { response, id }
+    return { response: await fetchWithContext(request), id }
   }
 
   function unwrap(response: Response, raw: string, id: number): unknown {
@@ -211,10 +213,9 @@ export function createFetchRpc(
     sessionId = undefined
     const requestHeaders = new Headers(extra)
     requestHeaders.set('mcp-session-id', id)
-    const request = new Request(url, { method: 'DELETE', headers: requestHeaders })
-    const ctx = context?.()
-    const response =
-      ctx !== undefined ? await handler.fetch(request, ctx) : await handler.fetch(request)
+    const response = await fetchWithContext(
+      new Request(url, { method: 'DELETE', headers: requestHeaders }),
+    )
     await response.body?.cancel()
   }
 

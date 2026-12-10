@@ -52,7 +52,7 @@ function list(dir: DefinitionDir, definitions: DiscoveredDefinition[]): string {
  */
 export function renderRegistry(
   definitions: DiscoveredDefinition[],
-  skills: readonly LoadedSkill[] = [],
+  skills: readonly LoadedSkill[],
 ): string {
   const blocks = [BANNER]
 

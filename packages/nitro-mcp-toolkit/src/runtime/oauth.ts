@@ -1,9 +1,11 @@
 import { configError } from './errors.ts'
 import { HTTPError } from 'h3'
+import { constantTimeEqual } from './engines/gate.ts'
 import {
   assertAbsoluteHttpUrl,
   authorizationServerMetadataUrl,
-  normalizeResource,
+  issuerMetadataUrls,
+  normalizeUrl,
   onSiteOrigin,
   protectedResourceMetadataUrl,
 } from './oauth-url.ts'
@@ -226,6 +228,47 @@ export type McpOAuthSetup = Omit<
   jwt?: Omit<McpOAuthJwtOptions, 'audience'> & { audience?: string | string[] }
 }
 
+/** Options every provider adapter under `nitro-mcp-toolkit/oauth/*` takes. */
+export interface McpOAuthConnectorOptions {
+  /**
+   * This MCP endpoint as a resource identifier: a path on the site's origin,
+   * or a URL. Defaults to the route of the `mcp()` serving it.
+   *
+   * @example '/mcp'
+   */
+  resource?: string
+  /** Replaces the advertised scopes, which default to those the definitions declare. */
+  scopes?: string[]
+  /** Advertised beside the scopes the definitions declare. */
+  extraScopes?: string[]
+  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
+  serviceTokens?: McpOAuthServiceToken[]
+  /** API keys accepted beside access tokens. Runtime only: not in module options. */
+  apiKeys?: McpOAuthApiKeys
+}
+
+/**
+ * The connector options that are set. Unset keys stay absent, because `mcp()`
+ * refuses `serviceTokens` and `apiKeys` by key.
+ *
+ * @internal
+ */
+export function connectorOptions({
+  resource,
+  scopes,
+  extraScopes,
+  serviceTokens,
+  apiKeys,
+}: McpOAuthConnectorOptions) {
+  return {
+    ...(resource ? { resource } : {}),
+    ...(scopes ? { scopes } : {}),
+    ...(extraScopes ? { extraScopes } : {}),
+    ...(serviceTokens ? { serviceTokens } : {}),
+    ...(apiKeys ? { apiKeys } : {}),
+  }
+}
+
 /** What the metadata handlers read from a request event. */
 export interface McpMetadataEvent {
   req: { method: string }
@@ -269,13 +312,13 @@ export type McpOAuthServerFactory = (context: {
 }) => McpOAuthServerParts
 
 /** @internal */
-export type McpOAuthBuild = (
+type McpOAuthBuild = (
   definitions: readonly Pick<McpDefinition, 'name' | 'scopes'>[],
   authorize?: McpHandlerOptions['authorize'],
 ) => McpOAuth
 
 /** @internal */
-export interface McpOAuthChallenge {
+interface McpOAuthChallenge {
   /** Absolute URL carried on every `401` `WWW-Authenticate`. */
   resourceMetadataUrl: string
   /** Scopes named in the `401` challenge, when any are advertised. */
@@ -390,24 +433,13 @@ export function refuse(event: H3Event, reason: McpAuthFailure): false {
   return false
 }
 
-const encoder = new TextEncoder()
-
-// Compares every byte whatever the first difference, so timing does not reveal a prefix.
-function sameToken(expected: string, actual: string): boolean {
-  const a = encoder.encode(expected)
-  const b = encoder.encode(actual)
-  let difference = a.length ^ b.length
-  for (let index = 0; index < b.length; index++) difference |= (a[index] ?? 0) ^ b[index]!
-  return difference === 0
-}
-
 function matchServiceToken(
   serviceTokens: McpOAuthServiceToken[] | undefined,
   token: string,
 ): McpOAuthServiceToken | undefined {
   return serviceTokens?.find((entry) => {
     const expected = typeof entry.token === 'function' ? entry.token() : entry.token
-    return typeof expected === 'string' && expected !== '' && sameToken(expected, token)
+    return typeof expected === 'string' && expected !== '' && constantTimeEqual(expected, token)
   })
 }
 
@@ -419,44 +451,12 @@ export function challengeScopes(scopes: readonly string[] | undefined): string |
   return valid?.length ? valid.join(' ') : undefined
 }
 
-/** @internal */
-export function normalizeIssuer(value: string, label: string): string {
-  const url = assertAbsoluteHttpUrl(value, label)
-  return url.href.replace(/\/+$/, '') || url.origin
-}
-
-function metadataHandlerFor(metadata: McpProtectedResourceMetadata) {
-  return (event: McpMetadataEvent): Response => {
-    if (event.req.method === 'OPTIONS') return corsResponse(null, 204)
-    return corsResponse(metadata)
-  }
-}
-
-function authorizationServerHandlerFor(issuer: string) {
-  const url = authorizationServerMetadataUrl(issuer).href
-
-  return async (event: McpMetadataEvent): Promise<Response> => {
-    if (event.req.method === 'OPTIONS') return corsResponse(null, 204)
-
-    const response = await fetch(url)
-
-    if (!response.ok) {
-      return corsResponse({ error: 'authorization_server_unavailable' }, 502)
-    }
-
-    return corsResponse(await response.json())
-  }
-}
-
 /**
  * What a client finds when it follows `authorization_servers`, checked once in
  * development: setups that verify locally still fail discovery or refresh there.
  */
 async function checkAuthorizationServer(issuer: string): Promise<void> {
-  const urls = [
-    authorizationServerMetadataUrl(issuer).href,
-    `${issuer}/.well-known/openid-configuration`,
-  ]
+  const urls = issuerMetadataUrls(issuer).map((url) => url.href)
   for (const url of urls) {
     const response = await fetch(url, { headers: { accept: 'application/json' } }).catch(
       () => undefined,
@@ -521,14 +521,14 @@ export function buildMcpOAuth(
       '`resource` is required outside `mcp()`: pass the endpoint path, such as `/mcp`, or its URL.',
     )
   }
-  const resource = normalizeResource(onSiteOrigin(options.resource))
+  const resource = normalizeUrl(onSiteOrigin(options.resource), '`resource`')
 
   const ownServer = options[oauthServer]
   // An endpoint that issues its own tokens is its own issuer.
   const issuers = ownServer
     ? [resource]
     : (typeof options.issuer === 'string' ? [options.issuer] : (options.issuer ?? [])).map(
-        (issuer) => normalizeIssuer(onSiteOrigin(issuer), '`issuer`'),
+        (issuer) => normalizeUrl(onSiteOrigin(issuer), '`issuer`'),
       )
 
   if (issuers.length === 0) {
@@ -653,7 +653,7 @@ export function buildMcpOAuth(
   }
 
   const scope = challengeScopes(scopes)
-  const serveMetadata = metadataHandlerFor(metadata)
+  const proxiedUrl = proxied && authorizationServerMetadataUrl(proxied).href
   let checked = false
 
   return {
@@ -665,12 +665,19 @@ export function buildMcpOAuth(
         checked = true
         void checkAuthorizationServer(issuers[0]!)
       }
-      return serveMetadata(event)
+      if (event.req.method === 'OPTIONS') return corsResponse(null, 204)
+      return corsResponse(metadata)
     },
     authorizationServerHandler:
       server?.authorizationServerHandler ??
-      (proxied
-        ? authorizationServerHandlerFor(proxied)
+      (proxiedUrl
+        ? async (event) => {
+            if (event.req.method === 'OPTIONS') return corsResponse(null, 204)
+            const response = await fetch(proxiedUrl)
+            if (!response.ok)
+              return corsResponse({ error: 'authorization_server_unavailable' }, 502)
+            return corsResponse(await response.json())
+          }
         : async () => new Response(null, { status: 404 })),
     ...(server ? { routesHandler: server.routesHandler } : {}),
     scopes: Object.freeze(required),

@@ -1,3 +1,4 @@
+import { isRecord } from '../runtime/errors.ts'
 import { textOf } from './helpers.ts'
 import { createFetchRpc, McpRpcError } from './rpc.ts'
 import type { CallToolResult, GetPromptResult, ToolAnnotations } from '../runtime/index.ts'
@@ -103,10 +104,6 @@ interface ListedPrompt {
   _meta?: Record<string, unknown>
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function byteLength(value: unknown): number {
   return encoder.encode(JSON.stringify(value)).byteLength
 }
@@ -115,14 +112,15 @@ function estimateTokens(bytes: number): number {
   return Math.ceil(bytes / 4)
 }
 
+const BEHAVIORAL_HINTS = [
+  'readOnlyHint',
+  'destructiveHint',
+  'idempotentHint',
+  'openWorldHint',
+] as const
+
 function hasBehavioralAnnotation(annotations: ToolAnnotations | undefined): boolean {
-  if (!annotations) return false
-  return (
-    typeof annotations.readOnlyHint === 'boolean' ||
-    typeof annotations.destructiveHint === 'boolean' ||
-    typeof annotations.idempotentHint === 'boolean' ||
-    typeof annotations.openWorldHint === 'boolean'
-  )
+  return BEHAVIORAL_HINTS.some((hint) => typeof annotations?.[hint] === 'boolean')
 }
 
 function decodePointerSegment(segment: string): string {
@@ -255,7 +253,6 @@ const TOOL_REF_PATTERNS = [
 function extractToolReferences(text: string): string[] {
   const refs = new Set<string>()
   for (const pattern of TOOL_REF_PATTERNS) {
-    pattern.lastIndex = 0
     for (const match of text.matchAll(pattern)) {
       if (match[1]) refs.add(match[1])
     }
@@ -270,26 +267,12 @@ interface ToolExampleEntry {
 }
 
 function collectToolExamples(tool: ListedTool): ToolExampleEntry[] {
-  const entries: ToolExampleEntry[] = []
-  if (isRecord(tool.inputSchema) && Array.isArray(tool.inputSchema.examples)) {
-    for (let index = 0; index < tool.inputSchema.examples.length; index++) {
-      entries.push({
-        source: 'inputSchema.examples',
-        index,
-        value: tool.inputSchema.examples[index],
-      })
-    }
-  }
-  if (isRecord(tool._meta) && Array.isArray(tool._meta.inputExamples)) {
-    for (let index = 0; index < tool._meta.inputExamples.length; index++) {
-      entries.push({
-        source: '_meta.inputExamples',
-        index,
-        value: tool._meta.inputExamples[index],
-      })
-    }
-  }
-  return entries
+  const list = (source: ToolExampleEntry['source'], values: unknown): ToolExampleEntry[] =>
+    Array.isArray(values) ? values.map((value, index) => ({ source, index, value })) : []
+  return [
+    ...list('inputSchema.examples', isRecord(tool.inputSchema) && tool.inputSchema.examples),
+    ...list('_meta.inputExamples', isRecord(tool._meta) && tool._meta.inputExamples),
+  ]
 }
 
 /**
@@ -400,26 +383,18 @@ export async function auditMcpHandler(
             message: `Tool "${tool.name}" parameter "${param}" has no description.`,
           })
         }
-
-        const unusedInputDefs = findUnreferencedDefs(tool.inputSchema)
-        if (unusedInputDefs.length > 0) {
-          issues.push({
-            rule: 'unreferenced-defs',
-            severity: 'warning',
-            target: tool.name,
-            message: `Tool "${tool.name}" inputSchema has unreferenced $defs: ${unusedInputDefs.join(', ')}.`,
-          })
-        }
       }
 
-      if (isRecord(tool.outputSchema)) {
-        const unusedOutputDefs = findUnreferencedDefs(tool.outputSchema)
-        if (unusedOutputDefs.length > 0) {
+      for (const key of ['inputSchema', 'outputSchema'] as const) {
+        const schema = tool[key]
+        if (!isRecord(schema) || (key === 'inputSchema' && schema.type !== 'object')) continue
+        const unused = findUnreferencedDefs(schema)
+        if (unused.length > 0) {
           issues.push({
             rule: 'unreferenced-defs',
             severity: 'warning',
             target: tool.name,
-            message: `Tool "${tool.name}" outputSchema has unreferenced $defs: ${unusedOutputDefs.join(', ')}.`,
+            message: `Tool "${tool.name}" ${key} has unreferenced $defs: ${unused.join(', ')}.`,
           })
         }
       }

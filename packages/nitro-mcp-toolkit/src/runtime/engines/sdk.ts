@@ -9,15 +9,16 @@ import {
   createMcpHandler as createSdkHandler,
   isLegacyRequest,
 } from '@modelcontextprotocol/server'
-import { engineBatchLimit, peekBody } from '../cancellation.ts'
+import { engineBatchLimit, peekBody, sessionsEnabled } from '../cancellation.ts'
 import { sdkSupport } from './sdk-support.ts'
 import { isExtensionResult } from '../extension.ts'
 import { createSdkSessions } from './sdk-sessions.ts'
-import { McpError, asProtocolError, configError, protocolData } from '../errors.ts'
+import { McpError, asProtocolError, configError, isRecord, protocolData } from '../errors.ts'
 import { serveWithEngine } from '../handler.ts'
+import { MODERN_PROTOCOL_VERSION } from '../protocol.ts'
 import { describeIssues, jsonSchema, validate } from '../schema.ts'
 import { onClose } from '../stream.ts'
-import { createGate } from './gate.ts'
+import { createGate, jsonError } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { ServerContext, StandardSchemaV1 } from '@modelcontextprotocol/server'
 import type { StandardTypedV1 } from '../spec.ts'
@@ -32,32 +33,14 @@ type JsonObject = Record<string, unknown>
 // The SDK's own per-handler default.
 const MAX_SUBSCRIPTIONS = 1024
 
-function unsupportedVersion(): Response {
-  return new Response(JSON.stringify({ error: 'Unsupported MCP protocol version' }), {
-    status: 400,
-    headers: { 'content-type': 'application/json' },
-  })
-}
-
-function tooManyCalls(): Response {
-  return new Response(JSON.stringify({ error: 'Too many calls in batch' }), {
-    status: 413,
-    headers: { 'content-type': 'application/json' },
-  })
-}
 /** Extension methods validate their own params. */
 const anyParams: StandardSchemaV1<Record<string, unknown> | undefined> = {
   '~standard': {
     version: 1,
     vendor: 'nitro-mcp-toolkit',
-    validate: (value) =>
-      typeof value === 'object' && value !== null && !Array.isArray(value)
-        ? { value: { ...value } }
-        : { value: undefined },
+    validate: (value) => ({ value: isRecord(value) ? { ...value } : undefined }),
   },
 }
-const MODERN = '2026-07-28'
-const INVALID_PARAMS = -32602
 
 function promptArguments(args: McpCatalogPrompt['arguments']) {
   if (!args) return undefined
@@ -130,7 +113,7 @@ function requestContext(
     signal: mcpReq.signal,
     protocolVersion:
       (envelope['io.modelcontextprotocol/protocolVersion'] as string | undefined) ??
-      (era === 'legacy' ? undefined : MODERN),
+      (era === 'legacy' ? undefined : MODERN_PROTOCOL_VERSION),
     meta,
     era,
     clientCapabilities: server.getClientCapabilities(),
@@ -252,6 +235,16 @@ export const sdkEngine: McpEngine<never> = {
           ...(info.instructions ? { instructions: info.instructions } : {}),
         },
       )
+      const notFound = (event: H3Event, message: string, data?: Record<string, unknown>) =>
+        refuse(
+          event,
+          era,
+          new McpError({
+            code: ProtocolErrorCode.InvalidParams,
+            message,
+            ...(data ? { data } : {}),
+          }),
+        )
       const invoke = <T>(ctx: ServerContext, run: (event: H3Event) => T | Promise<T>) => {
         const event = eventOf(ctx)
         return guard(event, era, () => {
@@ -268,12 +261,7 @@ export const sdkEngine: McpEngine<never> = {
           const { name, arguments: args = {} } = request.params
           const event = eventOf(ctx)
           const tool = selectTools(event).find((entry) => entry.name === name)
-          if (!tool)
-            throw refuse(
-              event,
-              era,
-              new McpError({ code: INVALID_PARAMS, message: 'Tool not found' }),
-            )
+          if (!tool) throw notFound(event, 'Tool not found')
           let input: unknown = args
           if (tool.inputSchema) {
             const checked = await validate(tool.inputSchema, args)
@@ -336,11 +324,7 @@ export const sdkEngine: McpEngine<never> = {
             return { ...(await invoke(ctx, (event) => template.read(new URL(uri), flat, event))) }
           }
           // The SDK sends -32602 on every revision; h3-mcp keeps -32002 for 2025-era clients.
-          throw refuse(
-            event,
-            era,
-            new McpError({ code: INVALID_PARAMS, message: 'Resource not found', data: { uri } }),
-          )
+          throw notFound(event, 'Resource not found', { uri })
         })
       }
 
@@ -348,12 +332,7 @@ export const sdkEngine: McpEngine<never> = {
         server.setRequestHandler('prompts/list', () => ({ prompts: advertised.prompts }))
         server.setRequestHandler('prompts/get', async (request, ctx) => {
           const prompt = prompts.get(request.params.name)
-          if (!prompt)
-            throw refuse(
-              eventOf(ctx),
-              era,
-              new McpError({ code: INVALID_PARAMS, message: 'Prompt not found' }),
-            )
+          if (!prompt) throw notFound(eventOf(ctx), 'Prompt not found')
           let args: unknown = request.params.arguments ?? {}
           if (prompt.arguments && !Array.isArray(prompt.arguments)) {
             const checked = await validate(prompt.arguments, args)
@@ -422,7 +401,7 @@ export const sdkEngine: McpEngine<never> = {
     // The SDK takes no batch limit, so the toolkit applies h3-mcp's.
     const batchLimit = engineBatchLimit(limits)
     const sessions =
-      session === true || (typeof session === 'object' && session.enabled !== false)
+      session && sessionsEnabled(session)
         ? createSdkSessions(session, (eventOf) => build(eventOf, 'legacy'))
         : undefined
     // The SDK counts subscriptions per handler, and each request gets its own;
@@ -445,13 +424,13 @@ export const sdkEngine: McpEngine<never> = {
         const maxBodySize = bodyLimit ?? DEFAULT_MAX_REQUEST_BODY_SIZE
         const body = event.req.method === 'POST' ? await peekBody(event, maxBodySize) : undefined
         if (batchLimit !== undefined && Array.isArray(body) && body.length > batchLimit)
-          return tooManyCalls()
+          return jsonError(413, 'Too many calls in batch')
         if (sessions || era === 'legacy') {
           const legacy = await isLegacyRequest(event.req.clone(), body, {
             maxRequestBodySize: maxBodySize,
           })
           if (legacy && sessions) return sessions.serve(event, body)
-          if (!legacy && era === 'legacy') return unsupportedVersion()
+          if (!legacy && era === 'legacy') return jsonError(400, 'Unsupported MCP protocol version')
         }
         // The SDK rejects a modern request whose `Mcp-Method` header disagrees with its body.
         const listen = event.req.headers.get('mcp-method') === 'subscriptions/listen'
@@ -475,12 +454,7 @@ export const sdkEngine: McpEngine<never> = {
         // h3-mcp answers a modern JSON error with the status it carries; the
         // SDK answers every JSON-RPC error with 200. Streams keep theirs.
         if (response.body && response.headers.get('content-type')?.startsWith('text/event-stream'))
-          return admitted
-            ? new Response(onClose(response.body, release), {
-                status: response.status,
-                headers: response.headers,
-              })
-            : response
+          return admitted ? onClose(response, release) : response
         release()
         const status = refusals.get(event)
         if (!status) return response

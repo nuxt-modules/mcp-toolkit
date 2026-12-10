@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMcpHandler, defineMcpObserver, defineMcpTool } from '../src/runtime/index.ts'
 import { accounts } from '../src/runtime/oauth/accounts.ts'
 import type { McpCaller, McpHandlerOptions } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 import type {
   AccountsOptions,
   McpConsentRequest,
@@ -133,22 +134,12 @@ async function exchange(proxy: Server, body: Record<string, string>) {
   return { status: response.status, body: await fields(response) }
 }
 
-function mcpCall(token: string, version = '2026-07-28', tool = 'whoami') {
-  return new Request(RESOURCE, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': version,
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: tool, arguments: {} },
-    }),
-  })
+function mcpCall(token: string, version?: string, tool = 'whoami') {
+  return mcpRequest(
+    'tools/call',
+    { name: tool, arguments: {} },
+    { url: RESOURCE, version, headers: { authorization: `Bearer ${token}` } },
+  )
 }
 
 describe('accounts()', () => {
@@ -196,20 +187,21 @@ describe('accounts()', () => {
   }
 
   // Signs `sub` in through the built-in consent page and returns the code redirect.
-  async function signIn(server: Server, sub = 'alice', clientId?: string) {
+  async function signIn(server: Server, sub = 'alice', clientId?: string, scope = 'read') {
     const browser = new Browser()
     browser.jar.set('app-session', sub)
     const id = clientId ?? (await register(server)).body.client_id
     const page = await browser.send(
       server,
-      new Request(authorizeUrl(id, await challengeOf(VERIFIER), { scope: 'read' })),
+      new Request(authorizeUrl(id, await challengeOf(VERIFIER), { scope })),
     )
+    const html = await page.clone().text()
     const location = new URL((await approve(server, browser, page)).headers.get('location')!)
-    return { clientId: id, location, browser }
+    return { clientId: id, location, browser, html }
   }
 
-  async function tokensFor(server: Server, sub = 'alice') {
-    const { clientId, location } = await signIn(server, sub)
+  async function tokensFor(server: Server, sub = 'alice', scope = 'read') {
+    const { clientId, location, html } = await signIn(server, sub, undefined, scope)
     const tokens = await exchange(server, {
       grant_type: 'authorization_code',
       code: location.searchParams.get('code')!,
@@ -217,7 +209,7 @@ describe('accounts()', () => {
       code_verifier: VERIFIER,
       client_id: clientId,
     })
-    return { clientId, ...tokens }
+    return { clientId, html, ...tokens }
   }
 
   it("publishes RFC 8414 metadata with the endpoint as issuer and its tools' scopes", async () => {
@@ -263,25 +255,9 @@ describe('accounts()', () => {
     const allowed = await handler.fetch(mcpCall(tokens.body.access_token))
     expect(await allowed.text()).toContain('alice')
     expect(callers.at(-1)).toEqual({ id: 'alice', type: 'user' })
-    const call = mcpCall(tokens.body.access_token)
-    const body = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: 'admin', arguments: {} },
-    })
     expect(
-      await (await handler.fetch(new Request(call, { method: 'POST', body }))).text(),
+      await (await handler.fetch(mcpCall(tokens.body.access_token, undefined, 'admin'))).text(),
     ).toContain('-32003')
-
-    const refreshed = await exchange(server, {
-      grant_type: 'refresh_token',
-      refresh_token: tokens.body.refresh_token,
-      client_id: clientId,
-    })
-    expect(await (await handler.fetch(mcpCall(refreshed.body.access_token))).text()).toContain(
-      'alice',
-    )
   })
 
   it('sends a signed-out user to the login page, then resumes the approved request', async () => {
@@ -378,53 +354,19 @@ describe('accounts()', () => {
     ])
     const server = app(({ sub }) => roles.get(sub) ?? false)
 
-    const signIn = async (sub: string) => {
-      const browser = new Browser()
-      browser.jar.set('app-session', sub)
-      const { clientId, page } = await start(server, browser, VERIFIER, 'read admin')
-      if (page.status !== 200) return { page }
-      const html = await page.clone().text()
-      const location = new URL((await approve(server, browser, page)).headers.get('location')!)
-      const tokens = await exchange(server, {
-        grant_type: 'authorization_code',
-        code: location.searchParams.get('code')!,
-        redirect_uri: REDIRECT,
-        code_verifier: VERIFIER,
-        client_id: clientId,
-      })
-      return { page, html, tokens: tokens.body }
-    }
-
-    const bob = await signIn('bob')
+    const bob = await tokensFor(server, 'bob', 'read admin')
     expect(bob.html).toContain('<dt>Access</dt><dd>read</dd>')
-    expect(bob.tokens!.scope).toBe('read')
+    expect(bob.body.scope).toBe('read')
 
-    const alice = await signIn('alice')
-    expect(alice.tokens!.scope).toBe('read admin')
-    const call = (tool: string, token = alice.tokens!.access_token) => {
-      const request = mcpCall(token, undefined, tool)
-      request.headers.set('mcp-method', 'tools/call')
-      request.headers.set('mcp-name', tool)
-      const body = {
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name: tool,
-          arguments: {},
-          _meta: {
-            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-            'io.modelcontextprotocol/clientCapabilities': {},
-          },
-        },
-      }
-      return server.fetch(new Request(request, { method: 'POST', body: JSON.stringify(body) }))
-    }
+    const alice = await tokensFor(server, 'alice', 'read admin')
+    expect(alice.body.scope).toBe('read admin')
+    const call = (tool: string, token = alice.body.access_token) =>
+      server.fetch(mcpCall(token, undefined, tool))
     expect(await (await call('admin')).text()).toContain('admin')
 
     // A scope the user may have but the token lacks: the client is asked to sign in for it.
     roles.set('bob', ['read', 'admin'])
-    const stepUp = await call('admin', bob.tokens!.access_token)
+    const stepUp = await call('admin', bob.body.access_token)
     expect(stepUp.status).toBe(403)
     expect(stepUp.headers.get('www-authenticate')).toContain('error="insufficient_scope"')
 
@@ -439,7 +381,9 @@ describe('accounts()', () => {
 
     roles.delete('alice')
     expect((await call('whoami')).status).toBe(403)
-    const { page } = await signIn('alice')
+    const browser = new Browser()
+    browser.jar.set('app-session', 'alice')
+    const { page } = await start(server, browser, VERIFIER, 'read admin')
     const location = new URL(page.headers.get('location')!)
     expect(location.searchParams.get('error')).toBe('access_denied')
     expect(location.searchParams.get('code')).toBeNull()
@@ -542,6 +486,7 @@ describe('accounts()', () => {
     const second = await exchange(server, { ...refresh, refresh_token: first.body.refresh_token })
     expect(second.status).toBe(200)
     expect(second.body.refresh_token).not.toBe(first.body.refresh_token)
+    expect(await (await server.fetch(mcpCall(second.body.access_token))).text()).toContain('alice')
     const misused = await exchange(server, { ...refresh, refresh_token: first.body.access_token })
     expect(misused).toMatchObject({ status: 400, body: { error: 'invalid_grant' } })
   })

@@ -12,6 +12,8 @@ const engine = process.env.MCP_TEST_ENGINE_TARBALL
 const metadata = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'))
 const run = (command: string, args: string[], cwd = temporary) =>
   execFileSync(command, args, { cwd, stdio: 'inherit' })
+const copyFixture = (name: string) =>
+  cp(join(packageDir, 'test/fixtures/consumer', name), join(temporary, name))
 
 try {
   run('pnpm', ['pack', '--pack-destination', temporary], packageDir)
@@ -96,7 +98,7 @@ void [mcp(options), mcp2(options), schema, link, embedded, health]
 void handler.fetch(new Request('http://localhost/mcp'), { user: 'consumer' })
 await using client = await createMcpTestClient(handler, { headers: { authorization: 'Bearer consumer-token' } })
 await client.callTool({ name: 'value' })
-void [clerk, okta, workos, mcp, mcp2]
+void [clerk, okta, workos]
 `,
   )
   await writeFile(
@@ -114,19 +116,13 @@ void [clerk, okta, workos, mcp, mcp2]
   )
   run(process.execPath, ['node_modules/typescript/bin/tsc'])
   run(process.execPath, ['check.ts'])
-  await cp(
-    join(root, 'packages/nitro-mcp-toolkit/test/fixtures/consumer/runtime.ts'),
-    join(temporary, 'runtime.ts'),
-  )
+  await copyFixture('runtime.ts')
   run(process.execPath, ['runtime.ts'])
   for (const runtime of (process.env.MCP_TEST_RUNTIMES ?? '').split(',').filter(Boolean)) {
     assert(['bun', 'deno', 'workerd'].includes(runtime), `Unknown test runtime: ${runtime}`)
     if (runtime === 'workerd') {
       run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', 'miniflare@5.20261207.1'])
-      await cp(
-        join(root, 'packages/nitro-mcp-toolkit/test/fixtures/consumer/worker.ts'),
-        join(temporary, 'worker.ts'),
-      )
+      await copyFixture('worker.ts')
       // Bundled the way Wrangler resolves Worker code. From 2026-08-04, workerd turns on
       // Node.js APIs by default, so the date before it proves the runtime needs none.
       await writeFile(join(temporary, 'workerd.ts'), `
@@ -157,10 +153,7 @@ try {
     )
   }
   if (engine) {
-    await cp(
-      join(root, 'packages/nitro-mcp-toolkit/test/fixtures/consumer/engine-cancellation.ts'),
-      join(temporary, 'engine-cancellation.ts'),
-    )
+    await copyFixture('engine-cancellation.ts')
     run(process.execPath, ['engine-cancellation.ts'])
   }
   await writeFile(
@@ -217,15 +210,9 @@ try {
 } finally { await nitro.close() }
 `)
   run(process.execPath, ['verify-nitro2.ts'])
-  await cp(
-    join(root, 'packages/nitro-mcp-toolkit/test/fixtures/consumer/tree-shaking.ts'),
-    join(temporary, 'tree-shaking.ts'),
-  )
+  await copyFixture('tree-shaking.ts')
   run(process.execPath, ['tree-shaking.ts'])
-  await cp(
-    join(root, 'packages/nitro-mcp-toolkit/test/fixtures/consumer/oauth-better-auth.ts'),
-    join(temporary, 'oauth-better-auth.ts'),
-  )
+  await copyFixture('oauth-better-auth.ts')
   await writeFile(
     join(temporary, 'tsconfig.better-auth.json'),
     JSON.stringify({

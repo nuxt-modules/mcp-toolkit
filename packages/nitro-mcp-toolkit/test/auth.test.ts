@@ -1,21 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import {
-  MODERN_PROTOCOL_VERSION,
-  createMcpHandler,
-  defineMcpAuth,
-  defineMcpTool,
-} from '../src/runtime/index.ts'
+import { createMcpHandler, defineMcpAuth, defineMcpTool } from '../src/runtime/index.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { McpAuthOptions } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 /** A request the handler sees directly, bypassing the SDK client. */
-function request(headers: Record<string, string> = {}): Request {
-  return new Request('http://localhost/mcp', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-  })
-}
+const request = (headers: Record<string, string> = {}) => mcpRequest('ping', {}, { headers })
 
 /** A real SDK client, so the happy path is proven end to end, not just per-response. */
 function withHeader(auth: McpAuthOptions, header?: string, value?: string) {
@@ -28,47 +18,25 @@ function withHeader(auth: McpAuthOptions, header?: string, value?: string) {
 }
 
 describe('auth config', () => {
-  it('throws building a handler with neither tokens nor validate', () => {
-    expect(() => createMcpHandler({ auth: {} })).toThrow(
-      /Auth requires at least one token or validate callback/,
-    )
-  })
-
-  it('throws on an invalid header name', () => {
-    expect(() => createMcpHandler({ auth: { tokens: ['x'], header: 'not a header' } })).toThrow(
-      /Invalid auth header name/,
-    )
-  })
-
-  it('throws when resourceMetadataUrl excludes the bearer scheme', () => {
-    expect(() =>
-      createMcpHandler({
-        auth: {
-          tokens: ['x'],
-          schemes: ['api-key'],
-          resourceMetadataUrl: 'https://example.com/meta',
-        },
-      }),
-    ).toThrow(/requires the bearer scheme/)
-  })
-
-  it('throws on a resourceMetadataUrl that is not absolute', () => {
-    expect(() =>
-      createMcpHandler({ auth: { tokens: ['x'], resourceMetadataUrl: '/meta' } }),
-    ).toThrow(/Invalid auth resourceMetadataUrl/)
-  })
-
-  it('throws on a resourceMetadataUrl that cannot sit in a quoted parameter', () => {
-    expect(() =>
-      createMcpHandler({
-        auth: { tokens: ['x'], resourceMetadataUrl: 'https://example.com/meta"oops' },
-      }),
-    ).toThrow(/Invalid auth resourceMetadataUrl/)
+  it.each([
+    [{}, /Auth requires at least one token or validate callback/],
+    [{ tokens: ['x'], header: 'not a header' }, /Invalid auth header name/],
+    [
+      { tokens: ['x'], schemes: ['api-key'], resourceMetadataUrl: 'https://example.com/meta' },
+      /requires the bearer scheme/,
+    ],
+    [{ tokens: ['x'], resourceMetadataUrl: '/meta' }, /Invalid auth resourceMetadataUrl/],
+    [
+      { tokens: ['x'], resourceMetadataUrl: 'https://example.com/meta"oops' },
+      /Invalid auth resourceMetadataUrl/,
+    ],
+  ] satisfies [McpAuthOptions, RegExp][])('refuses %o', (auth, message) => {
+    expect(() => createMcpHandler({ auth })).toThrow(message)
   })
 })
 
 describe('a bearer/api-key gate', () => {
-  it('refuses a request with no credential', async () => {
+  it('refuses a request with no credential with a JSON-RPC error a client can branch on', async () => {
     const handler = createMcpHandler({ auth: { tokens: ['secret'] } })
     const response = await handler.fetch(request())
 
@@ -76,20 +44,6 @@ describe('a bearer/api-key gate', () => {
     expect(response.headers.get('www-authenticate')).toBe(
       'Bearer realm="mcp", ApiKey realm="mcp", header="x-api-key"',
     )
-  })
-
-  it('refuses a bearer token that is not on the list', async () => {
-    const handler = createMcpHandler({ auth: { tokens: ['secret'] } })
-    const response = await handler.fetch(request({ authorization: 'Bearer wrong' }))
-
-    expect(response.status).toBe(401)
-  })
-
-  it('answers a refusal with a JSON-RPC error a client can branch on', async () => {
-    const handler = createMcpHandler({ auth: { tokens: ['secret'] } })
-    const response = await handler.fetch(request())
-
-    expect(response.status).toBe(401)
     expect(await response.json()).toEqual({
       jsonrpc: '2.0',
       id: null,
@@ -101,10 +55,11 @@ describe('a bearer/api-key gate', () => {
     })
   })
 
-  it('accepts a listed bearer token', async () => {
-    await using client = await withHeader({ tokens: ['secret'] }, 'authorization', 'Bearer secret')
+  it('refuses a bearer token that is not on the list', async () => {
+    const handler = createMcpHandler({ auth: { tokens: ['secret'] } })
+    const response = await handler.fetch(request({ authorization: 'Bearer wrong' }))
 
-    await expect(client.callTool({ name: 'ping' })).resolves.toBeDefined()
+    expect(response.status).toBe(401)
   })
 
   it('accepts a listed api-key by default header', async () => {
@@ -118,12 +73,6 @@ describe('a bearer/api-key gate', () => {
 
     await using client = await withHeader(auth, 'x-mcp-token', 'secret')
     await expect(client.callTool({ name: 'ping' })).resolves.toBeDefined()
-
-    await expect(withHeader(auth, 'x-api-key', 'secret')).rejects.toThrow()
-  })
-
-  it('restricts to the schemes listed', async () => {
-    const auth = { tokens: ['secret'], schemes: ['bearer' as const] }
 
     await expect(withHeader(auth, 'x-api-key', 'secret')).rejects.toThrow()
   })
@@ -159,13 +108,12 @@ describe('a bearer/api-key gate', () => {
     }
   })
 
-  it('advertises only the schemes that are enabled', async () => {
-    const handler = createMcpHandler({
-      auth: { tokens: ['secret'], schemes: ['bearer'] },
-    })
-    const response = await handler.fetch(request())
+  it('accepts and advertises only the schemes listed', async () => {
+    const auth = { tokens: ['secret'], schemes: ['bearer' as const] }
+    const response = await createMcpHandler({ auth }).fetch(request())
 
     expect(response.headers.get('www-authenticate')).toBe('Bearer realm="mcp"')
+    await expect(withHeader(auth, 'x-api-key', 'secret')).rejects.toThrow()
   })
 })
 
@@ -261,32 +209,8 @@ describe.each(['modern', 'legacy'] as const)('runtime auth (%s)', (era) => {
 })
 
 describe('identity from plain auth', () => {
-  const envelope = 'io.modelcontextprotocol/'
   const call = (headers: Record<string, string>, name = 'whoami') =>
-    new Request('https://example.com/mcp', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-        'mcp-method': 'tools/call',
-        'mcp-name': name,
-        ...headers,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name,
-          arguments: {},
-          _meta: {
-            [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-            [`${envelope}clientCapabilities`]: {},
-          },
-        },
-      }),
-    })
+    mcpRequest('tools/call', { name, arguments: {} }, { headers })
 
   const authorized: string[] = []
   const handler = createMcpHandler({

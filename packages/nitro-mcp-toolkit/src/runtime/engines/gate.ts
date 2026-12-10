@@ -1,15 +1,30 @@
 import { configError } from '../errors.ts'
 import type { H3Event } from 'h3'
-import type { McpAuthCredentials, McpEngineAuthOptions } from '../auth.ts'
+import type { McpAuthCredentials, McpAuthOptions, McpEngineAuthOptions } from '../auth.ts'
 import type { McpEngineSpec } from '../engine.ts'
 
 const MAX_TOKEN_LENGTH = 4096
 
-function jsonError(status: number, error: string, headers?: Record<string, string>): Response {
-  return new Response(JSON.stringify({ error }), {
-    status,
-    headers: { ...headers, 'content-type': 'application/json' },
-  })
+/** h3-mcp's own refusal body, `{ error }`. @internal */
+export function jsonError(
+  status: number,
+  error: string,
+  headers?: Record<string, string>,
+): Response {
+  return Response.json({ error }, { status, headers })
+}
+
+/** A `400` with H3's error body, as the toolkit's own request checks answer. @internal */
+export function badRequest(message: string): Response {
+  return Response.json({ statusCode: 400, message }, { status: 400 })
+}
+
+/** The schemes and API key header `auth` reads, with h3-mcp's defaults. @internal */
+export function credentialSources(auth: Pick<McpAuthOptions, 'schemes' | 'header'> | undefined) {
+  return {
+    schemes: new Set(auth?.schemes ?? ['bearer', 'api-key']),
+    header: (auth?.header ?? 'x-api-key').trim().toLowerCase(),
+  }
 }
 
 function normalizeOrigin(origin: string): string | undefined {
@@ -43,12 +58,12 @@ function challengeUrl(url: string): string {
   return normalized
 }
 
-/** @internal */
+/** Whether a presented value `b` equals the secret `a`. @internal */
 export function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let mismatch = 0
-  for (let index = 0; index < a.length; index++)
-    mismatch |= a.charCodeAt(index) ^ b.charCodeAt(index)
+  // Loops over `b` only, so timing reveals neither a shared prefix nor `a`'s length.
+  let mismatch = a.length ^ b.length
+  for (let index = 0; index < b.length; index++)
+    mismatch |= (index < a.length ? a.charCodeAt(index) : 0) ^ b.charCodeAt(index)
   return mismatch === 0
 }
 
@@ -68,8 +83,7 @@ function isValidToken(token: string): boolean {
  * @internal
  */
 export function authChallenge(auth: McpEngineAuthOptions | undefined): string {
-  const schemes = new Set(auth?.schemes ?? ['bearer', 'api-key'])
-  const header = (auth?.header ?? 'x-api-key').trim().toLowerCase()
+  const { schemes, header } = credentialSources(auth)
   const metadataUrl = auth?.resourceMetadataUrl && challengeUrl(auth.resourceMetadataUrl)
   return [
     ...(schemes.has('bearer')
@@ -107,8 +121,7 @@ export function createGate(
   }
 
   const auth = spec.auth && spec.auth.enabled !== false ? spec.auth : undefined
-  const schemes = new Set(auth?.schemes ?? ['bearer', 'api-key'])
-  const header = (auth?.header ?? 'x-api-key').trim().toLowerCase()
+  const { schemes, header } = credentialSources(auth)
   if (!/^[a-z0-9-]+$/.test(header))
     throw configError('mcp.INVALID_AUTH_OPTIONS', `Invalid auth header name: ${auth?.header}`)
   const metadataUrl = auth?.resourceMetadataUrl && challengeUrl(auth.resourceMetadataUrl)

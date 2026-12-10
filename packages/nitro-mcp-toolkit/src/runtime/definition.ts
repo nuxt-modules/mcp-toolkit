@@ -188,12 +188,7 @@ export const buildDefinition: unique symbol = Symbol.for('nitro-mcp-toolkit.buil
  */
 export const definitionSchemas: unique symbol = Symbol.for('nitro-mcp-toolkit.schemas')
 
-/** @internal */
-export type McpDefinitionBuild = (
-  identity: McpIdentity,
-  into: McpCatalog,
-  notify: McpNotifier,
-) => void
+type McpDefinitionBuild = (identity: McpIdentity, into: McpCatalog, notify: McpNotifier) => void
 
 /**
  * Where a definition was found, for definitions the module discovered on disk.

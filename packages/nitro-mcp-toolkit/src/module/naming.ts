@@ -1,4 +1,7 @@
-const EXTENSION_RE = /\.(?:ts|js|mts|mjs)$/
+const EXTENSIONS = ['ts', 'js', 'mts', 'mjs']
+/** The module files the conventions pick up, as a glob and as a test. */
+export const MODULE_GLOB = `{${EXTENSIONS.join(',')}}`
+export const MODULE_FILE_RE = new RegExp(`\\.(?:${EXTENSIONS.join('|')})$`)
 
 function kebabCase(value: string): string {
   return value
@@ -19,7 +22,7 @@ function titleCase(value: string): string {
  * `list-documentation` and `List Documentation`.
  */
 export function identityFromFilename(filename: string): { name: string; title: string } {
-  const stem = filename.replace(EXTENSION_RE, '')
+  const stem = filename.replace(MODULE_FILE_RE, '')
 
   return { name: kebabCase(stem), title: titleCase(stem) }
 }

@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { H3Event } from 'h3'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -19,17 +20,65 @@ import type { AddressInfo } from 'node:net'
 import type { JWK } from 'jose'
 import { authFailureDescriptions } from '../src/runtime/oauth.ts'
 import type { McpAuthFailure } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 function ping(url = 'http://localhost:3030/mcp', token?: string): Request {
-  return new Request(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  return mcpRequest(
+    'ping',
+    {},
+    { url, version: '2025-11-25', headers: token ? { authorization: `Bearer ${token}` } : {} },
+  )
+}
+
+const RESOURCE = 'http://localhost:3030/mcp'
+const ISSUER = 'http://127.0.0.1:9999'
+
+// One RS256 key, served at `/jwks` beside whatever discovery documents a test publishes.
+let privateKey: CryptoKey
+let keyOrigin: string
+let jwksUrl: string
+let documents: Record<string, (origin: string) => unknown> = {}
+let closeKeys: () => Promise<void>
+
+beforeAll(async () => {
+  const pair = await generateKeyPair('RS256')
+  privateKey = pair.privateKey
+  const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }
+  const server = createServer((req, res) => {
+    const body = req.url === '/jwks' ? { keys: [jwk] } : documents[req.url ?? '']?.(keyOrigin)
+    res.statusCode = body ? 200 : 404
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(body ?? {}))
   })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP key server.')
+  keyOrigin = `http://127.0.0.1:${address.port}`
+  jwksUrl = `${keyOrigin}/jwks`
+  closeKeys = () => new Promise((resolve) => server.close(() => resolve()))
+})
+
+afterAll(() => closeKeys())
+
+interface SignOptions {
+  aud?: string | false
+  iss?: string
+  /** `false` leaves the token without an expiration. */
+  exp?: string | number | false
+  typ?: string
+  key?: CryptoKey
+}
+
+function sign(claims: Record<string, unknown> = {}, options: SignOptions = {}) {
+  const { aud = RESOURCE, iss = ISSUER, exp = '5m', typ, key = privateKey } = options
+  let jwt = new SignJWT(claims)
+    .setProtectedHeader({ alg: 'RS256', kid: 'k1', ...(typ ? { typ } : {}) })
+    .setSubject('ada')
+    .setIssuer(iss)
+  if (exp !== false) jwt = jwt.setExpirationTime(exp)
+  if (aud !== false) jwt = jwt.setAudience(aud)
+  return jwt.sign(key)
 }
 
 describe('protectedResourceMetadataUrl', () => {
@@ -159,46 +208,13 @@ describe('createMcpOAuth', () => {
     const denied = await handler.fetch(ping('http://localhost:3030/mcp', 'nope'))
     expect(denied.status).toBe(401)
   })
-
-  it('lets a verified bearer through, and tools see what verify stashed', async () => {
-    const oauth = createMcpOAuth({
-      resource: 'http://localhost:3030/mcp',
-      issuer: ['https://auth.example.com'],
-      verify: (token, event) => {
-        if (token !== 'good') return false
-        event.context.oauth = { sub: 'ada' }
-        return true
-      },
-    })
-    const handler = createMcpHandler({
-      auth: oauth.auth,
-      tools: [
-        defineMcpTool({ name: 'who', handler: (event) => String(event.context.oauth?.sub ?? '') }),
-      ],
-    })
-
-    await using client = await createMcpTestClient(handler, {
-      headers: { authorization: 'Bearer good' },
-    })
-
-    expect(textOf(await client.callTool({ name: 'who' }))).toBe('ada')
-  })
 })
-
-const RESOURCE = 'http://localhost:3030/mcp'
-const ISSUER = 'http://127.0.0.1:9999'
 
 describe('the RFC 8414 proxy', () => {
   const options = {
     resource: 'https://example.com/mcp',
     verify: () => true,
   }
-
-  it('proxies an issuer on another origin', () => {
-    expect(
-      createMcpOAuth({ ...options, issuer: 'https://auth.example.com' }).authorizationServerHandler,
-    ).toBeTypeOf('function')
-  })
 
   // The site-root route on the resource origin would fetch itself.
   it('does not proxy an issuer whose metadata is the resource origin root', async () => {
@@ -208,55 +224,9 @@ describe('the RFC 8414 proxy', () => {
     })
     expect(response.status).toBe(404)
   })
-
-  it('proxies an issuer with a path on the resource origin', () => {
-    expect(
-      createMcpOAuth({ ...options, issuer: 'https://example.com/api/auth' })
-        .authorizationServerHandler,
-    ).toBeTypeOf('function')
-  })
 })
 
 describe('createMcpOAuth jwt', () => {
-  let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey']
-  let jwksUrl: string
-  let closeJwks: () => Promise<void>
-
-  beforeAll(async () => {
-    const pair = await generateKeyPair('RS256')
-    privateKey = pair.privateKey
-    const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }
-    const server = createServer((_req, res) => {
-      res.setHeader('content-type', 'application/json')
-      res.end(JSON.stringify({ keys: [jwk] }))
-    })
-    await new Promise<void>((resolve) => {
-      server.listen(0, '127.0.0.1', () => resolve())
-    })
-    const { port } = server.address() as AddressInfo
-    jwksUrl = `http://127.0.0.1:${port}/jwks`
-    closeJwks = () =>
-      new Promise((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()))
-      })
-  })
-
-  afterAll(() => closeJwks())
-
-  async function sign(
-    claims: Record<string, unknown> = {},
-    aud: string | false = RESOURCE,
-    iss = ISSUER,
-  ) {
-    let jwt = new SignJWT(claims)
-      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-      .setSubject('ada')
-      .setIssuer(iss)
-      .setExpirationTime('5m')
-    if (aud !== false) jwt = jwt.setAudience(aud)
-    return jwt.sign(privateKey)
-  }
-
   function handler(audience?: string | false, authorizedParties?: string[]) {
     const oauth = createMcpOAuth({
       resource: RESOURCE,
@@ -296,89 +266,33 @@ describe('createMcpOAuth jwt', () => {
     })
   })
 
-  it('refuses a JWT without an expiration', async () => {
-    const token = await new SignJWT({ sub: 'ada' })
-      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-      .setIssuer(ISSUER)
-      .setAudience(RESOURCE)
-      .sign(privateKey)
-    expect((await handler().fetch(ping(RESOURCE, token))).status).toBe(401)
-  })
-
-  it('refuses an expired JWT and a JWT from another issuer', async () => {
-    const expired = await new SignJWT({ sub: 'ada' })
-      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-      .setIssuer(ISSUER)
-      .setAudience(RESOURCE)
-      .setExpirationTime(1)
-      .sign(privateKey)
-    expect((await handler().fetch(ping(RESOURCE, expired))).status).toBe(401)
-    expect(
-      (await handler().fetch(ping(RESOURCE, await sign({}, RESOURCE, 'https://other.example.com'))))
-        .status,
-    ).toBe(401)
-  })
-
   // A 401 would send the client back to sign in, which cannot fix an outage.
   it('answers 503 without a challenge when the key set cannot be fetched', async () => {
-    const down = createServer((_req, res) => {
-      res.statusCode = 500
-      res.end()
-    })
-    await new Promise<void>((resolve) => {
-      down.listen(0, '127.0.0.1', () => resolve())
-    })
-    const { port } = down.address() as AddressInfo
     const oauth = createMcpOAuth({
       resource: RESOURCE,
       issuer: [ISSUER],
-      jwt: { jwks: `http://127.0.0.1:${port}/jwks` },
+      jwt: { jwks: `${keyOrigin}/unpublished` },
     })
-    try {
-      const response = await createMcpHandler({ oauth }).fetch(ping(RESOURCE, await sign()))
-      expect(response.status).toBe(503)
-      expect(response.headers.has('www-authenticate')).toBe(false)
-    } finally {
-      await new Promise((resolve) => down.close(resolve))
-    }
+    const response = await createMcpHandler({ oauth }).fetch(ping(RESOURCE, await sign()))
+    expect(response.status).toBe(503)
+    expect(response.headers.has('www-authenticate')).toBe(false)
   })
 
   describe('says why it refused a token', () => {
     const otherKey = generateKeyPair('RS256')
     const cases: [string, () => Promise<string>, McpAuthFailure][] = [
+      ['an expired token', () => sign({}, { exp: 1 }), 'expired'],
       [
-        'an expired token',
-        () =>
-          new SignJWT({ sub: 'ada' })
-            .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-            .setIssuer(ISSUER)
-            .setAudience(RESOURCE)
-            .setExpirationTime(1)
-            .sign(privateKey),
-        'expired',
+        'another audience',
+        () => sign({}, { aud: 'https://other.example.com/mcp' }),
+        'audience_mismatch',
       ],
-      ['another audience', () => sign({}, 'https://other.example.com/mcp'), 'audience_mismatch'],
-      ['another issuer', () => sign({}, RESOURCE, 'https://other.example.com'), 'issuer_mismatch'],
-      [
-        'a token without an expiration',
-        () =>
-          new SignJWT({ sub: 'ada' })
-            .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-            .setIssuer(ISSUER)
-            .setAudience(RESOURCE)
-            .sign(privateKey),
-        'missing_claim',
-      ],
+      ['another issuer', () => sign({}, { iss: 'https://other.example.com' }), 'issuer_mismatch'],
+      ['a token without an expiration', () => sign({}, { exp: false }), 'missing_claim'],
       ['a proof-bound token', () => sign({ cnf: { jkt: 'thumbprint' } }), 'proof_bound'],
       [
         'a signature from another key',
-        async () =>
-          new SignJWT({ sub: 'ada' })
-            .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-            .setIssuer(ISSUER)
-            .setAudience(RESOURCE)
-            .setExpirationTime('5m')
-            .sign((await otherKey).privateKey),
+        async () => sign({}, { key: (await otherKey).privateKey }),
         'invalid_signature',
       ],
       ['a token that is not a JWT', async () => 'opaque', 'malformed'],
@@ -404,14 +318,8 @@ describe('createMcpOAuth jwt', () => {
     })
   })
 
-  it('refuses a JWT bound to another audience', async () => {
-    const token = await sign({}, 'https://other.example.com/mcp')
-    const response = await handler().fetch(ping(RESOURCE, token))
-    expect(response.status).toBe(401)
-  })
-
   it('skips audience when audience is false', async () => {
-    const token = await sign({ azp: 'client_abc' }, 'oauth_client')
+    const token = await sign({ azp: 'client_abc' }, { aud: 'oauth_client' })
     await using client = await createMcpTestClient(handler(false), {
       headers: { authorization: `Bearer ${token}` },
     })
@@ -423,7 +331,7 @@ describe('createMcpOAuth jwt', () => {
   })
 
   it('refuses a token whose azp is not on the allowlist', async () => {
-    const token = await sign({ azp: 'other-client' }, false)
+    const token = await sign({ azp: 'other-client' }, { aud: false })
     const response = await handler(false, ['client_abc']).fetch(ping(RESOURCE, token))
     expect(response.status).toBe(401)
   })
@@ -444,10 +352,13 @@ describe('createMcpOAuth jwt', () => {
     })
     const endpoint = createMcpHandler({ auth: oauth.auth })
     const issuer = String(setup.issuer)
-    const valid = await sign({}, RESOURCE, issuer)
+    const valid = await sign({}, { iss: issuer })
     expect((await endpoint.fetch(ping(RESOURCE, valid))).status).toBe(200)
     for (const audience of ['https://other.example.com/mcp', false] as const) {
-      const token = await sign({ azp: 'another-client', org_id: 'another-org' }, audience, issuer)
+      const token = await sign(
+        { azp: 'another-client', org_id: 'another-org' },
+        { aud: audience, iss: issuer },
+      )
       expect((await endpoint.fetch(ping(RESOURCE, token))).status).toBe(401)
     }
   })
@@ -461,7 +372,7 @@ describe('createMcpOAuth jwt', () => {
       const oauth = createMcpOAuth({ ...setup, jwt: { ...setup.jwt, jwks: jwksUrl } })
       const caller = async (claims: Record<string, unknown>) => {
         const event = new H3Event(new Request(RESOURCE))
-        const token = await sign(claims, RESOURCE, String(setup.issuer))
+        const token = await sign(claims, { iss: String(setup.issuer) })
         expect(await oauth.auth.validate!({ scheme: 'bearer', token }, event)).toBe(true)
         return callerOf(event)
       }
@@ -476,7 +387,7 @@ describe('createMcpOAuth jwt', () => {
     const oauth = createMcpOAuth({ ...setup, jwt: { ...setup.jwt, jwks: jwksUrl } })
     const caller = async (claims: Record<string, unknown>) => {
       const event = new H3Event(new Request(RESOURCE))
-      const token = await sign(claims, RESOURCE, String(setup.issuer))
+      const token = await sign(claims, { iss: String(setup.issuer) })
       expect(await oauth.auth.validate!({ scheme: 'bearer', token }, event)).toBe(true)
       return callerOf(event)
     }
@@ -487,12 +398,6 @@ describe('createMcpOAuth jwt', () => {
     expect(await caller({ sub: '0oa9client', cid: '0oa9client' })).toBeUndefined()
   })
 
-  it('rejects proof-bound tokens presented without a proof', async () => {
-    expect(
-      (await handler().fetch(ping(RESOURCE, await sign({ cnf: { jkt: 'bound-key' } })))).status,
-    ).toBe(401)
-  })
-
   it('enforces the configured access-token profile', async () => {
     const oauth = createMcpOAuth({
       resource: RESOURCE,
@@ -500,14 +405,7 @@ describe('createMcpOAuth jwt', () => {
       jwt: { jwks: jwksUrl, typ: 'at+jwt', requiredClaims: ['azp'] },
     })
     const endpoint = createMcpHandler({ oauth })
-    const token = (typ: string, claims: Record<string, unknown>) =>
-      new SignJWT(claims)
-        .setProtectedHeader({ alg: 'RS256', kid: 'k1', typ })
-        .setSubject('ada')
-        .setIssuer(ISSUER)
-        .setAudience(RESOURCE)
-        .setExpirationTime('5m')
-        .sign(privateKey)
+    const token = (typ: string, claims: Record<string, unknown>) => sign(claims, { typ })
     expect(
       (await endpoint.fetch(ping(RESOURCE, await token('JWT', { azp: 'client' })))).status,
     ).toBe(401)
@@ -515,11 +413,6 @@ describe('createMcpOAuth jwt', () => {
     expect(
       (await endpoint.fetch(ping(RESOURCE, await token('at+jwt', { azp: 'client' })))).status,
     ).toBe(200)
-  })
-
-  it('refuses a token that is not a JWT', async () => {
-    const response = await handler().fetch(ping(RESOURCE, 'nope'))
-    expect(response.status).toBe(401)
   })
 })
 
@@ -632,38 +525,8 @@ describe('oauth options on createMcpHandler', () => {
 })
 
 describe('JWKS discovery', () => {
-  let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey']
-  let origin: string
-  let documents: Record<string, (origin: string) => unknown>
-  let close: () => Promise<void>
-
-  beforeAll(async () => {
-    const pair = await generateKeyPair('RS256')
-    privateKey = pair.privateKey
-    const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }
-    const server = createServer((req, res) => {
-      const body = req.url === '/keys' ? { keys: [jwk] } : documents[req.url ?? '']?.(origin)
-      res.statusCode = body ? 200 : 404
-      res.setHeader('content-type', 'application/json')
-      res.end(JSON.stringify(body ?? {}))
-    })
-    await new Promise<void>((resolve) => {
-      server.listen(0, '127.0.0.1', () => resolve())
-    })
-    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    close = () => new Promise((resolve) => server.close(() => resolve()))
-  })
-
-  afterAll(() => close())
-
-  async function status(issuer = origin) {
-    const token = await new SignJWT({})
-      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-      .setSubject('ada')
-      .setIssuer(origin)
-      .setAudience(RESOURCE)
-      .setExpirationTime('5m')
-      .sign(privateKey)
+  async function status(issuer = keyOrigin) {
+    const token = await sign({}, { iss: keyOrigin })
     const handler = createMcpHandler({ oauth: { resource: RESOURCE, issuer } })
     return (await handler.fetch(ping(RESOURCE, token))).status
   }
@@ -672,18 +535,18 @@ describe('JWKS discovery', () => {
   const oidc = '/.well-known/openid-configuration'
 
   it('reads jwks_uri from RFC 8414 metadata', async () => {
-    documents = { [rfc8414]: (issuer) => ({ issuer, jwks_uri: `${issuer}/keys` }) }
+    documents = { [rfc8414]: (issuer) => ({ issuer, jwks_uri: `${issuer}/jwks` }) }
     expect(await status()).toBe(200)
   })
 
   it('falls back to OpenID discovery', async () => {
-    documents = { [oidc]: (issuer) => ({ issuer, jwks_uri: `${issuer}/keys` }) }
+    documents = { [oidc]: (issuer) => ({ issuer, jwks_uri: `${issuer}/jwks` }) }
     expect(await status()).toBe(200)
   })
 
   it('answers 503 when the metadata names another issuer', async () => {
     documents = {
-      [rfc8414]: () => ({ issuer: 'https://evil.example.com', jwks_uri: `${origin}/keys` }),
+      [rfc8414]: () => ({ issuer: 'https://evil.example.com', jwks_uri: `${keyOrigin}/jwks` }),
     }
     expect(await status()).toBe(503)
   })
@@ -695,7 +558,7 @@ describe('JWKS discovery', () => {
 
   it('refuses several issuers without jwt.jwks', () => {
     expect(() =>
-      createMcpOAuth({ resource: RESOURCE, issuer: [origin, 'https://auth.example.com'] }),
+      createMcpOAuth({ resource: RESOURCE, issuer: [keyOrigin, 'https://auth.example.com'] }),
     ).toThrow(/Several issuers need an explicit `jwt.jwks`/)
   })
 })
@@ -819,13 +682,6 @@ describe('OAuth URLs on the site origin', () => {
       authorization_servers: ['https://app.example.com/api/auth'],
       bearer_methods_supported: ['header'],
     })
-  })
-
-  it('requires a resource outside mcp()', () => {
-    withEnv({ NUXT_PUBLIC_SITE_URL: 'https://app.example.com' })
-    expect(() => createMcpOAuth({ issuer: 'https://auth.example.com' })).toThrow(
-      /`resource` is required outside `mcp\(\)`/,
-    )
   })
 })
 

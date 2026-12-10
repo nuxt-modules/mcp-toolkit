@@ -140,20 +140,26 @@ export function defineMcpResource(
         cache,
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
       }
+      const readWith = async (
+        url: URL,
+        event: H3Event,
+        run: (event: McpEvent) => Awaitable<McpResourceReturn>,
+      ) => {
+        requireAccess(event)
+        try {
+          return toReadResult(url, await run(attachNotify(event, notify)))
+        } catch (error) {
+          throw asRequestError(error, { uri: url.href }, notFoundCode(event))
+        }
+      }
 
       if (isStaticUri) {
         const { uri: staticUri, handler } = definition
         into.resources.push({
           ...advertised,
           uri: staticUri,
-          read: async (url: URL, event: H3Event) => {
-            requireAccess(event)
-            try {
-              return toReadResult(url, await handler(url, attachNotify(event, notify)))
-            } catch (error) {
-              throw asRequestError(error, { uri: url.href }, notFoundCode(event))
-            }
-          },
+          read: (url: URL, event: H3Event) =>
+            readWith(url, event, (mcpEvent) => handler(url, mcpEvent)),
         })
         return
       }
@@ -176,14 +182,8 @@ export function defineMcpResource(
             requireAccess(event)
             return complete(context, event)
           }),
-        read: async (url: URL, variables: Record<string, string>, event: H3Event) => {
-          requireAccess(event)
-          try {
-            return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
-          } catch (error) {
-            throw asRequestError(error, { uri: url.href }, notFoundCode(event))
-          }
-        },
+        read: (url: URL, variables: Record<string, string>, event: H3Event) =>
+          readWith(url, event, (mcpEvent) => handler(url, variables, mcpEvent)),
       })
     },
   }

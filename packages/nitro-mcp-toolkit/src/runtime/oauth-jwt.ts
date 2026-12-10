@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose'
-import { assertAbsoluteHttpUrl, authorizationServerMetadataUrl } from './oauth-url.ts'
-import { OAuthUnavailable, normalizeIssuer, refuse, stashClaims } from './oauth.ts'
+import { assertAbsoluteHttpUrl, issuerMetadataUrls, normalizeUrl } from './oauth-url.ts'
+import { OAuthUnavailable, refuse, stashClaims } from './oauth.ts'
 import type { H3Event } from 'h3/generic'
 import type { JWTVerifyGetKey } from 'jose'
 import type { McpAuthFailure, McpOAuthJwtOptions } from './oauth.ts'
@@ -32,16 +32,13 @@ async function fetchMetadata(url: URL): Promise<object | undefined> {
   return typeof body === 'object' && body !== null ? body : undefined
 }
 
-// RFC 8414 first, then OpenID discovery; the document must name the configured issuer.
+// The document must name the configured issuer.
 async function discoverKeySet(issuer: string): Promise<JWTVerifyGetKey> {
-  for (const url of [
-    authorizationServerMetadataUrl(issuer),
-    new URL(`${issuer}/.well-known/openid-configuration`),
-  ]) {
+  for (const url of issuerMetadataUrls(issuer)) {
     const metadata = await fetchMetadata(url)
     if (!metadata) continue
     const named = 'issuer' in metadata ? metadata.issuer : undefined
-    if (typeof named !== 'string' || normalizeIssuer(named, 'issuer') !== issuer)
+    if (typeof named !== 'string' || normalizeUrl(named, 'issuer') !== issuer)
       throw new OAuthUnavailable(
         new Error(`${url.href} names issuer ${String(named)}, expected ${issuer}.`),
       )
