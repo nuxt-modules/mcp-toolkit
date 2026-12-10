@@ -56,6 +56,21 @@ export interface AccountsOptions {
   /** The user signed in to the app on this request, read from its own session, or nothing. */
   user: (event: H3Event) => McpAccount | null | undefined | Promise<McpAccount | null | undefined>
   /**
+   * The identity an app client acts as, or nothing to refuse it. Turns on the
+   * `client_credentials` grant, which Vercel Connect uses for app tokens. Only
+   * clients whose metadata document declares `private_key_jwt` and the
+   * `client_credentials` grant reach it, after their signature is checked.
+   * `authorize` then applies to the identity as to a user's. No refresh token
+   * is issued; the client asks again.
+   *
+   * @example
+   * app: ({ clientId }) => clientId === TRUSTED ? { sub: 'app:connect' } : null
+   */
+  app?: (
+    client: { clientId: string; clientName: string },
+    event: H3Event,
+  ) => McpAccount | null | undefined | Promise<McpAccount | null | undefined>
+  /**
    * The app's own consent page, as a path on this site. It receives
    * `?request=<id>`, reads the request from `<route>/oauth/consent?request=<id>`
    * as an `McpConsentRequest`, and posts its `form` back. Without it, the
@@ -115,6 +130,8 @@ interface Client {
   metadataDocument: boolean
   /** Keys a `private_key_jwt` client signs its token requests with; absent for public clients. */
   keys?: JWTVerifyGetKey
+  /** A signing client that declared the `client_credentials` grant, so it may ask for app tokens. */
+  appClient?: true
 }
 
 interface AuthorizationRequest {
@@ -529,6 +546,11 @@ function endpointServer(
   const { seal, open } = createSealer(secret, issuer)
   const metadataDocuments = new Map<string, { client: Client; expires: number }>()
   const send = options.fetch ?? fetch
+  const grantTypes = [
+    'authorization_code',
+    'refresh_token',
+    ...(options.app ? ['client_credentials'] : []),
+  ]
 
   async function fetchMetadataDocument(url: URL): Promise<Client | undefined> {
     const cached = metadataDocuments.get(url.href)
@@ -588,6 +610,9 @@ function endpointServer(
       redirectUris,
       metadataDocument: true,
       ...(verifyKeys ? { keys: verifyKeys } : {}),
+      ...(verifyKeys && stringList(document.grant_types)?.includes('client_credentials')
+        ? { appClient: true as const }
+        : {}),
     }
     if (metadataDocuments.size >= CIMD_CACHE_SIZE) {
       metadataDocuments.delete(metadataDocuments.keys().next().value!)
@@ -923,7 +948,8 @@ function endpointServer(
     return response
   }
 
-  async function issue(grant: Grant): Promise<Response> {
+  // A client_credentials token comes without a refresh token (RFC 6749 §4.4.3).
+  async function issue(grant: Grant, refresh = true): Promise<Response> {
     const ttl = ACCESS_TTL
     const access: JWTPayload = {
       sub: grant.account.sub,
@@ -935,7 +961,11 @@ function endpointServer(
       access_token: await seal('access', access, ttl, resource),
       token_type: 'Bearer',
       expires_in: ttl,
-      refresh_token: await seal('refresh', { grant }, Math.max(1, grant.expires_at - now())),
+      ...(refresh
+        ? {
+            refresh_token: await seal('refresh', { grant }, Math.max(1, grant.expires_at - now())),
+          }
+        : {}),
       ...(grant.scope.length ? { scope: grant.scope.join(' ') } : {}),
     })
   }
@@ -1005,7 +1035,36 @@ function endpointServer(
       return issue({ ...refresh.grant, expires_at: now() + GRANT_TTL })
     }
 
-    return oauthError('unsupported_grant_type', 'Use `authorization_code` or `refresh_token`.')
+    if (grantType === 'client_credentials' && options.app) {
+      // Only a signing client gets here with `keys`, and its assertion was checked above.
+      if (!client?.appClient)
+        return oauthError(
+          'unauthorized_client',
+          'Only a client whose metadata document declares `private_key_jwt` and `client_credentials` may ask for an app token.',
+        )
+      const account = await options.app(
+        { clientId: client.clientId, clientName: client.clientName },
+        event,
+      )
+      if (account && (typeof account.sub !== 'string' || account.sub === '')) {
+        throw configError(
+          'mcp.INVALID_ACCOUNTS_CONFIG',
+          '`accounts.app` must return an account with a non-empty `sub`.',
+        )
+      }
+      const scope =
+        account && (await allowedScopes(account, grantedScopes(form.get('scope')), event))
+      if (!account || !scope) return oauthError('unauthorized_client', NOT_ALLOWED)
+      return issue(
+        { account, client_id: client.clientId, scope, expires_at: now() + ACCESS_TTL },
+        false,
+      )
+    }
+
+    return oauthError(
+      'unsupported_grant_type',
+      `Use ${grantTypes.map((grant) => `\`${grant}\``).join(', ')}.`,
+    )
   }
 
   async function register(event: H3Event): Promise<Response> {
@@ -1071,7 +1130,7 @@ function endpointServer(
     token_endpoint: `${issuer}/oauth/token`,
     registration_endpoint: `${issuer}/oauth/register`,
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
+    grant_types_supported: grantTypes,
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
     token_endpoint_auth_signing_alg_values_supported: ASSERTION_ALGORITHMS,
