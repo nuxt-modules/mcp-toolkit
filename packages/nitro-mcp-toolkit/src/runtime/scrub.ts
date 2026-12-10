@@ -1,5 +1,15 @@
-const CREDENTIAL_KEY =
-  /\b((?:authorization|set-cookie|cookie|x-api-key|password|passwd|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)"?\s*[:=]\s*"?)(?:Bearer\s+)?[^\s",;&]+/gi
+const CREDENTIAL_NAME =
+  '(?:authorization|set-cookie|cookie|x-api-key|password|passwd|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)'
+const CREDENTIAL_VALUE = '(?:Bearer\\s+)?[^\\s",;&]+'
+const CREDENTIAL_KEY = new RegExp(
+  `\\b(${CREDENTIAL_NAME}"?\\s*[:=]\\s*"?)${CREDENTIAL_VALUE}`,
+  'gi',
+)
+// Runs after CREDENTIAL_KEY, so "cookie is token=\"…\"" has its assignment redacted first.
+const CREDENTIAL_PROSE = new RegExp(
+  `\\b(${CREDENTIAL_NAME}\\s+(?:is|was|are|equals|set to)\\s+"?)${CREDENTIAL_VALUE}`,
+  'gi',
+)
 
 // Name segments that mark a URL query or fragment value as a credential.
 const CREDENTIAL_PARAMS = new Set([
@@ -47,6 +57,7 @@ const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)]
     '[REDACTED_KEY]',
   ],
   [CREDENTIAL_KEY, '$1[REDACTED]'],
+  [CREDENTIAL_PROSE, '$1[REDACTED]'],
   [/(\b[a-z][\w+.-]*:\/\/)[^\s/?#@:]+:[^\s/?#@]+@/gi, '$1[REDACTED]@'],
   [
     /([?&#;])([^\s=&#;?]+)=([^\s&#;]*)/g,
