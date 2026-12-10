@@ -6,6 +6,7 @@ import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace-base'
+import { HTTPError } from 'h3'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createMcpHandler, defineMcpResource, defineMcpTool } from '../src/runtime/index.ts'
@@ -105,11 +106,48 @@ describe.each(['modern', 'legacy'] as const)('built-in tracing, %s era', (era) =
             name: 'soft',
             handler: () => ({ content: [{ type: 'text', text: 'no' }], isError: true }),
           }),
+          defineMcpTool({
+            name: 'lookup',
+            handler: () => {
+              throw new HTTPError({ status: 404, message: 'Page not found: /docs/nope' })
+            },
+          }),
+          defineMcpTool({
+            name: 'busy',
+            handler: () => {
+              throw new HTTPError({ status: 429, message: 'Slow down' })
+            },
+          }),
+          defineMcpTool({
+            name: 'down',
+            handler: () => {
+              throw new HTTPError({ status: 503, message: 'Upstream is down' })
+            },
+          }),
         ],
       },
       { era },
     )
 
+    await client.callTool({ name: 'boom' })
+    await client.callTool({ name: 'soft' })
+    await client.callTool({ name: 'lookup' })
+    await client.callTool({ name: 'busy' })
+    await client.callTool({ name: 'down' })
+
+    // A 4xx the tool threw is the caller's mistake, typed by its status.
+    const lookup = await span('tools/call lookup')
+    expect(lookup.status.code).toBe(SpanStatusCode.UNSET)
+    expect(lookup.attributes).toMatchObject({
+      'vercel.rpc.outcome': 'request_error',
+      'error.type': 'not_found',
+    })
+    expect((await span('tools/call busy')).attributes['error.type']).toBe('rate_limited')
+    const down = await span('tools/call down')
+    expect(down.status.code).toBe(SpanStatusCode.ERROR)
+    expect(down.attributes['vercel.rpc.outcome']).toBe('execution_failure')
+
+    exporter.reset()
     await client.callTool({ name: 'boom' })
     await client.callTool({ name: 'soft' })
     await client.callTool({ name: 'missing' }).catch(() => undefined)
@@ -150,6 +188,23 @@ describe.each(['modern', 'legacy'] as const)('built-in tracing, %s era', (era) =
     expect(refused.every((span) => span.status.code === SpanStatusCode.UNSET)).toBe(true)
     expect(refused[0]?.name).toBe('tools/call')
     expect(refused[0]?.attributes).not.toHaveProperty('gen_ai.tool.name')
+    expect(refused[1]?.name).toBe('tools/call add')
+  })
+
+  it('names a served tool whose call was answered with a JSON-RPC error', async () => {
+    // Scopes on an endpoint with no OAuth refuse every call with -32003.
+    await using client = await serve(
+      { tools: [defineMcpTool({ name: 'drafts', scopes: ['drafts:read'], handler: () => 'x' })] },
+      { era },
+    )
+    await client.callTool({ name: 'drafts' }).catch(() => undefined)
+
+    const call = await span('tools/call drafts')
+    expect(call.attributes).toMatchObject({
+      'gen_ai.tool.name': 'drafts',
+      'vercel.rpc.outcome': 'request_error',
+      'error.type': 'forbidden',
+    })
   })
 })
 
@@ -234,8 +289,39 @@ describe('built-in tracing', () => {
     ['nodejs-agent/1.0', undefined, 'other'],
     ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', undefined, 'other'],
     [null, undefined, 'other'],
+    ['github/cli', undefined, 'vscode'],
   ])('names user agent %s with client ID %s as %s', (userAgent, clientId, name) => {
     expect(mcpClientName(userAgent, clientId)).toBe(name)
+  })
+
+  it('names the client from clientInfo when the user agent only names a runtime', async () => {
+    expect(mcpClientName('node', undefined, 'claude-code')).toBe('claude-code')
+    expect(mcpClientName('Cursor/1.4', undefined, 'claude-code')).toBe('cursor')
+    expect(mcpClientName('undici', undefined, 'WeKnora')).toBe('node')
+
+    const handler = createMcpHandler({ name: 'traced', tools: [add] })
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'user-agent': 'node',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'openai-mcp (Codex)', version: '1.0.0' },
+          },
+        }),
+      }),
+    )
+    await response.text()
+    expect((await span('initialize')).attributes['vercel.rpc.client.name']).toBe('codex')
   })
 
   it('marks authenticated calls and records no span for a request refused at the door', async () => {

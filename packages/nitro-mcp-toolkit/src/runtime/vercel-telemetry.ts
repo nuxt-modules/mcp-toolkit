@@ -44,6 +44,23 @@ function serviceName(): string {
 }
 
 /**
+ * When Vercel ends the current invocation, from its configured `maxDuration`,
+ * as `@vercel/functions`' `getDeadline()` reads it. `undefined` elsewhere.
+ *
+ * @internal
+ */
+export function vercelDeadline(): number | undefined {
+  const requestContext: { get?(): { deadline?: unknown } | undefined } | undefined = Reflect.get(
+    globalThis,
+    REQUEST_CONTEXT,
+  )
+  const deadline = requestContext?.get?.()?.deadline
+  if (typeof deadline !== 'number' && typeof deadline !== 'string') return undefined
+  const time = new Date(deadline).getTime()
+  return Number.isNaN(time) ? undefined : time
+}
+
+/**
  * A tracer that hands MCP spans straight to Vercel's request telemetry, as
  * OTLP JSON, when the app registered no tracer provider. Spans join Vercel's
  * root span, or else the request's `traceparent`, as `@vercel/otel`'s

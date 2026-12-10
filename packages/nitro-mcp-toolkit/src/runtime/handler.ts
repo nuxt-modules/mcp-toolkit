@@ -617,7 +617,15 @@ export function serveWithEngine<Plugins>(
   const tracing =
     tracingOptions === false
       ? undefined
-      : createTracing(tracingOptions ?? {}, Boolean(configured && configured.enabled !== false))
+      : createTracing(
+          tracingOptions ?? {},
+          Boolean(configured && configured.enabled !== false),
+          // Read per span, once the catalog below is built.
+          (method, target) =>
+            method === 'tools/call'
+              ? toolNames.has(target)
+              : catalog.prompts.some((prompt) => prompt.name === target),
+        )
   const observers = tracing ? [...configuredObservers, tracing.observer] : configuredObservers
 
   if (oauth !== undefined && configuredAuth !== undefined)
