@@ -4,11 +4,12 @@ import {
   MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   createMcpOAuth,
+  defineMcpObserver,
   defineMcpServer,
   defineMcpTool,
   mcpRefusal,
 } from '../src/runtime/index.ts'
-import type { McpRefusal } from '../src/runtime/index.ts'
+import type { McpCaller, McpRefusal } from '../src/runtime/index.ts'
 import { onSdk } from './helpers/engine.ts'
 
 const resource = 'https://example.com/mcp'
@@ -420,5 +421,82 @@ describe('API keys beside OAuth', () => {
       createMcpOAuth({ ...provider, apiKeys: { bearerPrefix: '', verify: () => null } }),
     ).toThrow(/bearerPrefix/)
     expect(() => mcpRefusal({ status: 500, code: 'x', message: 'x' })).toThrow(/4xx/)
+  })
+})
+
+describe('caller attribution', () => {
+  const envelope = 'io.modelcontextprotocol/'
+  const call = (token: string) =>
+    new Request(resource, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+        'mcp-method': 'tools/call',
+        'mcp-name': 'whoami',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'whoami',
+          arguments: {},
+          _meta: {
+            [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
+            [`${envelope}clientCapabilities`]: {},
+          },
+        },
+      }),
+    })
+
+  function serve(subjectIsUserId?: boolean) {
+    const callers: (McpCaller | undefined)[] = []
+    const handler = createMcpHandler({
+      oauth: createMcpOAuth({
+        ...provider,
+        verify: (token, event) => {
+          event.context.oauth = { sub: token.replace(/^user-/, ''), scope: 'read' }
+          return token.startsWith('user-')
+        },
+        ...(subjectIsUserId === undefined ? {} : { subjectIsUserId }),
+        serviceTokens: [{ token: 'svc-secret', claims: { sub: 'deploy-bot' } }],
+        apiKeys: { bearerPrefix: 'sk_', verify: (key) => ({ sub: `key:${key}` }) },
+      }),
+      tools: [defineMcpTool({ name: 'whoami', handler: () => 'ok' })],
+      observers: [
+        defineMcpObserver({ name: 'record', operation: (op) => void callers.push(op.caller) }),
+      ],
+    })
+    return { callers, fetch: (token: string) => handler.fetch(call(token)) }
+  }
+
+  it("attributes a call to the app's user only when the endpoint says sub is one", async () => {
+    const marked = serve(true)
+    expect((await marked.fetch('user-u_42')).status).toBe(200)
+    const unmarked = serve()
+    expect((await unmarked.fetch('user-u_42')).status).toBe(200)
+    expect(marked.callers).toEqual([{ id: 'u_42', type: 'user' }])
+    expect(unmarked.callers).toEqual([undefined])
+  })
+
+  it('never attributes a call to a subject shaped like an email', async () => {
+    const { callers, fetch } = serve(true)
+    expect((await fetch('user-ada@example.com')).status).toBe(200)
+    expect(callers).toEqual([undefined])
+  })
+
+  it('marks service tokens and API keys as services, and forgets the caller between requests', async () => {
+    const { callers, fetch } = serve(true)
+    for (const token of ['svc-secret', 'sk_live', 'user-u_7', 'sk_live'])
+      expect((await fetch(token)).status).toBe(200)
+    expect(callers).toEqual([
+      { id: 'deploy-bot', type: 'service' },
+      { id: 'key:sk_live', type: 'service' },
+      { id: 'u_7', type: 'user' },
+      { id: 'key:sk_live', type: 'service' },
+    ])
   })
 })

@@ -1,5 +1,6 @@
 import { asProtocolError } from './errors.ts'
 import { scrub } from './scrub.ts'
+import { callerOf } from './caller.ts'
 import type { H3Event } from 'h3'
 import type { McpModel } from './intent.ts'
 import type {
@@ -46,8 +47,11 @@ export interface McpPostHogIdentity {
 
 export interface McpPostHogOptions {
   /**
-   * Attribute events to a person. Without one, events carry the session as
-   * their distinct id and create no person profile.
+   * Attribute events to a person. By default a call is attributed to the
+   * app's user ID when the endpoint knows `sub` is one (`accounts()`,
+   * `betterAuth()`, `subjectIsUserId`), with no person properties. Other calls,
+   * service tokens and API keys included, carry the session as their distinct
+   * id and create no person profile.
    */
   identify?: (event: H3Event) => Awaitable<McpPostHogIdentity | undefined>
   /** An immutable build id, such as a Git SHA, sent as `$mcp_server_build`. */
@@ -305,6 +309,11 @@ function redacted(error: unknown): unknown {
   return copy
 }
 
+function callerIdentity(event: H3Event): McpPostHogIdentity | undefined {
+  const caller = callerOf(event)
+  return caller?.type === 'user' ? { distinctId: caller.id } : undefined
+}
+
 async function hashed(sessionId: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId))
   const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0'))
@@ -360,7 +369,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
 
   async function attribution(event: H3Event, sessionId: string | undefined) {
     const id = await session(event, sessionId)
-    const identity = identify ? await identify(event) : undefined
+    const identity = identify ? await identify(event) : callerIdentity(event)
     return {
       sessionId: id,
       distinctId: identity?.distinctId ?? id,

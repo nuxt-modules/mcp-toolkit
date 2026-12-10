@@ -6,7 +6,9 @@ import {
   redactEvent,
   resolveRedactConfig,
 } from 'evlog/toolkit'
+import { callerOf } from './caller.ts'
 import type { RequestLogger } from 'evlog'
+import type { H3Event } from 'h3'
 import type { BaseEvlogOptions } from 'evlog/toolkit'
 import type { McpAuthDecision, McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
 
@@ -113,21 +115,33 @@ function merge(target: Fields, source: Fields): Fields {
   return target
 }
 
+/**
+ * A user as `userId`, the field `evlog/better-auth` and evlog's PostHog drain
+ * read, and a service under `mcp.caller`. No other claim is recorded.
+ */
+function callerFields(event: H3Event): Fields {
+  const caller = callerOf(event)
+  if (!caller) return {}
+  return caller.type === 'user'
+    ? { userId: caller.id }
+    : { mcp: { caller: { type: caller.type, id: caller.id } } }
+}
+
+// The token's `sub` is left out: it can be an email address. `callerFields` records the safe ones.
 function authFields(decision: McpAuthDecision): Fields {
-  const { stage, outcome, scheme, subject, required, missing, reason } = decision
-  return {
+  const { stage, outcome, scheme, required, missing, reason } = decision
+  return merge(callerFields(decision.event), {
     mcp: {
       auth: {
         [stage]: outcome,
         ...(reason ? { reason } : {}),
         ...(scheme ? { scheme } : {}),
-        ...(subject ? { subject } : {}),
         ...(required || missing
           ? { scopes: { ...(required ? { required } : {}), ...(missing ? { missing } : {}) } }
           : {}),
       },
     },
-  }
+  })
 }
 
 /**
@@ -204,7 +218,7 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
           const log: RequestLogger | undefined = getLogger(operation.event)
           if (!log) return
 
-          const fields = merge(definitionFields(operation), {
+          const fields = merge(merge(definitionFields(operation), callerFields(operation.event)), {
             mcp: {
               method: { name: operation.method },
               ...(operation.sessionId ? { session: { id: operation.sessionId } } : {}),

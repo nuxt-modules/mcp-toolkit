@@ -1,9 +1,9 @@
 import { H3Event } from 'h3'
 import { SignJWT, exportJWK, generateKeyPair } from 'jose'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
+import { createMcpHandler, defineMcpObserver, defineMcpTool } from '../src/runtime/index.ts'
 import { accounts } from '../src/runtime/oauth/accounts.ts'
-import type { McpHandlerOptions } from '../src/runtime/index.ts'
+import type { McpCaller, McpHandlerOptions } from '../src/runtime/index.ts'
 import type {
   AccountsOptions,
   McpConsentRequest,
@@ -17,6 +17,9 @@ const encoder = new TextEncoder()
 
 type Server = ReturnType<typeof serve>
 
+// The caller each served tool call was attributed to, most recent last.
+const callers: (McpCaller | undefined)[] = []
+
 function serve(
   oauth: McpOAuthServer,
   scopes = ['read'],
@@ -25,6 +28,9 @@ function serve(
   return createMcpHandler({
     oauth,
     ...(authorize ? { authorize } : {}),
+    observers: [
+      defineMcpObserver({ name: 'callers', operation: (op) => void callers.push(op.caller) }),
+    ],
     tools: [
       defineMcpTool({
         name: 'whoami',
@@ -256,6 +262,7 @@ describe('accounts()', () => {
     const handler = server
     const allowed = await handler.fetch(mcpCall(tokens.body.access_token))
     expect(await allowed.text()).toContain('alice')
+    expect(callers.at(-1)).toEqual({ id: 'alice', type: 'user' })
     const call = mcpCall(tokens.body.access_token)
     const body = JSON.stringify({
       jsonrpc: '2.0',
@@ -775,6 +782,7 @@ describe('accounts()', () => {
         expect(await (await server.fetch(mcpCall(tokens.body.access_token))).text()).toContain(
           'app:connect',
         )
+        expect(callers.at(-1)).toEqual({ id: 'app:connect', type: 'service' })
 
         // Without a signature the client is not proven, whatever `app` says.
         expect(await exchange(server, { ...appToken, client_id: CIMD })).toMatchObject({

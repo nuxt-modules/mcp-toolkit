@@ -49,6 +49,8 @@ export function betterAuth(
   return {
     ...(options.resource ? { resource: options.resource } : {}),
     issuer: options.issuer ?? (basePath || '/'),
+    // Better Auth's OAuth provider sets `sub` to its own user ID.
+    subjectIsUserId: true,
     jwt: { jwks: options.jwks ?? `${basePath}/jwks`, typ: 'at+jwt', requiredClaims: ['azp'] },
     ...(options.scopes ? { scopes: options.scopes } : {}),
     ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),

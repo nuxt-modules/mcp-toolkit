@@ -8,6 +8,7 @@ import {
   protectedResourceMetadataUrl,
 } from './oauth-url.ts'
 import { envValue } from './oauth/env.ts'
+import { setCaller } from './caller.ts'
 import type { H3Event } from 'h3/generic'
 import type { McpAuthOptions } from './auth.ts'
 import type { McpDefinition } from './definition.ts'
@@ -160,6 +161,13 @@ export interface McpOAuthOptions {
    * ```
    */
   apiKeys?: McpOAuthApiKeys
+  /**
+   * The access token's `sub` is the app's own user ID, as with `betterAuth()`,
+   * which sets it. The evlog and PostHog observers then attribute each call to
+   * that user, and copy no other claim. Leave it off when `sub` can be an email
+   * address or another personal detail.
+   */
+  subjectIsUserId?: boolean
   /** @internal Set by `accounts()`, which issues tokens itself. */
   readonly [oauthServer]?: McpOAuthServerFactory
 }
@@ -592,14 +600,17 @@ export function buildMcpOAuth(
     ...(apiKeys ? { header: apiKeys.header ?? 'x-api-key' } : {}),
     resourceMetadataUrl: metadataUrl.href,
     validate: async (credential, event) => {
+      const { context } = event
       delete event.context.oauth
       authFailures.delete(event)
+      setCaller(event, undefined)
       const service =
         credential.scheme === 'bearer'
           ? matchServiceToken(options.serviceTokens, credential.token)
           : undefined
       if (service) {
         stashClaims(event, { ...service.claims })
+        setCaller(event, { id: service.claims.sub, type: 'service' })
         return true
       }
       if (
@@ -610,12 +621,16 @@ export function buildMcpOAuth(
         const claims = await apiKeys.verify(credential.token, event)
         if (!claims) return refuse(event, 'api_key_rejected')
         stashClaims(event, { ...claims })
+        setCaller(event, { id: claims.sub, type: 'service' })
         return true
       }
       if (credential.scheme !== 'bearer') return false
       if (verifyJwt && !(await verifyJwt(credential.token, event))) return false
       if (verifyToken && !(await verifyToken(credential.token, event)))
         return refuse(event, 'verify_rejected')
+      const sub = context.oauth?.sub
+      if (options.subjectIsUserId && typeof sub === 'string')
+        setCaller(event, { id: sub, type: 'user' })
       return true
     },
   }
