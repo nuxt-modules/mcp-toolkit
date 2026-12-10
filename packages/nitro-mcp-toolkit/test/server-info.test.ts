@@ -22,22 +22,28 @@ describe('what the server advertises', () => {
     expect(createMcpHandler().server).toEqual({ name: 'nitro-mcp-server', version: '0.0.0' })
   })
 
-  it('carries its identity, icons and site to the client', async () => {
+  it('carries its identity, icons and site to the client on both eras', async () => {
     const handler = createMcpHandler({
       ...identity,
       tools: [defineMcpTool({ name: 'greet', handler: () => 'Hello' })],
     })
 
     await using modern = await createMcpTestClient(handler)
-    expect(modern.getServerVersion()).toMatchObject({
-      name: identity.name,
-      version: identity.version,
-      title: identity.title,
-    })
+    expect(modern.getServerVersion()).toEqual(identity)
+    const result = await modern.callTool({ name: 'greet', arguments: {} })
+    expect(result._meta?.['io.modelcontextprotocol/serverInfo']).toEqual(identity)
 
-    // Icons, description and website live on `initialize`; a modern client
-    // never sends that method.
     await using legacy = await createMcpTestClient(handler, { era: 'legacy' })
-    expect(legacy.getServerVersion()).toMatchObject(identity)
+    expect(legacy.getServerVersion()).toEqual(identity)
+  })
+
+  it('leaves out an empty icon list on both eras', async () => {
+    const { icons: _, ...rest } = identity
+    const handler = createMcpHandler({ ...rest, icons: [] })
+
+    await using modern = await createMcpTestClient(handler)
+    expect(modern.getServerVersion()).toEqual(rest)
+    await using legacy = await createMcpTestClient(handler, { era: 'legacy' })
+    expect(legacy.getServerVersion()).toEqual(rest)
   })
 })
