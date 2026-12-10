@@ -260,6 +260,9 @@ describe('scrub', () => {
     expect(scrub('The API key was k1-live-42, then the client secret set to "s3cr3t" failed')).toBe(
       'The API key was [REDACTED], then the client secret set to "[REDACTED]" failed',
     )
+    expect(scrub('The cookie is token="abc123", and the secret is api_key=k9')).toBe(
+      'The cookie is [REDACTED]"[REDACTED]", and the secret is [REDACTED]',
+    )
     expect(scrub('Open the password reset page and check access token limits')).toBe(
       'Open the password reset page and check access token limits',
     )
