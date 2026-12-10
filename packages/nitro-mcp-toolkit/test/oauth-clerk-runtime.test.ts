@@ -2,6 +2,7 @@ import { H3Event } from 'h3'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { clerk } from '../src/runtime/oauth/clerk.ts'
 import type { ClerkOAuthClient } from '../src/runtime/oauth/clerk.ts'
+import { callerOf } from '../src/runtime/caller.ts'
 import { createMcpOAuth } from '../src/runtime/oauth.ts'
 import type { McpOAuthOptions, McpOAuthSetup } from '../src/runtime/oauth.ts'
 
@@ -215,6 +216,7 @@ describe('Clerk runtime OAuth', () => {
     expect(await oauth.auth.validate({ scheme: 'bearer', token: OPAQUE }, event)).toBe(true)
     expect(event.context.oauth?.sub).toBe('user_alice')
     expect(event.context.oauth?.scope).toBe('openid tools:read')
+    expect(callerOf(event)).toEqual({ id: 'user_alice', type: 'user' })
     client.authenticateRequest.mockResolvedValueOnce({
       toAuth: () => ({ isAuthenticated: false, tokenType: 'oauth_token' }),
     })

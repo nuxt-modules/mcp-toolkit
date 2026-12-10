@@ -3,6 +3,7 @@ import { intentOf, modelOf } from './intent.ts'
 import { isInputRequired, thrownErrors } from './results.ts'
 import { insufficientScope } from './scopes.ts'
 import { operationTraceId } from './tracing.ts'
+import { callerOf } from './caller.ts'
 import type { H3Event } from 'h3'
 import type {
   CallToolResult,
@@ -11,6 +12,7 @@ import type {
   ToolAnnotations,
 } from './spec.ts'
 import type { McpAuthScheme } from './auth.ts'
+import type { McpCaller } from './caller.ts'
 import type { McpAuthFailure } from './oauth.ts'
 import type { McpRequestContext } from './context.ts'
 import type { McpCatalog, McpDefinition } from './definition.ts'
@@ -110,6 +112,12 @@ export interface McpOperationInfo {
    * `_meta.traceparent`. evlog, PostHog and feedback reports record the same value.
    */
   traceId?: string
+  /**
+   * Who authenticated the call, when the endpoint knows its `sub` is the app's
+   * user ID (`accounts()`, `betterAuth()`, `clerk()`, `workos()`, `subjectIsUserId`) or a service
+   * token, API key or app token made it. Never an email address.
+   */
+  caller?: McpCaller
   signal?: AbortSignal
   event: H3Event
 }
@@ -352,7 +360,15 @@ type Operation = Omit<
 >
 type ContextFields = Pick<
   McpOperationInfo,
-  'requestId' | 'sessionId' | 'protocolVersion' | 'era' | 'client' | 'trace' | 'traceId' | 'signal'
+  | 'requestId'
+  | 'sessionId'
+  | 'protocolVersion'
+  | 'era'
+  | 'client'
+  | 'trace'
+  | 'traceId'
+  | 'caller'
+  | 'signal'
 >
 
 async function observe<R>(
@@ -366,6 +382,7 @@ async function observe<R>(
   const intent = operation.kind === 'tool' ? intentOf(details.arguments) : undefined
   const model = operation.kind === 'tool' ? modelOf(details.arguments, mcp?.meta) : undefined
   const traceId = operationTraceId(event)
+  const caller = callerOf(event)
   const info: McpOperationInfo = {
     ...operation,
     ...details,
@@ -378,6 +395,7 @@ async function observe<R>(
     client: mcp?.clientInfo,
     trace: mcp?.trace,
     ...(traceId ? { traceId } : {}),
+    ...(caller ? { caller } : {}),
     signal: mcp?.signal,
     event,
   }

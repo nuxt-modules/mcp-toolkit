@@ -176,3 +176,4 @@ export type {
   StandardTypedV1,
   ToolAnnotations,
 } from './spec.ts'
+export type { McpCaller } from './caller.ts'

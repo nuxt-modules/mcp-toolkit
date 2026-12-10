@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import {
   createMcpHandler,
+  createMcpOAuth,
   defineMcpObserver,
   defineMcpResource,
   defineMcpTool,
@@ -219,6 +220,40 @@ describe('posthog()', () => {
       properties: { $set: { plan: 'pro' } },
     })
     expect(call!.properties).not.toHaveProperty('$process_person_profile')
+  })
+
+  it.each([
+    ['a user to their app user ID', 'user-u_42', 'u_42'],
+    ['a service token to its session', 'svc-secret', undefined],
+  ])('attributes %s, with no person properties', async (_, token, distinctId) => {
+    const { client, captured } = await serve(
+      {
+        oauth: createMcpOAuth({
+          resource: 'https://example.com/mcp',
+          issuer: ['https://auth.example.com'],
+          subjectIsUserId: true,
+          verify: (credential, event) => {
+            event.context.oauth = {
+              sub: credential.replace(/^user-/, ''),
+              email: 'ada@example.com',
+            }
+            return credential.startsWith('user-')
+          },
+          serviceTokens: [{ token: 'svc-secret', claims: { sub: 'deploy-bot' } }],
+        }),
+      },
+      {},
+      { headers: { authorization: `Bearer ${token}` } },
+    )
+    await using _client = client
+
+    await client.callTool({ name: 'lookup', arguments: { id: 'o_1' } })
+    await settled()
+
+    const [call] = captured
+    expect(call!.distinctId).toBe(distinctId ?? call!.properties.$session_id)
+    expect(call!.properties).not.toHaveProperty('$set')
+    expect(JSON.stringify(call)).not.toMatch(/ada@example\.com|deploy-bot/)
   })
 
   it.skipIf(onSdk)(

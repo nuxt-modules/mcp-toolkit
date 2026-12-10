@@ -127,6 +127,8 @@ export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): Mc
   const issuer = `https://${frontendApiFromPublishableKey(key)}`
   const shared = {
     issuer,
+    // Clerk's OAuth access tokens carry the Clerk user ID as `sub`.
+    subjectIsUserId: true,
     ...(options.scopes ? { scopes: options.scopes } : {}),
     extraScopes: options.extraScopes ?? CLERK_SCOPES,
     ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),

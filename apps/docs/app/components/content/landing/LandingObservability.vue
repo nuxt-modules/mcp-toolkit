@@ -128,7 +128,7 @@ onBeforeUnmount(() => {
 
 const lifecycle = [
   { icon: 'i-lucide-arrow-down-to-line', title: 'Requests', description: 'Method, session, protocol version, client, HTTP status, duration.' },
-  { icon: 'i-lucide-key-round', title: 'Auth decisions', description: 'Authentication, authorize denials, and missing scopes, with the subject.' },
+  { icon: 'i-lucide-key-round', title: 'Auth decisions', description: 'Authentication, authorize denials, and missing scopes, with the caller.' },
   { icon: 'i-lucide-wrench', title: 'Tool, resource & prompt calls', description: 'Name, group, tags, arguments, result, and duration of every call.' },
   { icon: 'i-lucide-circle-alert', title: 'Outcomes', description: 'success, tool_error, error, refused, cancelled, or input_required.' },
   { icon: 'i-lucide-eye-off', title: 'Redaction built in', description: 'Arguments and results are opt-in and pass through your redact rules.' },

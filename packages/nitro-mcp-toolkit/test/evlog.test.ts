@@ -2,7 +2,7 @@ import { createError, useLogger } from 'evlog'
 import { createMiddlewareLogger } from 'evlog/toolkit'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
+import { createMcpHandler, createMcpOAuth, defineMcpTool } from '../src/runtime/index.ts'
 import { evlog } from '../src/runtime/evlog.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 import type { WideEvent } from 'evlog'
@@ -233,13 +233,52 @@ describe('evlog()', () => {
         auth: {
           authenticate: 'granted',
           scope: 'denied',
-          subject: 'user_1',
           scopes: { required: ['orders:write'], missing: ['orders:write'] },
         },
       },
       rpc: { status_code: '-32003' },
       error: { type: '-32003' },
     })
+    // A subject can be an email address, so only a caller the endpoint vouches for is recorded.
+    expect(JSON.stringify(operationEvent())).not.toContain('user_1')
+  })
+
+  it.each([
+    ['a user as userId', 'user-u_42', { userId: 'u_42' }],
+    [
+      'a service token under mcp.caller',
+      'svc-secret',
+      { mcp: { caller: { type: 'service', id: 'deploy-bot' } } },
+    ],
+  ])('records %s', async (_, token, expected) => {
+    const { client, operationEvent } = await standalone(
+      {
+        oauth: createMcpOAuth({
+          resource: 'https://example.com/mcp',
+          issuer: ['https://auth.example.com'],
+          subjectIsUserId: true,
+          verify: (credential, event) => {
+            event.context.oauth = {
+              sub: credential.replace(/^user-/, ''),
+              email: 'ada@example.com',
+            }
+            return credential.startsWith('user-')
+          },
+          serviceTokens: [{ token: 'svc-secret', claims: { sub: 'deploy-bot' } }],
+        }),
+        tools: [soft],
+      },
+      {},
+      { authorization: `Bearer ${token}` },
+    )
+    await using _client = client
+
+    await client.callTool({ name: 'soft' })
+
+    await expect.poll(operationEvent).toBeDefined()
+    expect(operationEvent()).toMatchObject(expected)
+    expect(JSON.stringify(operationEvent())).not.toContain('ada@example.com')
+    if (!('userId' in expected)) expect(operationEvent()).not.toHaveProperty('userId')
   })
 
   it('adds to a request logger the host already attached, and leaves emitting to it', async () => {

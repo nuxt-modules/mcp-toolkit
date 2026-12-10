@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { H3Event } from 'h3'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { callerOf } from '../src/runtime/caller.ts'
 import { createMcpOAuth } from '../src/runtime/oauth.ts'
 import type { McpOAuth } from '../src/runtime/oauth.ts'
 import { betterAuth } from '../src/runtime/oauth/better-auth.ts'
@@ -72,6 +73,7 @@ describe('betterAuth', () => {
       expect(options).toEqual({
         resource: '/mcp',
         issuer: '/api/auth',
+        subjectIsUserId: true,
         jwt: { jwks: '/api/auth/jwks', typ: 'at+jwt', requiredClaims: ['azp'] },
         scopes: ['mcp:read'],
       })
@@ -110,6 +112,8 @@ describe('betterAuth', () => {
       scope: 'mcp:read',
       azp: 'mcp-client',
     })
+    // Better Auth's `sub` is its user ID, so observers attribute the call to that user.
+    expect(callerOf(request)).toEqual({ id: 'alice', type: 'user' })
   })
 
   it.each(['JWT', ''])(
@@ -202,6 +206,7 @@ describe('betterAuth', () => {
     expect(await validate(options, await sign(), request)).toBe(true)
     expect(await validate(options, await sign({ cnf: { jkt: 'proof-key' } }), request)).toBe(false)
     expect(request.context.oauth).toBeUndefined()
+    expect(callerOf(request)).toBeUndefined()
   })
 
   it('answers 503 when the key set cannot be read, without exposing an identity', async () => {

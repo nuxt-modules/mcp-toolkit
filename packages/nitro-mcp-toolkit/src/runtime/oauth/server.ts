@@ -13,6 +13,7 @@ import { configError } from '../errors.ts'
 import { H3Event as Event } from 'h3'
 import { isNodeEvent, serveNodeEvent } from '../node-event.ts'
 import { oauthServer } from '../oauth.ts'
+import { setCaller } from '../caller.ts'
 import { normalizeResource } from '../oauth-url.ts'
 import { envValue } from './env.ts'
 import type { H3Event } from 'h3/generic'
@@ -186,6 +187,8 @@ interface AccessPayload extends JWTPayload {
   account: McpAccount
   client_id: string
   scope?: string
+  /** Issued through `client_credentials`: the token acts as an app, not a person. */
+  app?: true
 }
 
 const ACCESS_TTL = 600
@@ -948,20 +951,21 @@ function endpointServer(
     return response
   }
 
-  // A client_credentials token comes without a refresh token (RFC 6749 §4.4.3).
-  async function issue(grant: Grant, refresh = true): Promise<Response> {
+  // An app token (client_credentials) comes without a refresh token (RFC 6749 §4.4.3).
+  async function issue(grant: Grant, app = false): Promise<Response> {
     const ttl = ACCESS_TTL
     const access: JWTPayload = {
       sub: grant.account.sub,
       client_id: grant.client_id,
       account: grant.account,
       ...(grant.scope.length ? { scope: grant.scope.join(' ') } : {}),
+      ...(app ? { app: true } : {}),
     }
     return json({
       access_token: await seal('access', access, ttl, resource),
       token_type: 'Bearer',
       expires_in: ttl,
-      ...(refresh
+      ...(!app
         ? {
             refresh_token: await seal('refresh', { grant }, Math.max(1, grant.expires_at - now())),
           }
@@ -1057,7 +1061,7 @@ function endpointServer(
       if (!account || !scope) return oauthError('unauthorized_client', NOT_ALLOWED)
       return issue(
         { account, client_id: client.clientId, scope, expires_at: now() + ACCESS_TTL },
-        false,
+        true,
       )
     }
 
@@ -1165,6 +1169,8 @@ function endpointServer(
         ...(access.exp === undefined ? {} : { exp: access.exp }),
         ...(access.scope ? { scope: access.scope } : {}),
       }
+      // `user` returns the app's own account, so its `sub` is the app's user ID.
+      setCaller(event, { id: access.account.sub, type: access.app ? 'service' : 'user' })
       return true
     },
     async authorizationServerHandler(event) {
