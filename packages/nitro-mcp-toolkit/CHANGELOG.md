@@ -1,5 +1,27 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.3
+
+### Minor Changes
+
+- [#574](https://github.com/nuxt-modules/mcp-toolkit/pull/574) [`65c2b71`](https://github.com/nuxt-modules/mcp-toolkit/commit/65c2b71fb800b337354dc06e365c64614a95eacd) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Make `@vercel/otel` and the OpenTelemetry SDK packages optional peer dependencies instead of dependencies. They made up about 27 MB of a 32 MB install. MCP spans still reach Vercel's tracing and MCP observability without them. To export spans your app creates itself as well, install `@vercel/otel`; npm, pnpm and Bun install the OpenTelemetry packages it needs with it:
+
+  ```bash
+  pnpm add @vercel/otel
+  ```
+
+- [#579](https://github.com/nuxt-modules/mcp-toolkit/pull/579) [`afc1605`](https://github.com/nuxt-modules/mcp-toolkit/commit/afc1605202329b41bf02f20943165cda3e784e0b) Thanks [@HugoRCD](https://github.com/HugoRCD)! - On Vercel, MCP spans now reach Vercel's tracing and MCP observability with nothing to install. When the app registered no tracer provider, the toolkit hands each span to Vercel's request telemetry as OTLP JSON, under the request's own trace. A registered provider, including `@vercel/otel`, still takes precedence.
+
+### Patch Changes
+
+- [#571](https://github.com/nuxt-modules/mcp-toolkit/pull/571) [`203e7a4`](https://github.com/nuxt-modules/mcp-toolkit/commit/203e7a493724f0f8627d44286a6584ce4e9a621d) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Convert each tool's input schema to JSON Schema once per endpoint instead of on every `tools/list` request. Listing 1,000 tools no longer runs 1,000 schema conversions per request; the advertised schemas are unchanged.
+
+- [#573](https://github.com/nuxt-modules/mcp-toolkit/pull/573) [`d65caac`](https://github.com/nuxt-modules/mcp-toolkit/commit/d65caac3dc288b3e26941f26f0fdcb91526b322e) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Run `enabled` and `toolEnabled` only for the tools a request can reach. A `tools/call` used to check every tool in the catalog to answer for one; it now checks the called tool, and `X-MCP-Tools` checks the tools it names. `tools/list` still checks every tool, and each tool is still checked at most once per request.
+
+- [#575](https://github.com/nuxt-modules/mcp-toolkit/pull/575) [`5f66bdc`](https://github.com/nuxt-modules/mcp-toolkit/commit/5f66bdc2a5d8de403c6b4f0f179e90774e368625) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Hand the h3-mcp engine only the called tool for a 2026-07-28 `tools/call`, instead of the whole catalog. h3-mcp resolved and searched every tool on each request, so a call's cost grew with the number of tools; a call on a 5,000-tool endpoint now takes about a quarter of the time. Listing, 2025-revision requests and the SDK engine are unchanged.
+
+- [#572](https://github.com/nuxt-modules/mcp-toolkit/pull/572) [`fa3ae5a`](https://github.com/nuxt-modules/mcp-toolkit/commit/fa3ae5a750c6846e74b0c2ca6ab55353b2c02c52) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Measure a result's size only when an observer watches the call. Every endpoint traces by default, so every tool call, resource read and prompt serialized its whole result an extra time to count its bytes, even with no OpenTelemetry tracer registered. Observers, `mcp:tool:called` and traced requests still receive `responseBytes` and `estimatedResponseTokens` as before.
+
 ## 1.0.0-beta.2
 
 ### Minor Changes

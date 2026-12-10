@@ -1,14 +1,16 @@
 import { existsSync, readFileSync } from 'node:fs'
 
-export function releaseChannel(branch: string, preState: unknown): 'latest' {
+export function releaseChannel(branch: string, preState: unknown): 'latest' | 'beta' {
   if (branch !== 'main') {
     throw new Error('Releases are restricted to main.')
   }
+  if (preState === undefined) return 'latest'
+  const mode = typeof preState === 'object' && preState !== null && 'mode' in preState ? preState.mode : undefined
+  const tag = typeof preState === 'object' && preState !== null && 'tag' in preState ? preState.tag : undefined
   // `changeset pre exit` leaves `mode: 'exit'` until the next version PR removes the file.
-  if (preState !== undefined && !(typeof preState === 'object' && preState !== null && 'mode' in preState && preState.mode === 'exit')) {
-    throw new Error('main publishes stable packages only; exit Changesets prerelease mode.')
-  }
-  return 'latest'
+  if (mode === 'exit') return 'latest'
+  if (mode === 'pre' && tag === 'beta') return 'beta'
+  throw new Error('main publishes stable packages or betas under the beta tag only.')
 }
 
 if (import.meta.main) {
