@@ -1,13 +1,21 @@
 const CREDENTIAL_NAME =
-  '(?:authorization|set-cookie|cookie|x-api-key|password|passwd|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)'
+  '(?:authorization|set-cookie|cookie|x-api-key|password|passwd|pwd|passphrase|passcode|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)'
 const CREDENTIAL_VALUE = '(?:Bearer\\s+)?[^\\s",;&]+'
 const CREDENTIAL_KEY = new RegExp(
   `\\b(${CREDENTIAL_NAME}"?\\s*[:=]\\s*"?)${CREDENTIAL_VALUE}`,
   'gi',
 )
+// "password for this app is …", "token on staging was …": up to two short qualifiers before the verb.
+const QUALIFIER =
+  '(?:\\s+(?:for|of|on|in|at|to|from)(?:\\s+(?:the|this|that|my|our|your|a|an))?\\s+[\\w.-]+){0,2}'
 // Runs after CREDENTIAL_KEY, so "cookie is token=\"…\"" has its assignment redacted first.
 const CREDENTIAL_PROSE = new RegExp(
-  `\\b(${CREDENTIAL_NAME}\\s+(?:is|was|are|equals|set to)\\s+"?)${CREDENTIAL_VALUE}`,
+  `\\b(${CREDENTIAL_NAME}${QUALIFIER}\\s+(?:is|was|are|equals|set to)\\s+"?)${CREDENTIAL_VALUE}`,
+  'gi',
+)
+// "with pwd hunter2": only values with a digit or symbol, so "with the password reset link" stays.
+const CREDENTIAL_USED = new RegExp(
+  `\\b((?:with|using|use)\\s+(?:the\\s+|my\\s+|our\\s+)?${CREDENTIAL_NAME}\\s+"?)(?=[^\\s",;&]*[^A-Za-z\\s",;&])${CREDENTIAL_VALUE}`,
   'gi',
 )
 
@@ -58,6 +66,7 @@ const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)]
   ],
   [CREDENTIAL_KEY, '$1[REDACTED]'],
   [CREDENTIAL_PROSE, '$1[REDACTED]'],
+  [CREDENTIAL_USED, '$1[REDACTED]'],
   [/(\b[a-z][\w+.-]*:\/\/)[^\s/?#@:]+:[^\s/?#@]+@/gi, '$1[REDACTED]@'],
   [
     /([?&#;])([^\s=&#;?]+)=([^\s&#;]*)/g,

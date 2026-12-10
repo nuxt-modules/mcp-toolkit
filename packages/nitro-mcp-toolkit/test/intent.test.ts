@@ -266,5 +266,14 @@ describe('scrub', () => {
     expect(scrub('Open the password reset page and check access token limits')).toBe(
       'Open the password reset page and check access token limits',
     )
+    expect(scrub('The password for this app is hunter2 and the token on staging was t-42')).toBe(
+      'The password for this app is [REDACTED] and the token on staging was [REDACTED]',
+    )
+    expect(scrub('Log in with pwd hunter2, then use the passphrase correct-horse')).toBe(
+      'Log in with pwd [REDACTED], then use the passphrase [REDACTED]',
+    )
+    expect(scrub('The password reset page is broken; log in with the password reset link')).toBe(
+      'The password reset page is broken; log in with the password reset link',
+    )
   })
 })
