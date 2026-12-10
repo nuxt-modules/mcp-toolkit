@@ -587,6 +587,8 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         },
       }
     },
+    // Every other call is reported through `operation`, so its answer is not read here.
+    messageMethods: ['initialize', 'tools/list'],
     message(message) {
       if (message.error) return
       const name =

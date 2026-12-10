@@ -1,6 +1,6 @@
 import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
 import { rejection, safely } from './observe.ts'
-import { readMessages } from './stream.ts'
+import { readJson, readMessages } from './stream.ts'
 import type { H3Event } from 'h3'
 import type { McpMessage, McpObserver } from './observe.ts'
 
@@ -53,10 +53,20 @@ export async function serveMessages(
   // Read under tracing's limit, so the two share one parse of the body.
   const body = await peekBody(event, limits.maxBodySize ?? ENGINE_MAX_BODY_SIZE)
   const values = Array.isArray(body) ? body : [body]
+  const watching = (observer: McpObserver, method: string) =>
+    observer.message !== undefined &&
+    (!observer.messageMethods || observer.messageMethods.includes(method))
+  // Only messages someone watches are reported, so no other answer is read.
   const requests =
     Array.isArray(body) && limits.maxBatchSize !== undefined && body.length > limits.maxBatchSize
       ? []
-      : values.map(readRequest).filter((request) => request !== undefined)
+      : values
+          .map(readRequest)
+          .filter(
+            (request): request is Request =>
+              request !== undefined &&
+              observers.some((observer) => watching(observer, request.method)),
+          )
 
   const response = await next(event)
   if (!requests.length || rejection(response.status, event)) return response
@@ -75,7 +85,7 @@ export async function serveMessages(
       durationMs: performance.now() - startedAt,
     }
     for (const observer of observers)
-      if (observer.message) safely(observer, () => observer.message!(message))
+      if (watching(observer, request.method)) safely(observer, () => observer.message!(message))
   }
 
   const pending = new Map<string | number, Request>()
@@ -97,10 +107,7 @@ export async function serveMessages(
   }
   // A JSON answer is complete: report it before the request's observers end.
   if (response.headers.get('content-type')?.includes('json')) {
-    const answer: unknown = await response
-      .clone()
-      .json()
-      .catch(() => undefined)
+    const answer = await readJson(response)
     for (const value of Array.isArray(answer) ? answer : [answer]) answered(value)
     return response
   }

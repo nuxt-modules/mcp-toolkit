@@ -35,20 +35,36 @@ export function readMessages(
     })
   }
   if (response.body && type.includes('json')) {
-    void response
-      .clone()
-      .json()
-      .then(
-        (body: unknown) => {
-          for (const value of Array.isArray(body) ? body : [body]) message(value)
-        },
-        () => undefined,
-      )
-      .then(() => done(false))
+    void readJson(response).then((body) => {
+      if (body !== undefined)
+        for (const value of Array.isArray(body) ? body : [body]) message(value)
+      done(false)
+    })
     return response
   }
   done(false)
   return response
+}
+
+const parsed = new WeakMap<Response, Promise<unknown>>()
+
+/**
+ * A JSON response's body, parsed from one copy however many readers ask, so
+ * tracing and `message` observers do not each parse a large result.
+ *
+ * @internal
+ */
+export function readJson(response: Response): Promise<unknown> {
+  let body = parsed.get(response)
+  if (!body)
+    parsed.set(
+      response,
+      (body = response
+        .clone()
+        .json()
+        .catch(() => undefined)),
+    )
+  return body
 }
 
 function parseJson(text: string): unknown {

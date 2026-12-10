@@ -464,6 +464,38 @@ describe('observers', () => {
     expect(list!.status).toBe(200)
   })
 
+  it('reports only the methods an observer names in messageMethods', async () => {
+    const named: McpMessage[] = []
+    const every: McpMessage[] = []
+    const handler = serve({
+      tools: [defineMcpTool({ name: 'echo', handler: () => 'ok' })],
+      observers: [
+        defineMcpObserver({
+          name: 'named',
+          messageMethods: ['tools/list'],
+          message: (m) => void named.push(m),
+        }),
+        defineMcpObserver({ name: 'every', message: (m) => void every.push(m) }),
+      ],
+    })
+    const client = await createMcpTestClient(handler, {
+      era: 'legacy',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    await using _client = client
+    await client.listTools()
+    await client.callTool({ name: 'echo', arguments: {} })
+
+    expect(named.map((m) => m.method)).toEqual(['tools/list'])
+    expect(named[0]!.result).toMatchObject({ tools: [{ name: 'echo' }] })
+    expect(every.map((m) => m.method)).toEqual([
+      'initialize',
+      'notifications/initialized',
+      'tools/list',
+      'tools/call',
+    ])
+  })
+
   it('reports a JSON-RPC error answer as error, without a result', async () => {
     const messages: McpMessage[] = []
     const handler = serve({
