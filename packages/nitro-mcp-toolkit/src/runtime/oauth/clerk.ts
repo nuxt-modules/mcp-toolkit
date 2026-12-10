@@ -1,26 +1,15 @@
 import { configError } from '../errors.ts'
 import { decodeJwt } from 'jose'
 import { envValue } from './env.ts'
-import { normalizeResource, onSiteOrigin } from '../oauth-url.ts'
-import type {
-  McpOAuthApiKeys,
-  McpOAuthOptions,
-  McpOAuthServiceToken,
-  McpOAuthSetup,
-} from '../oauth.ts'
+import { normalizeUrl, onSiteOrigin } from '../oauth-url.ts'
+import { connectorOptions } from '../oauth.ts'
+import type { McpOAuthConnectorOptions, McpOAuthOptions, McpOAuthSetup } from '../oauth.ts'
 
 const KEY_PREFIX = /^pk_(test|live)_/
 const CLERK_SCOPES = ['openid', 'profile', 'email']
 const CLERK_ENV = ['CLERK_PUBLISHABLE_KEY', 'NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY'] as const
 
-export interface ClerkOAuthOptions {
-  /**
-   * This MCP endpoint as a resource identifier: a path on the site's origin,
-   * or a URL. Defaults to the route of the `mcp()` serving it.
-   *
-   * @example '/mcp'
-   */
-  resource?: string
+export interface ClerkOAuthOptions extends McpOAuthConnectorOptions {
   /**
    * Defaults to `CLERK_PUBLISHABLE_KEY` or `NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.
    * Pass it explicitly from a route file on a runtime that has no `process.env`.
@@ -32,18 +21,12 @@ export interface ClerkOAuthOptions {
    * tokens are refused when this is set because Clerk does not expose their `azp`.
    */
   authorizedParties?: string[]
-  /** Replaces the advertised scopes, which default to those the definitions declare. */
-  scopes?: string[]
   /**
    * Advertised beside the scopes the definitions declare.
    *
    * @default ['openid', 'profile', 'email']
    */
   extraScopes?: string[]
-  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
-  serviceTokens?: McpOAuthServiceToken[]
-  /** API keys accepted beside access tokens. Runtime only: not in module options. */
-  apiKeys?: McpOAuthApiKeys
 }
 
 /** Structural subset of the Clerk backend client's public request API. */
@@ -126,22 +109,20 @@ export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): Mc
 
   const issuer = `https://${frontendApiFromPublishableKey(key)}`
   const shared = {
+    ...connectorOptions(options),
     issuer,
     // Clerk's OAuth access tokens carry the Clerk user ID as `sub`.
     subjectIsUserId: true,
-    ...(options.scopes ? { scopes: options.scopes } : {}),
     extraScopes: options.extraScopes ?? CLERK_SCOPES,
-    ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
-    ...(options.apiKeys ? { apiKeys: options.apiKeys } : {}),
   }
 
   if ('client' in options) {
     const { client, authorizedParties } = options
-    const resource = normalizeResource(onSiteOrigin(options.resource))
+    const resource = normalizeUrl(onSiteOrigin(options.resource), '`resource`')
 
     return {
-      resource,
       ...shared,
+      resource,
       verify: async (token, event) => {
         if (event.req.headers.has('dpop')) return false
 
@@ -196,7 +177,6 @@ export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): Mc
   }
 
   return {
-    ...(options.resource ? { resource: options.resource } : {}),
     ...shared,
     jwt: {
       jwks: `${issuer}/.well-known/jwks.json`,

@@ -20,7 +20,7 @@ type Schema = StandardTypedV1
 type Awaitable<T> = T | Promise<T>
 
 /** JSON-RPC code SEP-3415 assigns to `Forbidden`. */
-export const EVENTS_FORBIDDEN = -32024
+const EVENTS_FORBIDDEN = -32024
 
 const DEFAULT_POLL_INTERVAL_MS = 30_000
 

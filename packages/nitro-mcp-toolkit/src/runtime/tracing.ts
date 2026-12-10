@@ -1,16 +1,16 @@
-import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
-import { errorGuidance } from './errors.ts'
+import { peekMessages } from './cancellation.ts'
+import { errorGuidance, isRecord } from './errors.ts'
 import { estimateTokens, rejection } from './observe.ts'
 import { readMessages } from './stream.ts'
 import { vercelTracer } from './vercel-telemetry.ts'
 import type { H3Event } from 'h3'
+import type { EngineLimits } from './cancellation.ts'
 import type { McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
 
 // The slice of the OpenTelemetry API the spans need, read from its global
 // registry so the toolkit carries no dependency on `@opentelemetry/api`.
 
-/** @internal */
-export interface McpTraceContext {
+interface McpTraceContext {
   getValue(key: symbol): unknown
   setValue(key: symbol, value: unknown): McpTraceContext
 }
@@ -253,16 +253,8 @@ export function mcpClientName(
   )
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function dated(value: unknown): string | undefined {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined
-}
-
-function clientTrace(meta: Record<string, unknown> | undefined): McpSpanContext | undefined {
-  return traceparent(meta?.traceparent)
 }
 
 function traceparent(value: unknown): McpSpanContext | undefined {
@@ -341,7 +333,7 @@ function pending(trace: Trace, id: unknown): Message | undefined {
 
 function startSpan(trace: Trace, message: Message): McpSpan {
   if (message.span) return message.span
-  const link = clientTrace(message.meta)
+  const link = traceparent(message.meta?.traceparent)
   let parent = trace.parent
   let links = link ? [{ context: link }] : []
   // With no request-level trace to join, continue the client's own instead.
@@ -357,12 +349,6 @@ function startSpan(trace: Trace, message: Message): McpSpan {
   message.span = span
   if (parent) message.active = parent.setValue(SPAN_KEY, span)
   return span
-}
-
-/** The engine's own POST limits, `undefined` where it has none. */
-interface TracedLimits {
-  maxBodySize: number | undefined
-  maxBatchSize: number | undefined
 }
 
 type Outcome = { outcome: string; errorType?: string; code?: number }
@@ -501,19 +487,11 @@ export function createTracing(
     event: H3Event,
     tracer: McpTracer,
     api: OpenTelemetry,
-    limits: TracedLimits,
+    limits: EngineLimits,
   ): Promise<Trace | undefined> {
-    // Tracing reads before origin and auth run, so it never reads unbounded.
-    const body = await peekBody(event, limits.maxBodySize ?? ENGINE_MAX_BODY_SIZE)
-    // The engine refuses a batch over its limit; tracing does not span each entry.
-    if (
-      Array.isArray(body) &&
-      limits.maxBatchSize !== undefined &&
-      body.length > limits.maxBatchSize
-    )
-      return undefined
+    const values = await peekMessages(event, limits)
     const startTime = Date.now()
-    const messages = (Array.isArray(body) ? body : [body])
+    const messages = values
       .map((value) => readMessage(value, startTime))
       .filter((message) => message !== undefined)
     if (!messages.length) return undefined
@@ -575,7 +553,7 @@ export function createTracing(
     async serve(
       event: H3Event,
       next: (event: H3Event) => Promise<Response>,
-      limits: TracedLimits,
+      limits: EngineLimits,
     ): Promise<Response> {
       if (event.req.method !== 'POST') return next(event)
       const api: OpenTelemetry = Reflect.get(globalThis, API_KEY) ?? {}

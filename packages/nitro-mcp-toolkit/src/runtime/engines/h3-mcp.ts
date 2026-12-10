@@ -1,17 +1,17 @@
 import { toResponse } from 'h3'
 import { McpJsonRpcError, defineMcpHandler, defineResourceTemplate, mcpMethod } from 'h3-mcp'
 import {
-  batchedCancellationResponse,
   ENGINE_MAX_SESSIONS,
   engineBodyLimit,
   exposesCancellation,
   findCancellation,
 } from '../cancellation.ts'
-import { asProtocolError, protocolData } from '../errors.ts'
+import { asProtocolError, isRecord, protocolData } from '../errors.ts'
 import { MODERN_PROTOCOL_VERSION } from '../protocol.ts'
-import { jsonSchema } from '../schema.ts'
+import { converterOf, jsonSchema } from '../schema.ts'
+import { eventData, splitEvents } from '../stream.ts'
 import { vercelDeadline } from '../vercel-telemetry.ts'
-import { createGate } from './gate.ts'
+import { badRequest, createGate } from './gate.ts'
 import type { H3Event } from 'h3'
 import type { ExtensionPlugin, HandlerOptions, PluginOptions, Subscription } from 'h3-mcp'
 import type { McpNotifier } from '../context.ts'
@@ -45,10 +45,6 @@ function relay<A extends unknown[], R>(
       throw toEngineError(error)
     }
   }
-}
-
-function isParams(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**
@@ -89,15 +85,15 @@ function serverInfoStamp({
   if (!Object.keys(missing).length) return undefined
   const echoed = { name, version, ...(title !== undefined ? { title } : {}) }
   return (result) => {
-    const meta = '_meta' in result && isParams(result._meta) ? result._meta : {}
+    const meta = '_meta' in result && isRecord(result._meta) ? result._meta : {}
     const info = meta[SERVER_INFO_META] ?? echoed
-    if (!isParams(info)) return result
+    if (!isRecord(info)) return result
     return { ...result, _meta: { ...meta, [SERVER_INFO_META]: { ...missing, ...info } } }
   }
 }
 
 function rewriteMessage(message: unknown, rewrite: ResultRewrite): unknown {
-  return isParams(message) && isParams(message.result)
+  return isRecord(message) && isRecord(message.result)
     ? { ...message, result: rewrite(message.result) }
     : message
 }
@@ -116,17 +112,15 @@ async function rewriteResults(
       headers,
     })
   if (!type.includes('text/event-stream')) return response
-  const decoder = new TextDecoder()
   const encoder = new TextEncoder()
-  let buffer = ''
+  const events = splitEvents()
   const rewriteBlock = (block: string) =>
     block
       .split('\n')
       .map((line) => {
         if (!line.startsWith('data:')) return line
-        const data = line.slice(line[5] === ' ' ? 6 : 5)
         try {
-          return `data: ${JSON.stringify(rewriteMessage(JSON.parse(data), rewrite))}`
+          return `data: ${JSON.stringify(rewriteMessage(JSON.parse(eventData(line)), rewrite))}`
         } catch {
           return line
         }
@@ -136,15 +130,12 @@ async function rewriteResults(
     response.body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
-          buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n')
-          let end: number
-          while ((end = buffer.indexOf('\n\n')) !== -1) {
-            controller.enqueue(encoder.encode(`${rewriteBlock(buffer.slice(0, end))}\n\n`))
-            buffer = buffer.slice(end + 2)
-          }
+          for (const block of events.push(chunk))
+            controller.enqueue(encoder.encode(`${rewriteBlock(block)}\n\n`))
         },
         flush(controller) {
-          if (buffer) controller.enqueue(encoder.encode(rewriteBlock(buffer)))
+          const rest = events.rest()
+          if (rest) controller.enqueue(encoder.encode(rewriteBlock(rest)))
         },
       }),
     ),
@@ -173,7 +164,7 @@ function toPlugin(
                     event,
                     relay(async () => {
                       const result = await run(
-                        isParams(request.params) ? request.params : undefined,
+                        isRecord(request.params) ? request.params : undefined,
                         event,
                       )
                       if (typeof result.ttlMs === 'number' && typeof result.cacheScope === 'string')
@@ -286,15 +277,10 @@ function reservedExpansion(uriTemplate: string) {
   }
 }
 
-type Converting = StandardTypedV1 & {
-  '~standard': { jsonSchema?: StandardJSONSchemaV1.Converter }
-}
-
 // h3-mcp 0.2.0 converts every tool's input schema again on each `tools/list`;
 // convert it once per side and target, and keep the schema's own validator.
-function convertOnce(schema: StandardTypedV1): Converting {
-  const standard = (schema as Converting)['~standard']
-  const converter = standard.jsonSchema
+function convertOnce(schema: StandardTypedV1): StandardTypedV1 | StandardJSONSchemaV1 {
+  const converter = converterOf(schema)
   if (!converter) return schema
   const converted = new Map<string, Record<string, unknown>>()
   const once = (side: 'input' | 'output') => (options: StandardJSONSchemaV1.Options) => {
@@ -304,7 +290,10 @@ function convertOnce(schema: StandardTypedV1): Converting {
     return json
   }
   return {
-    '~standard': { ...standard, jsonSchema: { input: once('input'), output: once('output') } },
+    '~standard': {
+      ...schema['~standard'],
+      jsonSchema: { input: once('input'), output: once('output') },
+    },
   }
 }
 
@@ -318,8 +307,7 @@ function toEngineTool(
     const result = await run(args, event)
     if ('resultType' in result || !isLegacy(event)) return stamp(result, event)
     const value = result.structuredContent
-    const isObject = typeof value === 'object' && value !== null && !Array.isArray(value)
-    if (value === undefined || (isObject && !wrapsSchema)) return result
+    if (value === undefined || (isRecord(value) && !wrapsSchema)) return result
     return { ...result, structuredContent: { result: value } }
   })
   const outputSchema = natural ? { outputSchema: advertisedOnly(natural) } : {}
@@ -452,7 +440,6 @@ function createNotifier() {
  */
 export const h3McpEngine: McpEngine<PluginOptions> = {
   name: 'h3-mcp',
-  supports: { plugins: true, sessions: true, legacyOnly: true },
   create(spec, plugins) {
     const {
       server,
@@ -575,7 +562,10 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
           if (refused) return refused
           if (guardCancellation && event.req.method === 'POST') {
             const cancellation = await findCancellation(event, bodyLimit)
-            if (cancellation === 'batch') return batchedCancellationResponse()
+            if (cancellation === 'batch')
+              return badRequest(
+                'MCP cancellation notifications cannot be batched on an endpoint without legacy sessions.',
+              )
             // Acknowledged without reaching anyone's in-flight request.
             if (cancellation) return toResponse(await guard.acknowledge(event), event)
           }

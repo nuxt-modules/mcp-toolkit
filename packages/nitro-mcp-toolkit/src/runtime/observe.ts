@@ -281,6 +281,21 @@ export function notifyAuth(observers: readonly McpObserver[], decision: McpAuthD
   }
 }
 
+/** Report a call refused for scopes, or for signing in, to the `auth` hooks. @internal */
+export function notifyScopeDenied(
+  observers: readonly McpObserver[],
+  event: H3Event,
+  denied: Pick<McpAuthDecision, 'kind' | 'name' | 'required' | 'missing'>,
+): void {
+  notifyAuth(observers, {
+    stage: 'scope',
+    outcome: 'denied',
+    event,
+    subject: subjectOf(event),
+    ...denied,
+  })
+}
+
 type Scopes<End> = { observer: McpObserver; scope: McpScope<End> }[]
 
 /** Start every observer's scope for one unit of work. @internal */
@@ -418,11 +433,7 @@ async function observe<R>(
     settled = settledError(error)
     if (settled.outcome === 'refused') {
       const data = asProtocolError(error)?.data
-      notifyAuth(observers, {
-        stage: 'scope',
-        outcome: 'denied',
-        event,
-        subject: subjectOf(event),
+      notifyScopeDenied(observers, event, {
         required: scopeList(data?.requiredScopes),
         missing: scopeList(data?.missingScopes),
         kind: operation.kind,

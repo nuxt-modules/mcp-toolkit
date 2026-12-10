@@ -2,6 +2,7 @@ import { HTTPError } from 'h3'
 import { McpError } from './errors.ts'
 import { defineMcpExtension } from './extension.ts'
 import { defineMcpResource } from './resource.ts'
+import { sha256, toBase64 } from './encoding.ts'
 import type { H3Event } from 'h3'
 import type { McpResource } from './definition.ts'
 import type { McpExtension, McpJsonValue } from './extension.ts'
@@ -36,7 +37,7 @@ export type McpSkills = readonly McpSkill[] | ((event: H3Event) => Awaitable<rea
  *
  * @internal
  */
-export const SKILL_FRONTMATTER = Symbol.for('nitro-mcp-toolkit.skill.frontmatter')
+const SKILL_FRONTMATTER = Symbol.for('nitro-mcp-toolkit.skill.frontmatter')
 
 type Frontmatter = { [key: string]: McpJsonValue }
 
@@ -145,11 +146,6 @@ export function frontmatterProblem(frontmatter: unknown, path: string): string |
   return undefined
 }
 
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)))
-  return `sha256:${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
-}
-
 function mimeTypeOf(file: string, text: boolean): string {
   const extension = file.includes('.') ? file.slice(file.lastIndexOf('.') + 1).toLowerCase() : ''
   return MIME_TYPES[extension] ?? (text ? 'text/plain' : 'application/octet-stream')
@@ -183,7 +179,7 @@ async function prepare(skill: McpSkill): Promise<PreparedSkill> {
           mimeType: mimeTypeOf(file, text),
           bytes,
           ...(text ? { text: content } : {}),
-          digest: await sha256(bytes),
+          digest: `sha256:${await sha256(new Uint8Array(bytes))}`,
         }
       }),
   )
@@ -231,12 +227,6 @@ function childrenOf(served: Served, uri: string): ResourceDescriptor[] | undefin
   return children.size ? [...children.values()] : undefined
 }
 
-function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
-
 function cursorOffset(cursor: unknown, total: number): number {
   if (cursor === undefined) return 0
   const offset = typeof cursor === 'string' && /^\d+$/.test(cursor) ? Number(cursor) : Number.NaN
@@ -252,6 +242,15 @@ function uriParam(params: Record<string, unknown> | undefined): string {
   return uri
 }
 
+function memo<K extends object, V>(compute: (key: K) => Promise<V>): (key: K) => Promise<V> {
+  const cache = new WeakMap<K, Promise<V>>()
+  return (key) => {
+    let value = cache.get(key)
+    if (!value) cache.set(key, (value = compute(key)))
+    return value
+  }
+}
+
 /**
  * The skills extension and the `skill://` resource template that serves its
  * files, for the skills an endpoint was given.
@@ -262,30 +261,14 @@ export function skillsFeature(skills: McpSkills): {
   extension: McpExtension
   resource: McpResource
 } {
-  const prepared = new WeakMap<McpSkill, Promise<PreparedSkill>>()
-  const perRequest = new WeakMap<H3Event, Promise<Served>>()
-  const prepareOnce = (skill: McpSkill) => {
-    let entry = prepared.get(skill)
-    if (!entry) {
-      entry = prepare(skill)
-      prepared.set(skill, entry)
-    }
-    return entry
-  }
-  const resolve = async (event: H3Event) =>
+  const prepareOnce = memo(prepare)
+  const servedFor = memo(async (event: H3Event) =>
     serve(
       await Promise.all(
         (typeof skills === 'function' ? await skills(event) : skills).map(prepareOnce),
       ),
-    )
-  const servedFor = (event: H3Event) => {
-    let served = perRequest.get(event)
-    if (!served) {
-      served = resolve(event)
-      perRequest.set(event, served)
-    }
-    return served
-  }
+    ),
+  )
 
   const extension = defineMcpExtension({
     id: SKILLS_EXTENSION,

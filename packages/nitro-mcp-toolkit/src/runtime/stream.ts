@@ -11,27 +11,17 @@ export function readMessages(
   done: (cancelled: boolean) => void,
 ): Response {
   const type = response.headers.get('content-type') ?? ''
-  if (response.body && type.includes('text/event-stream')) {
-    const decoder = new TextDecoder()
-    let buffer = ''
-    const read = (chunk: Uint8Array) => {
-      buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n')
-      let end: number
-      while ((end = buffer.indexOf('\n\n')) !== -1) {
-        const data = buffer
-          .slice(0, end)
+  if (type.includes('text/event-stream')) {
+    const events = splitEvents()
+    return onClose(response, done, (chunk) => {
+      for (const block of events.push(chunk)) {
+        const data = block
           .split('\n')
           .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(line[5] === ' ' ? 6 : 5))
+          .map(eventData)
           .join('\n')
-        buffer = buffer.slice(end + 2)
         if (data) message(parseJson(data))
       }
-    }
-    return new Response(onClose(response.body, done, read), {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
     })
   }
   if (response.body && type.includes('json')) {
@@ -77,25 +67,59 @@ function parseJson(text: string): unknown {
 }
 
 /**
- * Pass a stream through, handing `chunk` each piece and calling `done` once
- * when it ends, fails or is cancelled. `cancelled` is true when the reader
- * gave up on it, which for a response body means the client went away.
+ * Cut an event stream into whole events, normalising line ends: `push` returns
+ * the events a chunk completed, and `rest` what is left once the stream ends.
+ *
+ * @internal
+ */
+export function splitEvents() {
+  const decoder = new TextDecoder()
+  let buffer = ''
+  return {
+    push(chunk: Uint8Array): string[] {
+      buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n')
+      const events: string[] = []
+      let end: number
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        events.push(buffer.slice(0, end))
+        buffer = buffer.slice(end + 2)
+      }
+      return events
+    },
+    rest: () => buffer,
+  }
+}
+
+/** The value of an event's `data:` line. @internal */
+export function eventData(line: string): string {
+  return line.slice(line[5] === ' ' ? 6 : 5)
+}
+
+/**
+ * Pass a response's body through, handing `chunk` each piece and calling `done`
+ * once when it ends, fails or is cancelled, or at once without a body.
+ * `cancelled` is true when the reader gave up on it, which for a response body
+ * means the client went away.
  *
  * @internal
  */
 export function onClose(
-  body: ReadableStream<Uint8Array>,
+  response: Response,
   done: (cancelled: boolean) => void,
   chunk?: (value: Uint8Array) => void,
-): ReadableStream<Uint8Array> {
+): Response {
+  if (!response.body) {
+    done(false)
+    return response
+  }
   let closed = false
   const close = (cancelled: boolean) => {
     if (closed) return
     closed = true
     done(cancelled)
   }
-  const reader = body.getReader()
-  return new ReadableStream({
+  const reader = response.body.getReader()
+  const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         const { done: finished, value } = await reader.read()
@@ -115,5 +139,10 @@ export function onClose(
       close(true)
       return reader.cancel(reason)
     },
+  })
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
   })
 }

@@ -1,15 +1,11 @@
 import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
-import type {
-  McpOAuthApiKeys,
-  McpOAuthOptions,
-  McpOAuthServiceToken,
-  McpOAuthSetup,
-} from '../oauth.ts'
+import { connectorOptions } from '../oauth.ts'
+import type { McpOAuthConnectorOptions, McpOAuthOptions, McpOAuthSetup } from '../oauth.ts'
 
 const DEFAULT_AUTH_SERVER = 'default'
 
-export interface OktaOAuthOptions {
+export interface OktaOAuthOptions extends McpOAuthConnectorOptions {
   /**
    * This MCP endpoint as a resource identifier: a path on the site's origin,
    * or a URL. Defaults to the route of the `mcp()` serving it. Also the
@@ -38,14 +34,6 @@ export interface OktaOAuthOptions {
   authorizationServerId?: string
   /** Access-token `aud`. Defaults to `resource`. */
   audience?: string | string[]
-  /** Replaces the advertised scopes, which default to those the definitions declare. */
-  scopes?: string[]
-  /** Advertised beside the scopes the definitions declare. */
-  extraScopes?: string[]
-  /** Static bearer tokens for callers that cannot sign in. Runtime only: not in module options. */
-  serviceTokens?: McpOAuthServiceToken[]
-  /** API keys accepted beside access tokens. Runtime only: not in module options. */
-  apiKeys?: McpOAuthApiKeys
 }
 
 function issuerFromDomain(domain: string, authorizationServerId: string): string {
@@ -98,7 +86,7 @@ export function okta(
   }
 
   return {
-    ...(options.resource ? { resource: options.resource } : {}),
+    ...connectorOptions(options),
     issuer: normalized,
     // `sub` is the user's login by default, often an email; `uid` is the Okta user ID.
     userIdClaim: 'uid',
@@ -106,9 +94,5 @@ export function okta(
       jwks: `${normalized}/v1/keys`,
       ...(options.audience !== undefined ? { audience: options.audience } : {}),
     },
-    ...(options.scopes ? { scopes: options.scopes } : {}),
-    ...(options.extraScopes ? { extraScopes: options.extraScopes } : {}),
-    ...(options.serviceTokens ? { serviceTokens: options.serviceTokens } : {}),
-    ...(options.apiKeys ? { apiKeys: options.apiKeys } : {}),
   }
 }

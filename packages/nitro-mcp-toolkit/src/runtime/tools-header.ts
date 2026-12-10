@@ -1,3 +1,5 @@
+import { badRequest } from './engines/gate.ts'
+
 /**
  * Parse the `X-MCP-Tools` header. `undefined` means the header is absent
  * (no filter). An empty or whitespace-only value is an empty allowlist.
@@ -28,11 +30,7 @@ export function unknownToolNames(toolNames: ReadonlySet<string>, requested: Set<
 
 /** @internal */
 export function unknownToolsResponse(unknownNames: string[]): Response {
-  return new Response(
-    JSON.stringify({
-      statusCode: 400,
-      message: `Unknown MCP tool${unknownNames.length > 1 ? 's' : ''}: ${unknownNames.join(', ')}`,
-    }),
-    { status: 400, headers: { 'content-type': 'application/json' } },
+  return badRequest(
+    `Unknown MCP tool${unknownNames.length > 1 ? 's' : ''}: ${unknownNames.join(', ')}`,
   )
 }

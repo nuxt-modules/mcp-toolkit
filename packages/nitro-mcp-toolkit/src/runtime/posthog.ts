@@ -1,4 +1,5 @@
-import { asProtocolError } from './errors.ts'
+import { asProtocolError, isRecord } from './errors.ts'
+import { sha256 } from './encoding.ts'
 import { scrub } from './scrub.ts'
 import { callerOf } from './caller.ts'
 import type { H3Event } from 'h3'
@@ -15,6 +16,12 @@ import type {
 type Awaitable<T> = T | Promise<T>
 type Properties = Record<string, unknown>
 type ClientInfo = { name: string; version?: string }
+type Source = {
+  client?: ClientInfo
+  sessionId?: string
+  protocolVersion?: string
+  traceId?: string
+}
 
 /** An event as `posthog-node`'s `capture()` takes it. */
 export interface McpPostHogMessage {
@@ -143,10 +150,6 @@ const CREDENTIAL_KEYS = new Set([
   'clientsecret',
   'privatekey',
 ])
-
-function isRecord(value: unknown): value is Properties {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
@@ -315,9 +318,7 @@ function callerIdentity(event: H3Event): McpPostHogIdentity | undefined {
 }
 
 async function hashed(sessionId: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId))
-  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0'))
-  return `ses_${hex.join('').slice(0, 32)}`
+  return `ses_${(await sha256(sessionId)).slice(0, 32)}`
 }
 
 /**
@@ -404,21 +405,35 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     }
   }
 
+  type Who = Awaited<ReturnType<typeof attribution>>
+
+  // The properties every event carries; callers add `who.set` last.
+  function common(event: H3Event, who: Who, source: Source, server?: string): Properties {
+    return {
+      ...serverProperties(event, server),
+      ...clientProperties(source.client, source.sessionId),
+      ...present('$mcp_protocol_version', source.protocolVersion),
+      $session_id: who.sessionId,
+      ...present('$trace_id', source.traceId),
+      ...who.person,
+    }
+  }
+
+  function capture(who: Who, message: Omit<McpPostHogMessage, 'distinctId' | 'groups'>): void {
+    client.capture({
+      distinctId: who.distinctId,
+      ...(who.groups ? { groups: who.groups } : {}),
+      ...message,
+    })
+  }
+
   async function toolCall(operation: McpOperationInfo, end: McpOperationEnd, startedAt: Date) {
     const { event, name } = operation
     const who = await attribution(event, operation.sessionId)
     const failed = end.outcome !== 'success'
     const message = failed ? errorMessage(end) : undefined
     const status = failed ? statusOf(end.error) : undefined
-    const shared = {
-      ...serverProperties(event, undefined),
-      ...clientProperties(operation.client, operation.sessionId),
-      ...present('$mcp_protocol_version', operation.protocolVersion),
-      $session_id: who.sessionId,
-      ...present('$trace_id', operation.traceId),
-      $mcp_tool_name: cut(name, MAX_NAME),
-      ...who.person,
-    }
+    const shared = { ...common(event, who, operation), $mcp_tool_name: cut(name, MAX_NAME) }
 
     const properties: Properties = {
       ...shared,
@@ -440,11 +455,9 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...present('$mcp_error_status', status),
       ...who.set,
     }
-    client.capture({
-      distinctId: who.distinctId,
+    capture(who, {
       event: '$mcp_tool_call',
       timestamp: startedAt,
-      ...(who.groups ? { groups: who.groups } : {}),
       properties: payloads
         ? withPayloads(properties, name, operation.arguments, end.result)
         : properties,
@@ -462,24 +475,17 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     const who = await attribution(event, operation.sessionId)
     const failed = end.outcome !== 'success'
     const message = failed ? errorMessage(end) : undefined
-    client.capture({
-      distinctId: who.distinctId,
+    capture(who, {
       event: '$mcp_resource_read',
       timestamp: startedAt,
-      ...(who.groups ? { groups: who.groups } : {}),
       properties: {
-        ...serverProperties(event, undefined),
-        ...clientProperties(operation.client, operation.sessionId),
-        ...present('$mcp_protocol_version', operation.protocolVersion),
-        $session_id: who.sessionId,
-        ...present('$trace_id', operation.traceId),
+        ...common(event, who, operation),
         $mcp_resource_name: cut(scrub(operation.uri ?? operation.name), MAX_TEXT),
         $mcp_is_error: failed,
         $mcp_duration_ms: Math.round(end.durationMs),
         ...sizeProperties(end),
         ...(failed ? { $mcp_error_type: errorType(end) } : {}),
         ...present('$mcp_error_message', message && cut(scrub(message), MAX_TEXT)),
-        ...who.person,
         ...who.set,
       },
     })
@@ -509,16 +515,12 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       : (text(meta?.[PROTOCOL_VERSION_META]) ?? text(event.req.headers.get('mcp-protocol-version')))
     const who = await attribution(event, message.sessionId)
     const tools = Array.isArray(result?.tools) ? result.tools : []
-    client.capture({
-      distinctId: who.distinctId,
+    const source = { client: reported, sessionId: message.sessionId, protocolVersion: version }
+    capture(who, {
       event: name,
       timestamp: startedAt,
-      ...(who.groups ? { groups: who.groups } : {}),
       properties: {
-        ...serverProperties(event, undefined),
-        ...clientProperties(reported, message.sessionId),
-        ...present('$mcp_protocol_version', version),
-        $session_id: who.sessionId,
+        ...common(event, who, source),
         $mcp_duration_ms: Math.round(message.durationMs),
         ...(initialize
           ? {}
@@ -528,7 +530,6 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
                 .filter((tool) => tool !== undefined)
                 .map((tool) => cut(tool, MAX_NAME)),
             }),
-        ...who.person,
         ...who.set,
       },
     })
@@ -537,18 +538,13 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
   async function feedback(report: McpFeedbackReport, event: H3Event) {
     const who = await attribution(event, report.sessionId)
     const intent = [report.summary, report.details].filter(Boolean).join('\n\n')
-    client.capture({
-      distinctId: who.distinctId,
+    const source = { ...report, protocolVersion: event.context.mcp?.protocolVersion }
+    capture(who, {
       event: '$mcp_feedback',
       uuid: report.id,
       timestamp: new Date(report.receivedAt),
-      ...(who.groups ? { groups: who.groups } : {}),
       properties: {
-        ...serverProperties(event, report.server.name),
-        ...clientProperties(report.client, report.sessionId),
-        ...present('$mcp_protocol_version', event.context.mcp?.protocolVersion),
-        $session_id: who.sessionId,
-        ...present('$trace_id', report.traceId),
+        ...common(event, who, source, report.server.name),
         $mcp_resource_name: feedbackTool,
         // The report's text was scrubbed when the feedback tool received it.
         $mcp_feedback_type: FEEDBACK_TYPES[report.kind],
@@ -569,7 +565,6 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         $mcp_intent: cut(intent, MAX_TEXT),
         $mcp_intent_source: 'context_parameter',
         ...modelProperties(report.model),
-        ...who.person,
         ...who.set,
       },
     })

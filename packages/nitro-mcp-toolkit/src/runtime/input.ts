@@ -1,4 +1,6 @@
-import { configError, mcpErrors } from './errors.ts'
+import { configError, isRecord, mcpErrors } from './errors.ts'
+import { constantTimeEqual } from './engines/gate.ts'
+import { toBase64 } from './encoding.ts'
 import type { H3Event } from 'h3/generic'
 import type {
   ClientCapabilities,
@@ -44,10 +46,6 @@ function requiredCapabilities(request: InputRequest): Requirement[] | undefined 
     default:
       return undefined
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function ownObject(value: unknown, key: string): Record<string, unknown> | undefined {
@@ -232,21 +230,12 @@ const utf8 = new TextEncoder()
 const utf8Decoder = new TextDecoder()
 
 function toBase64Url(bytes: Uint8Array): string {
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+  return toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
 function fromBase64Url(value: string): Uint8Array {
   const binary = atob(value.replaceAll('-', '+').replaceAll('_', '/'))
   return Uint8Array.from(binary, (character) => character.charCodeAt(0))
-}
-
-function tagEquals(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let index = 0; index < a.length; index++) diff |= a.charCodeAt(index) ^ b.charCodeAt(index)
-  return diff === 0
 }
 
 const invalidRequestState = () => mcpErrors.INVALID_REQUEST_STATE()
@@ -315,7 +304,9 @@ export function defineRequestState<T = unknown>(
       if (!state.startsWith(STATE_PREFIX) || separator <= STATE_PREFIX.length)
         throw invalidRequestState()
       const body = state.slice(STATE_PREFIX.length, separator)
-      if (!tagEquals(state.slice(separator + 1), toBase64Url(await sign(STATE_PREFIX + body))))
+      if (
+        !constantTimeEqual(toBase64Url(await sign(STATE_PREFIX + body)), state.slice(separator + 1))
+      )
         throw invalidRequestState()
 
       let envelope: unknown
@@ -329,7 +320,7 @@ export function defineRequestState<T = unknown>(
       if (typeof exp !== 'number' || exp < Date.now()) throw invalidRequestState()
       if (bind === undefined) {
         if (b !== undefined) throw invalidRequestState()
-      } else if (typeof b !== 'string' || !tagEquals(b, await bindTag(event, bind))) {
+      } else if (typeof b !== 'string' || !constantTimeEqual(await bindTag(event, bind), b)) {
         throw invalidRequestState()
       }
       // Sealed by this codec with a payload of type T, and the signature checked above.

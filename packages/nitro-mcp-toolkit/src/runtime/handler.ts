@@ -1,8 +1,8 @@
-import { configError } from './errors.ts'
+import { configError, isRecord } from './errors.ts'
 import { H3Event, HTTPError, toResponse } from 'h3'
 import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
-import { authChallenge, constantTimeEqual, createGate } from './engines/gate.ts'
+import { authChallenge, constantTimeEqual, createGate, credentialSources } from './engines/gate.ts'
 import { refusalOptions, refusalResponse } from './refusal.ts'
 import type { McpRefusal, McpRefusalHook } from './refusal.ts'
 import { assertMcpOAuth } from './auth.ts'
@@ -31,7 +31,7 @@ import type { McpNodeEvent } from './node-event.ts'
 import { parseMcpToolsHeader, unknownToolNames, unknownToolsResponse } from './tools-header.ts'
 import { resolveDefinitions, summarize } from './validate.ts'
 import { buildDefinition } from './definition.ts'
-import { engineBatchLimit, engineBodyLimit, peekBody } from './cancellation.ts'
+import { engineBatchLimit, engineBodyLimit, peekBody, sessionsEnabled } from './cancellation.ts'
 import { onClose } from './stream.ts'
 import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
@@ -56,6 +56,7 @@ import {
   catalogMark,
   finish,
   notifyAuth,
+  notifyScopeDenied,
   observeAdded,
   rejection,
   safely,
@@ -373,11 +374,10 @@ function withOAuthChallenge(response: Response, event: H3Event, oauth: McpOAuth)
 
 /** Whether a request carries none of the credentials `auth` reads. */
 function presentsNoCredential(auth: McpAuthOptions): (event: H3Event) => boolean {
-  const schemes = auth.schemes ?? ['bearer', 'api-key']
-  const header = (auth.header ?? 'x-api-key').trim().toLowerCase()
+  const { schemes, header } = credentialSources(auth)
   return (event) =>
     !event.req.headers.has('authorization') &&
-    !(schemes.includes('api-key') && event.req.headers.has(header))
+    !(schemes.has('api-key') && event.req.headers.has(header))
 }
 
 /** RFC 6750 `error_description` allows printable ASCII except `"` and `\\`. */
@@ -614,12 +614,13 @@ export function serveWithEngine<Plugins>(
         ? configuredOAuth[oauthBuild](declaring, authorize)
         : buildMcpOAuth(configuredOAuth, declaring, authorize)
   const configured = resolveAuth(oauth?.auth ?? configuredAuth)
+  const authenticates = configured && configured.enabled !== false ? configured : undefined
   const tracing =
     tracingOptions === false
       ? undefined
       : createTracing(
           tracingOptions ?? {},
-          Boolean(configured && configured.enabled !== false),
+          Boolean(authenticates),
           // Read per span, once the catalog below is built.
           (method, target) =>
             method === 'tools/call'
@@ -630,7 +631,7 @@ export function serveWithEngine<Plugins>(
 
   if (oauth !== undefined && configuredAuth !== undefined)
     throw configError('mcp.AUTH_CONFLICT', 'MCP auth and oauth cannot both be configured.')
-  if (authorize && !(configured && configured.enabled !== false))
+  if (authorize && !authenticates)
     throw configError(
       'mcp.AUTHORIZE_WITHOUT_AUTH',
       'MCP authorize requires `oauth` or `auth` to identify the caller.',
@@ -646,11 +647,8 @@ export function serveWithEngine<Plugins>(
       `[nitro-mcp-toolkit] ${oauth.metadata.resource} issues its own tokens without \`authorize\`, so every signed-in user can receive every scope its definitions declare. Return the scopes each user may have from \`authorize\`.`,
     )
   const observedAuth =
-    observers.some((observer) => observer.auth) &&
-    configured &&
-    configured.enabled !== false &&
-    configured.validate
-      ? configured
+    observers.some((observer) => observer.auth) && authenticates?.validate
+      ? authenticates
       : undefined
   const authentication = observedAuth
     ? observeAuthentication(observedAuth, observers, Boolean(authorize))
@@ -702,11 +700,7 @@ export function serveWithEngine<Plugins>(
               !(await enabledByName(event, refused.call.name))
             )
               return true
-            notifyAuth(observers, {
-              stage: 'scope',
-              outcome: 'denied',
-              event,
-              subject: event.context.oauth?.sub,
+            notifyScopeDenied(observers, event, {
               required: refused.call.scopes,
               missing: refused.missing,
               kind: refused.call.kind,
@@ -922,14 +916,11 @@ export function serveWithEngine<Plugins>(
     let list = false
     const calls = new Set<string>()
     for (const message of Array.isArray(body) ? body : [body]) {
-      if (typeof message !== 'object' || message === null || !('method' in message)) continue
+      if (!isRecord(message)) continue
       if (message.method === 'tools/list') list = true
       else if (
         message.method === 'tools/call' &&
-        'params' in message &&
-        typeof message.params === 'object' &&
-        message.params !== null &&
-        'name' in message.params &&
+        isRecord(message.params) &&
         typeof message.params.name === 'string'
       )
         calls.add(message.params.name)
@@ -991,11 +982,7 @@ export function serveWithEngine<Plugins>(
   const originGate = admitsAnonymous && createGate({ origin: resolvedOrigin })
   const challengeFor = oauth?.[oauthChallenge]
   const toolChallenge = (signIn: McpSignIn, event: H3Event): string => {
-    notifyAuth(observers, {
-      stage: 'scope',
-      outcome: 'denied',
-      event,
-      subject: event.context.oauth?.sub,
+    notifyScopeDenied(observers, event, {
       required: signIn.required,
       missing: signIn.missing,
       kind: 'tool',
@@ -1022,7 +1009,7 @@ export function serveWithEngine<Plugins>(
   assertSupported(engine, {
     // An h3-mcp plugin passed as an extension, as a plugins file can on the SDK engine.
     plugins: plugins !== undefined || !extensions.every(isMcpExtension),
-    sessions: session === true || (typeof session === 'object' && session.enabled !== false),
+    sessions: sessionsEnabled(session),
     legacyOnly: era === 'legacy',
   })
   for (const extension of installed) extension.setup?.()
@@ -1052,10 +1039,7 @@ export function serveWithEngine<Plugins>(
       if (refusedOrigin) return refusedOrigin
       const refused = await refuseOutOfScope(event, scoped, engineBodyLimit(limits))
       if (refused) {
-        notifyAuth(observers, {
-          stage: 'scope',
-          outcome: 'denied',
-          event,
+        notifyScopeDenied(observers, event, {
           required: refused.call.scopes,
           missing: refused.missing,
           kind: refused.call.kind,
@@ -1176,21 +1160,11 @@ export function serveWithEngine<Plugins>(
         }
         const rejected = rejection(response.status, event)
         const fields = { status: response.status, ...(rejected ? { rejected } : {}) }
-        if (
-          !response.body ||
-          !response.headers.get('content-type')?.includes('text/event-stream')
-        ) {
+        if (!response.headers.get('content-type')?.includes('text/event-stream')) {
           end(fields)
           return response
         }
-        return new Response(
-          onClose(response.body, () => end(fields)),
-          {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers,
-          },
-        )
+        return onClose(response, () => end(fields))
       }
     : messaged
 

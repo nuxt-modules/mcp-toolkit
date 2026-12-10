@@ -1,14 +1,12 @@
-import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
+import { peekMessages } from './cancellation.ts'
+import { isRecord } from './errors.ts'
 import { rejection, safely } from './observe.ts'
 import { readJson, readMessages } from './stream.ts'
 import type { H3Event } from 'h3'
+import type { EngineLimits } from './cancellation.ts'
 import type { McpMessage, McpObserver } from './observe.ts'
 
 type Request = Pick<McpMessage, 'method' | 'id' | 'params'>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 // An Events subscriber's webhook signing secret, which observers must never see.
 function withoutSecret(method: string, params: Record<string, unknown>): Record<string, unknown> {
@@ -46,27 +44,22 @@ export async function serveMessages(
   observers: readonly McpObserver[],
   event: H3Event,
   next: (event: H3Event) => Promise<Response>,
-  limits: { maxBodySize?: number; maxBatchSize?: number },
+  limits: EngineLimits,
 ): Promise<Response> {
   if (event.req.method !== 'POST') return next(event)
   const startedAt = performance.now()
-  // Read under tracing's limit, so the two share one parse of the body.
-  const body = await peekBody(event, limits.maxBodySize ?? ENGINE_MAX_BODY_SIZE)
-  const values = Array.isArray(body) ? body : [body]
+  // Read as tracing reads it, so the two share one parse of the body.
+  const values = await peekMessages(event, limits)
   const watching = (observer: McpObserver, method: string) =>
     observer.message !== undefined &&
     (!observer.messageMethods || observer.messageMethods.includes(method))
   // Only messages someone watches are reported, so no other answer is read.
-  const requests =
-    Array.isArray(body) && limits.maxBatchSize !== undefined && body.length > limits.maxBatchSize
-      ? []
-      : values
-          .map(readRequest)
-          .filter(
-            (request): request is Request =>
-              request !== undefined &&
-              observers.some((observer) => watching(observer, request.method)),
-          )
+  const requests = values
+    .map(readRequest)
+    .filter(
+      (request): request is Request =>
+        request !== undefined && observers.some((observer) => watching(observer, request.method)),
+    )
 
   const response = await next(event)
   if (!requests.length || rejection(response.status, event)) return response

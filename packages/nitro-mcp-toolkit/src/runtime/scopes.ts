@@ -1,4 +1,4 @@
-import { asProtocolError, mcpErrors, protocolData } from './errors.ts'
+import { asProtocolError, isRecord, mcpErrors, protocolData } from './errors.ts'
 import { peekBody } from './cancellation.ts'
 import { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 import type { H3Event } from 'h3'
@@ -231,10 +231,6 @@ export function scopedCalls(
     })
   }
   return calls
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**

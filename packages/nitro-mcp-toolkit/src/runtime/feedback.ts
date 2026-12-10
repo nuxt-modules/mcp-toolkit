@@ -209,20 +209,12 @@ const DESCRIPTION =
 const ACKNOWLEDGEMENT =
   "Feedback recorded for this server's maintainers. It does not change the available tools: continue the user's task with them."
 
-async function resolveSecret(
-  secret: McpSecret | undefined,
-  defaults: readonly string[],
-  event: McpEvent,
-): Promise<string | undefined> {
-  if (typeof secret === 'function') return secret(event)
-  const names = secret ? (typeof secret.env === 'string' ? [secret.env] : secret.env) : defaults
-  return envValue(names)
+function envNames({ env }: { env: string | readonly string[] }): readonly string[] {
+  return typeof env === 'string' ? [env] : env
 }
 
-function describeSecret(secret: McpSecret | undefined, defaults: readonly string[]): string {
-  if (typeof secret === 'function') return 'its token function'
-  const names = secret ? (typeof secret.env === 'string' ? [secret.env] : secret.env) : defaults
-  return names.join(' or ')
+async function resolveSecret(secret: McpSecret, event: McpEvent): Promise<string | undefined> {
+  return typeof secret === 'function' ? secret(event) : envValue(envNames(secret))
 }
 
 function assertSecret(value: unknown, field: string): void {
@@ -254,17 +246,21 @@ function isServerFailure(failure: unknown): boolean {
 
 function webhook(options: McpFeedbackWebhookOptions): McpFeedbackDestination {
   return async (report, event) => {
-    const url =
-      typeof options.url === 'string' ? options.url : await resolveSecret(options.url, [], event)
+    const secret = options.url
+    const url = typeof secret === 'string' ? secret : await resolveSecret(secret, event)
     if (!url) {
-      console.warn(
-        `[nitro-mcp-toolkit] Feedback not sent to the webhook: ${describeSecret(typeof options.url === 'string' ? undefined : options.url, [])} is not set.`,
-      )
+      const source =
+        typeof secret === 'string'
+          ? ''
+          : typeof secret === 'function'
+            ? 'its token function'
+            : envNames(secret).join(' or ')
+      console.warn(`[nitro-mcp-toolkit] Feedback not sent to the webhook: ${source} is not set.`)
       return
     }
     const headers: Record<string, string> = { 'content-type': 'application/json' }
     for (const [name, value] of Object.entries(options.headers ?? {})) {
-      const resolved = typeof value === 'string' ? value : await resolveSecret(value, [], event)
+      const resolved = typeof value === 'string' ? value : await resolveSecret(value, event)
       if (resolved) headers[name] = resolved
     }
     // The user and session stay on the server; only in-process code receives them.

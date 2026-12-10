@@ -1,7 +1,7 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition, definitionSchemas } from './definition.ts'
-import { asRequestError } from './errors.ts'
-import { resolveSchema, validate } from './schema.ts'
+import { asRequestError, isRecord } from './errors.ts'
+import { converterOf, resolveSchema, validate } from './schema.ts'
 import { requireAccount, requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
@@ -19,17 +19,6 @@ import type { McpPrompt } from './definition.ts'
 type Schema = StandardTypedV1
 type Awaitable<T> = T | Promise<T>
 type Json = Record<string, unknown>
-type Converting = StandardTypedV1 & {
-  '~standard': {
-    validate?: (value: unknown) => Promise<unknown> | unknown
-    jsonSchema?: StandardJSONSchemaV1.Converter
-  }
-}
-
-function isRecord(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function literalType(value: unknown): string | undefined {
   if (value === null) return 'null'
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
@@ -99,8 +88,9 @@ function coercibleProperties(json: Json): Map<string, ReadonlySet<string>> {
 
 // MCP sends every prompt argument as a string; coerce primitive fields before validation.
 function coercePromptSchema(schema: StandardTypedV1): StandardTypedV1 {
-  const { validate: hasValidate, jsonSchema: converter } = (schema as Converting)['~standard']
-  if (!hasValidate || !converter) return schema
+  const standard: StandardTypedV1.Props & { validate?: unknown } = schema['~standard']
+  const converter = converterOf(schema)
+  if (!standard.validate || !converter) return schema
   let coercers: Map<string, ReadonlySet<string>> | undefined
   const getCoercers = () => {
     if (!coercers) coercers = coercibleProperties(converter.input({ target: 'draft-2020-12' }))
@@ -257,6 +247,17 @@ export function defineMcpPrompt(
         icons,
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
       }
+      const expand = async (
+        event: H3Event,
+        run: (event: McpEvent) => Awaitable<McpPromptReturn>,
+      ) => {
+        requireAccess(event)
+        try {
+          return toPromptResult(await run(attachNotify(event, notify)))
+        } catch (error) {
+          throw asRequestError(error)
+        }
+      }
 
       if ('inputSchema' in definition && definition.inputSchema) {
         const { inputSchema, handler } = definition
@@ -265,14 +266,8 @@ export function defineMcpPrompt(
           ...advertised,
           arguments: resolved && coercePromptSchema(resolved),
           // The engine has validated `args` against the schema.
-          get: async (args: StandardTypedV1.InferOutput<Schema>, event: H3Event) => {
-            requireAccess(event)
-            try {
-              return toPromptResult(await handler(args, attachNotify(event, notify)))
-            } catch (error) {
-              throw asRequestError(error)
-            }
-          },
+          get: (args: StandardTypedV1.InferOutput<Schema>, event: H3Event) =>
+            expand(event, (mcpEvent) => handler(args, mcpEvent)),
         })
         return
       }
@@ -290,14 +285,8 @@ export function defineMcpPrompt(
                 return complete(context, event)
               }),
           })),
-          get: async (parsed: Record<string, string>, event: H3Event) => {
-            requireAccess(event)
-            try {
-              return toPromptResult(await handler(parsed, attachNotify(event, notify)))
-            } catch (error) {
-              throw asRequestError(error)
-            }
-          },
+          get: (parsed: Record<string, string>, event: H3Event) =>
+            expand(event, (mcpEvent) => handler(parsed, mcpEvent)),
         })
         return
       }
@@ -305,14 +294,7 @@ export function defineMcpPrompt(
       const { handler } = definition
       into.prompts.push({
         ...advertised,
-        get: async (_args: unknown, event: H3Event) => {
-          requireAccess(event)
-          try {
-            return toPromptResult(await handler(attachNotify(event, notify)))
-          } catch (error) {
-            throw asRequestError(error)
-          }
-        },
+        get: (_args: unknown, event: H3Event) => expand(event, handler),
       })
     },
   }

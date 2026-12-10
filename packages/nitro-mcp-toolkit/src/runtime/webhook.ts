@@ -1,3 +1,5 @@
+import { constantTimeEqual } from './engines/gate.ts'
+import { hex, toBase64 } from './encoding.ts'
 import type { H3Event } from 'h3'
 
 type Awaitable<T> = T | Promise<T>
@@ -130,14 +132,6 @@ export const VERIFIED_FOR_MS = 86_400_000
 
 const encoder = new TextEncoder()
 
-function hex(bytes: ArrayBuffer | Uint8Array): string {
-  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-export async function sha256(value: string): Promise<string> {
-  return hex(await crypto.subtle.digest('SHA-256', encoder.encode(value)))
-}
-
 export function randomId(): string {
   return hex(crypto.getRandomValues(new Uint8Array(16)))
 }
@@ -178,7 +172,7 @@ async function sign(secret: string, id: string, timestamp: string, body: string)
     ['sign'],
   )
   const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(`${id}.${timestamp}.${body}`))
-  return `v1,${btoa(String.fromCharCode(...new Uint8Array(mac)))}`
+  return `v1,${toBase64(new Uint8Array(mac))}`
 }
 
 function isPrivateIPv4(host: string): boolean {
@@ -304,19 +298,13 @@ export async function verifyCallback(
   } catch {
     echoed = undefined
   }
-  return typeof echoed === 'string' && equal(echoed, challenge) ? undefined : 'challenge_failed'
-}
-
-function equal(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let difference = 0
-  for (let index = 0; index < a.length; index++)
-    difference |= a.charCodeAt(index) ^ b.charCodeAt(index)
-  return difference === 0
+  return typeof echoed === 'string' && constantTimeEqual(challenge, echoed)
+    ? undefined
+    : 'challenge_failed'
 }
 
 /** One delivery attempt, and whether another would be pointless. */
-export interface McpDeliveryAttempt {
+interface McpDeliveryAttempt {
   status?: number
   reason?: McpEventDeliveryFailure
   /** Delivered, or a failure no retry can fix: `410`, `413`, a redirect, an oversized body or a refused destination. */

@@ -42,7 +42,7 @@ export function assertAbsoluteHttpUrl(value: string, label: string, allowQuery =
  * request's `Host`, which a client controls: the site URL, then Vercel's
  * production or branch domain, then `localhost` in development.
  */
-export function siteOrigin(): string {
+function siteOrigin(): string {
   for (const name of SITE_URL_ENV) {
     const value = envValue([name])
     if (value) return assertAbsoluteHttpUrl(value, `\`${name}\``).origin
@@ -73,8 +73,8 @@ export function onSiteOrigin(value: string): string {
     : value
 }
 
-export function normalizeResource(resource: string): string {
-  const url = assertAbsoluteHttpUrl(resource, '`resource`')
+export function normalizeUrl(value: string, label: string): string {
+  const url = assertAbsoluteHttpUrl(value, label)
   return url.href.replace(/\/+$/, '') || url.origin
 }
 
@@ -101,4 +101,12 @@ export function protectedResourceMetadataUrl(resource: string): URL {
  */
 export function authorizationServerMetadataUrl(issuer: string): URL {
   return wellKnown('oauth-authorization-server', issuer, '`issuer`')
+}
+
+/** Where an issuer's metadata may be: RFC 8414 first, then OpenID discovery. */
+export function issuerMetadataUrls(issuer: string): URL[] {
+  return [
+    authorizationServerMetadataUrl(issuer),
+    new URL(`${issuer}/.well-known/openid-configuration`),
+  ]
 }
