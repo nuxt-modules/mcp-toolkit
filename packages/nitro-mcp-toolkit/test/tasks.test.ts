@@ -15,10 +15,14 @@ async function rpc(
   handler: McpHandler,
   method: string,
   params: Record<string, unknown> = {},
-  { declare = true, user = 'ada' } = {},
+  {
+    declare = true,
+    user = 'ada',
+    waitUntil,
+  }: { declare?: boolean; user?: string; waitUntil?: (promise: Promise<unknown>) => void } = {},
 ) {
   const name = params.name ?? params.taskId
-  const response = await handler.fetch(
+  const request = Object.assign(
     new Request('http://localhost/mcp', {
       method: 'POST',
       headers: {
@@ -44,7 +48,10 @@ async function rpc(
         },
       }),
     }),
+    // What serverless runtimes attach so work can outlive the response.
+    waitUntil ? { waitUntil } : {},
   )
+  const response = await handler.fetch(request)
   const body = (await response.json()) as { result?: Record<string, any>; error?: { code: number } }
   return { status: response.status, ...body }
 }
@@ -137,6 +144,34 @@ describe('tasks extension', () => {
     expect(completed.result).toMatchObject({
       status: 'completed',
       result: { content: [{ type: 'text', text: 'done {"action":"accept"}' }] },
+    })
+  })
+
+  it("keeps the request alive with the runtime's waitUntil until the task settles", async () => {
+    const { handler, finish } = taskEndpoint()
+    const kept: Promise<unknown>[] = []
+    const created = await rpc(
+      handler,
+      'tools/call',
+      { name: 'render', arguments: {} },
+      { waitUntil: (promise) => kept.push(promise) },
+    )
+    const taskId = created.result!.taskId as string
+    expect(kept).toHaveLength(1)
+
+    let settled = false
+    void kept[0]!.then(() => (settled = true))
+    await settle()
+    expect(settled).toBe(false)
+
+    await rpc(handler, 'tasks/update', {
+      taskId,
+      inputResponses: { confirm: { action: 'accept' } },
+    })
+    finish('done')
+    await kept[0]
+    expect((await rpc(handler, 'tasks/get', { taskId })).result).toMatchObject({
+      status: 'completed',
     })
   })
 
