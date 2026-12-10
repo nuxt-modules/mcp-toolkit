@@ -1015,6 +1015,8 @@ export function serveWithEngine<Plugins>(
   for (const extension of installed) extension.setup?.()
   const handler = engine.create(spec, plugins)
   served = handler
+  // Origin and auth alone, for a request the endpoint refuses before any engine serves it.
+  const accessGate = createGate(spec)
 
   const execute = async (event: H3Event): Promise<Response> => {
     if (installed.length) servedExtensions.set(event, installed)
@@ -1022,10 +1024,7 @@ export function serveWithEngine<Plugins>(
     if (unknownNames.length) {
       // Origin and auth must run first: a 400 on the name would otherwise
       // tell an unauthenticated caller whether the tool exists.
-      const gated = await handler.gate(event)
-      if (gated.status === 401 || gated.status === 403) return gated
-      await gated.body?.cancel()
-      return unknownToolsResponse(unknownNames)
+      return (await accessGate(event)) ?? unknownToolsResponse(unknownNames)
     }
 
     // An anonymous call naming a private resource or prompt, refused before a stream can commit `200`.

@@ -415,9 +415,6 @@ export const sdkEngine: McpEngine<never> = {
         resourcesChanged: () => bus.publish({ kind: 'resources_list_changed' }),
         resourceUpdated: (uri) => bus.publish({ kind: 'resource_updated', uri }),
       },
-      async gate(event) {
-        return (await gate(event)) ?? new Response(null, { status: 202 })
-      },
       async handle(event) {
         const refused = (await gate(event)) ?? (await spec.prepare?.(event))
         if (refused) return refused
