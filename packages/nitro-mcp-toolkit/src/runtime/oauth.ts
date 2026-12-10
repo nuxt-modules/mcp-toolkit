@@ -578,9 +578,13 @@ export function buildMcpOAuth(
   let verifier: Promise<(token: string, event: H3Event) => Promise<boolean>> | undefined
   const verifyJwt = jwt
     ? async (token: string, event: H3Event) => {
-        verifier ??= import('./oauth-jwt.ts').then((module) =>
-          module.createJwtVerifier(jwt, resource, issuers),
-        )
+        verifier ??= import('./oauth-jwt.ts')
+          .then((module) => module.createJwtVerifier(jwt, resource, issuers))
+          .catch((error: unknown) => {
+            // A failed load, such as a chunk the deployment could not fetch, is retried on the next token.
+            verifier = undefined
+            throw error
+          })
         return (await verifier)(token, event)
       }
     : undefined
