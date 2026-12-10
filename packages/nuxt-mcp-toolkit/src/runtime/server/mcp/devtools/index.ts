@@ -234,29 +234,6 @@ async function waitForInspectorReady(url: string): Promise<boolean> {
   return false
 }
 
-function cleanupListeners(
-  process: ChildProcess,
-  handlers: {
-    stdout?: (data: Buffer) => void
-    stderr?: (data: Buffer) => void
-    error?: (error: Error) => void
-    exit?: (code: number | null) => void
-  },
-): void {
-  if (handlers.stdout && process.stdout) {
-    process.stdout.removeListener('data', handlers.stdout)
-  }
-  if (handlers.stderr && process.stderr) {
-    process.stderr.removeListener('data', handlers.stderr)
-  }
-  if (handlers.error) {
-    process.removeListener('error', handlers.error)
-  }
-  if (handlers.exit) {
-    process.removeListener('exit', handlers.exit)
-  }
-}
-
 async function launchMcpInspector(nuxt: Nuxt, options: ModuleOptions): Promise<void> {
   if (inspectorProcess) {
     return
@@ -293,155 +270,100 @@ async function launchMcpInspector(nuxt: Nuxt, options: ModuleOptions): Promise<v
     const childProcess = inspectorProcess
     let stdoutBuffer = ''
     let stderrBuffer = ''
-    let isResolved = false
-    let timeoutId: NodeJS.Timeout | null = null
+    let settled = false
+    const lastLines = (fallback: string) => (stderrBuffer || stdoutBuffer || fallback).split('\n').slice(-10).join('\n')
 
-    await new Promise<void>((res, rej) => {
-      const resolve = () => {
-        if (timeoutId) {
-          clearTimeout(timeoutId)
+    await new Promise<void>((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        fail(`❌ Inspector startup timeout after ${INSPECTOR_TIMEOUT}ms`, new Error(`MCP Inspector failed to start - timeout after ${INSPECTOR_TIMEOUT}ms.\nLast output:\n${lastLines('Unknown error')}`))
+      }, INSPECTOR_TIMEOUT)
+
+      const settle = (error?: Error) => {
+        if (settled) {
+          return
         }
-        cleanupListeners(childProcess, handlers)
-        res()
-      }
-      const reject = (error: Error) => {
-        if (timeoutId) {
-          clearTimeout(timeoutId)
+        settled = true
+        clearTimeout(timeoutId)
+        childProcess.stdout?.off('data', onStdout)
+        childProcess.stderr?.off('data', onStderr)
+        childProcess.off('error', onError)
+        childProcess.off('exit', onExit)
+        if (error) {
+          resetState()
+          reject(error)
+          return
         }
-        cleanupListeners(childProcess, handlers)
-        resetState()
-        rej(error)
+        log.success(`✅ MCP Inspector is ready at ${inspectorBaseUrl}`)
+        // DevTools hands custom tab metadata to any client that reaches its RPC
+        // without checking its auth token, so the proxy token stays in the terminal.
+        inspectorUrl = buildInspectorUrl(inspectorBaseUrl, mcpServerUrl)
+        if (proxyAuthToken) {
+          log.info(`🔑 MCP Inspector link with its session token: ${buildInspectorUrl(inspectorBaseUrl, mcpServerUrl, proxyAuthToken)}`)
+        }
+        isReady = true
+        resolve()
+      }
+      const fail = (message: string, error: Error) => {
+        if (!settled) {
+          log.error(message)
+        }
+        settle(error)
       }
 
-      const handlers = {
-        stdout: (data: Buffer) => {
-          const text = data.toString()
-          stdoutBuffer += text
-          stdoutBuffer = limitBuffer(stdoutBuffer, MAX_BUFFER_SIZE)
-
-          if (!proxyAuthToken) {
-            const token = extractProxyToken(text)
-            if (token) {
-              proxyAuthToken = token
-            }
-          }
-
-          // Fast path: the inspector prints "🔗 Open inspector with token
-          // pre-filled: http://localhost:6274/?MCP_PROXY_AUTH_TOKEN=…" once
-          // it is fully ready. We only short-circuit the polling delay when
-          // the token has already been captured, otherwise we'd hand
-          // DevTools an iframe URL the inspector rejects as unauthenticated.
-          if (!isResolved && proxyAuthToken && /Open inspector with token|MCP Inspector .*running/i.test(stdoutBuffer)) {
-            isResolved = true
-            log.success(`✅ MCP Inspector is ready at ${inspectorBaseUrl}`)
-            handleUrlDetected(inspectorBaseUrl, mcpServerUrl, timeoutId, resolve)
-          }
-        },
-        stderr: (data: Buffer) => {
-          const text = data.toString()
-          stderrBuffer += text
-          stderrBuffer = limitBuffer(stderrBuffer, MAX_BUFFER_SIZE)
-
-          if (!proxyAuthToken) {
-            const token = extractProxyToken(text)
-            if (token) {
-              proxyAuthToken = token
-            }
-          }
-
-          if (containsError(stderrBuffer) && !isResolved) {
-            isResolved = true
-            log.error('❌ MCP Inspector port is already in use')
-            handleError(
-              new Error('MCP Inspector port is already in use. Please stop any running Inspector instances.'),
-              timeoutId,
-              reject,
-            )
-          }
-        },
-        error: (error: Error) => {
-          if (!isResolved) {
-            isResolved = true
-            log.error(`❌ Failed to start inspector process: ${error.message}`)
-            handleError(error, timeoutId, reject)
-          }
-        },
-        exit: (code: number | null) => {
-          if (!isResolved) {
-            isResolved = true
-            const errorOutput = stderrBuffer || stdoutBuffer || 'No output'
-            const lastLines = errorOutput.split('\n').slice(-10).join('\n')
-            const errorMessage = code !== 0 && code !== null
-              ? `MCP Inspector exited with code ${code}. Last output:\n${lastLines}`
-              : `MCP Inspector exited unexpectedly. Last output:\n${lastLines}`
-
-            log.error(`❌ Inspector process exited with code ${code ?? 'null'}`)
-            handleError(new Error(errorMessage), timeoutId, reject)
-          }
-        },
+      const onStdout = (data: Buffer) => {
+        const text = data.toString()
+        stdoutBuffer = limitBuffer(stdoutBuffer + text, MAX_BUFFER_SIZE)
+        proxyAuthToken ||= extractProxyToken(text)
+        // The inspector prints "🔗 Open inspector with token pre-filled: …" once it
+        // is fully ready. Only settle on it once the token is captured, otherwise
+        // DevTools would get an iframe URL the inspector rejects as unauthenticated.
+        if (proxyAuthToken && /Open inspector with token|MCP Inspector .*running/i.test(stdoutBuffer)) {
+          settle()
+        }
+      }
+      const onStderr = (data: Buffer) => {
+        const text = data.toString()
+        stderrBuffer = limitBuffer(stderrBuffer + text, MAX_BUFFER_SIZE)
+        proxyAuthToken ||= extractProxyToken(text)
+        if (containsError(stderrBuffer)) {
+          fail('❌ MCP Inspector port is already in use', new Error('MCP Inspector port is already in use. Please stop any running Inspector instances.'))
+        }
+      }
+      const onError = (error: Error) => {
+        fail(`❌ Failed to start inspector process: ${error.message}`, error)
+      }
+      const onExit = (code: number | null) => {
+        const output = lastLines('No output')
+        fail(`❌ Inspector process exited with code ${code ?? 'null'}`, new Error(code !== 0 && code !== null
+          ? `MCP Inspector exited with code ${code}. Last output:\n${output}`
+          : `MCP Inspector exited unexpectedly. Last output:\n${output}`))
       }
 
-      childProcess.stdout?.on('data', handlers.stdout)
-      childProcess.stderr?.on('data', handlers.stderr)
-      childProcess.on('error', handlers.error)
-      childProcess.on('exit', handlers.exit)
+      childProcess.stdout?.on('data', onStdout)
+      childProcess.stderr?.on('data', onStderr)
+      childProcess.on('error', onError)
+      childProcess.on('exit', onExit)
 
       const startHealthCheck = async () => {
-        for (let delay = 500; delay <= 3000; delay += 500) {
+        for (let delay = 500; delay <= 3000 && !settled; delay += 500) {
           await new Promise(res => setTimeout(res, delay))
-
-          if (isResolved) {
+          if (settled) {
             return
           }
-
           if (childProcess.killed || childProcess.exitCode !== null) {
-            if (!isResolved) {
-              isResolved = true
-              const errorOutput = stderrBuffer || stdoutBuffer || 'Process exited unexpectedly'
-              log.error(`❌ Inspector process exited before health check (code: ${childProcess.exitCode})`)
-              handleError(
-                new Error(`MCP Inspector process exited before health check. Output:\n${errorOutput.slice(0, 500)}`),
-                timeoutId,
-                reject,
-              )
-            }
+            fail(`❌ Inspector process exited before health check (code: ${childProcess.exitCode})`, new Error(`MCP Inspector process exited before health check. Output:\n${lastLines('Process exited unexpectedly')}`))
             return
           }
-
-          const isReady = await waitForInspectorReady(inspectorBaseUrl)
-          if (isReady && !isResolved) {
-            isResolved = true
-            log.success(`✅ MCP Inspector is ready at ${inspectorBaseUrl}`)
-            handleUrlDetected(inspectorBaseUrl, mcpServerUrl, timeoutId, resolve)
+          if (await waitForInspectorReady(inspectorBaseUrl)) {
+            settle()
             return
           }
         }
-
-        if (!isResolved) {
+        if (!settled) {
           log.warn('⚠️ Inspector health check failed')
         }
       }
-
-      startHealthCheck().catch((error) => {
-        if (!isResolved) {
-          isResolved = true
-          handleError(error, timeoutId, reject)
-        }
-      })
-
-      timeoutId = setTimeout(() => {
-        if (!isResolved) {
-          isResolved = true
-          const errorOutput = stderrBuffer || stdoutBuffer || 'Unknown error'
-          const lastLines = errorOutput.split('\n').slice(-10).join('\n')
-          log.error(`❌ Inspector startup timeout after ${INSPECTOR_TIMEOUT}ms`)
-          handleError(
-            new Error(`MCP Inspector failed to start - timeout after ${INSPECTOR_TIMEOUT}ms.\nLast output:\n${lastLines}`),
-            null,
-            reject,
-          )
-        }
-      }, INSPECTOR_TIMEOUT)
+      startHealthCheck().catch((error: Error) => settle(error))
     })
   }
   catch (error) {
@@ -449,37 +371,6 @@ async function launchMcpInspector(nuxt: Nuxt, options: ModuleOptions): Promise<v
     resetState()
     throw error
   }
-}
-
-function handleUrlDetected(
-  baseUrl: string,
-  mcpServerUrl: string,
-  timeoutId: NodeJS.Timeout | null,
-  resolve: () => void,
-): void {
-  if (timeoutId) {
-    clearTimeout(timeoutId)
-  }
-
-  // DevTools hands custom tab metadata to any client that reaches its RPC
-  // without checking its auth token, so the proxy token stays in the terminal.
-  inspectorUrl = buildInspectorUrl(baseUrl, mcpServerUrl)
-  if (proxyAuthToken) {
-    log.info(`🔑 MCP Inspector link with its session token: ${buildInspectorUrl(baseUrl, mcpServerUrl, proxyAuthToken)}`)
-  }
-  isReady = true
-  resolve()
-}
-
-function handleError(
-  error: Error,
-  timeoutId: NodeJS.Timeout | null,
-  reject: (error: Error) => void,
-): void {
-  if (timeoutId) {
-    clearTimeout(timeoutId)
-  }
-  reject(error)
 }
 
 function stopMcpInspector() {
