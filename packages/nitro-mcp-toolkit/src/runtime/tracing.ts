@@ -1,4 +1,5 @@
 import { ENGINE_MAX_BODY_SIZE, peekBody } from './cancellation.ts'
+import { errorGuidance } from './errors.ts'
 import { estimateTokens, rejection } from './observe.ts'
 import { readMessages } from './stream.ts'
 import { vercelTracer } from './vercel-telemetry.ts'
@@ -78,6 +79,7 @@ const SPAN_KIND_SERVER = 1
 const STATUS_ERROR = 2
 const MAX_REQUEST_ID_LENGTH = 128
 const PROTOCOL_VERSION_META = 'io.modelcontextprotocol/protocolVersion'
+const CLIENT_INFO_META = 'io.modelcontextprotocol/clientInfo'
 const URL_ELICITATION_REQUIRED = -32042
 
 const MCP_METHODS = new Set([
@@ -138,6 +140,20 @@ const REQUEST_ERRORS = new Map([
 
 const SERVER_FAILURES = new Set(['execution_failure', 'tool_error'])
 
+// What a tool's thrown 4xx H3 or evlog error says about the caller's request.
+const CALLER_ERRORS = new Map([
+  [401, 'forbidden'],
+  [403, 'forbidden'],
+  [404, 'not_found'],
+  [410, 'not_found'],
+  [429, 'rate_limited'],
+])
+
+function callerError(status: number | undefined): string | undefined {
+  if (status === undefined || status < 400 || status >= 500) return undefined
+  return CALLER_ERRORS.get(status) ?? 'invalid_request'
+}
+
 // The client vocabulary Vercel's MCP observability groups by. Raw user agents
 // are never recorded.
 const SPECIFIC_CLIENTS: [RegExp, string][] = [
@@ -160,6 +176,8 @@ const USER_AGENTS: [RegExp, string][] = [
   [/^v0\b/i, 'v0'],
   [/^Devin\b/i, 'devin'],
   [/^omp\b/i, 'omp'],
+  // GitHub Copilot's CLI and agent (`github/cli`, `github/autopilot`), grouped with Copilot in VS Code.
+  [/^github\//i, 'vscode'],
 ]
 const CLIENT_HOSTS: [RegExp, string][] = [
   [/(^|\.)claude\.ai$/, 'claude'],
@@ -167,7 +185,7 @@ const CLIENT_HOSTS: [RegExp, string][] = [
   [/(^|\.)v0\.(app|dev)$/, 'v0'],
 ]
 // An SDK or runtime names what made the request, not the product built on it,
-// so these are checked last, after the client ID had its chance.
+// so these are checked last, after the client ID and `clientInfo` had their chance.
 const RUNTIMES: [RegExp, string][] = [
   [/^ai-sdk\b/i, 'ai-sdk'],
   [/^(node|undici|node-fetch|axios)\b/i, 'node'],
@@ -197,8 +215,13 @@ function firstMatch(rules: [RegExp, string][], candidate: string | undefined) {
 }
 
 /** @internal */
-export function mcpClientName(userAgent: string | null, clientId: unknown): string {
+export function mcpClientName(
+  userAgent: string | null,
+  clientId: unknown,
+  clientInfoName?: string,
+): string {
   const agent = userAgent?.slice(0, 256)
+  const info = clientInfoName?.slice(0, 256)
   let url: URL | undefined
   if (typeof clientId === 'string' && /^https:\/\//i.test(clientId) && URL.canParse(clientId))
     url = new URL(clientId)
@@ -207,6 +230,8 @@ export function mcpClientName(userAgent: string | null, clientId: unknown): stri
     firstMatch(USER_AGENTS, agent) ??
     firstMatch(SPECIFIC_CLIENTS, url && `${url.hostname}${url.pathname}`) ??
     firstMatch(CLIENT_HOSTS, url?.hostname) ??
+    firstMatch(SPECIFIC_CLIENTS, info) ??
+    firstMatch(USER_AGENTS, info) ??
     firstMatch(RUNTIMES, agent) ??
     'other'
   )
@@ -247,8 +272,12 @@ interface Message {
   id?: string | number
   name?: string
   meta?: Record<string, unknown>
+  /** `clientInfo.name`, from `initialize` or a 2026-07-28 request's `_meta`. */
+  client?: string
   startTime: number
   span?: McpSpan
+  /** The HTTP status of the error a tool threw, when it carried one. */
+  thrownStatus?: number
   /** The parent context with this message's span set, once it started. */
   active?: McpTraceContext
   settled?: McpOperationEnd['outcome']
@@ -277,11 +306,14 @@ function readMessage(value: unknown, startTime: number): Message | undefined {
   if (!isRecord(value) || typeof value.method !== 'string') return undefined
   const params = isRecord(value.params) ? value.params : undefined
   const meta = isRecord(params?._meta) ? params._meta : undefined
+  const info = value.method === 'initialize' ? params?.clientInfo : meta?.[CLIENT_INFO_META]
+  const client = isRecord(info) && typeof info.name === 'string' ? info.name : undefined
   return {
     method: MCP_METHODS.has(value.method) ? value.method : 'other',
     ...(typeof value.id === 'string' || typeof value.id === 'number' ? { id: value.id } : {}),
     ...(typeof params?.name === 'string' ? { name: params.name } : {}),
     ...(meta ? { meta } : {}),
+    ...(client ? { client } : {}),
     startTime,
     done: false,
   }
@@ -348,6 +380,8 @@ function outcomeOf(
   // A failed call the tool never saw was refused by input validation.
   if (message.settled === undefined)
     return { outcome: 'request_error', errorType: 'invalid_request' }
+  const refused = callerError(message.thrownStatus)
+  if (refused) return { outcome: 'request_error', errorType: refused }
   return { outcome: 'execution_failure', errorType: 'internal_error' }
 }
 
@@ -358,7 +392,12 @@ function outcomeOf(
  *
  * @internal
  */
-export function createTracing(options: McpTracingOptions, authenticated: boolean) {
+export function createTracing(
+  options: McpTracingOptions,
+  authenticated: boolean,
+  /** Whether the endpoint serves the tool or prompt a message names. */
+  serves: (method: string, name: string) => boolean,
+) {
   const { route = 'mcp' } = options
   const traces = new WeakMap<H3Event, Trace>()
 
@@ -372,8 +411,10 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
     message.done = true
     const { outcome, errorType, code } = outcomeOf(message, answer, status, cancelled)
     const span = startSpan(trace, message)
+    // Name only what the endpoint serves, so a refused call still counts
+    // against its tool while invented names never reach the span.
     const target =
-      answer && ('result' in answer || code === URL_ELICITATION_REQUIRED) && TARGETS[message.method]
+      TARGETS[message.method] && message.name && serves(message.method, message.name)
         ? message.name
         : undefined
     const id = message.id === undefined ? undefined : String(message.id)
@@ -388,6 +429,7 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
       'vercel.rpc.client.name': mcpClientName(
         trace.event.req.headers.get('user-agent'),
         oauth?.client_id ?? oauth?.azp,
+        message.client,
       ),
       // Requests refused at the door get no span, so every traced one passed.
       'vercel.rpc.auth.outcome': authenticated ? 'authorized' : 'anonymous',
@@ -499,6 +541,7 @@ export function createTracing(options: McpTracingOptions, authenticated: boolean
           // A list call may run several template callbacks; keep the worst.
           if (message.settled === undefined || message.settled === 'success')
             message.settled = end.outcome
+          if (end.outcome === 'error') message.thrownStatus = errorGuidance(end.error)?.status
           if (end.outcome === 'error' && end.error instanceof Error) span.recordException(end.error)
           if (end.responseBytes !== undefined)
             message.responseBytes = (message.responseBytes ?? 0) + end.responseBytes
