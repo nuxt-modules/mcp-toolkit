@@ -16,6 +16,7 @@ import { connectorOptions, oauthServer } from '../oauth.ts'
 import { setCaller } from '../caller.ts'
 import { normalizeUrl } from '../oauth-url.ts'
 import { envValue } from './env.ts'
+import { refuseCallbackUrl } from '../webhook.ts'
 import type { H3Event } from 'h3/generic'
 import type { JWK, JWTPayload, JWTVerifyGetKey } from 'jose'
 import type { McpNodeEvent } from '../node-event.ts'
@@ -348,8 +349,6 @@ function plainUrl(value: unknown): URL | undefined {
   return url && !url.hash && !url.username && !url.password ? url : undefined
 }
 
-const IP_LITERAL = /^(?:\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i
-
 // A CIMD client ID is an HTTPS URL with a path. The runtime cannot resolve DNS,
 // so only hosts that are visibly private are refused.
 function metadataDocumentUrl(clientId: string): URL | undefined {
@@ -368,13 +367,10 @@ function assertedClient(assertion: string): string | undefined {
   }
 }
 
-// HTTPS on a host that isn't visibly private, for documents and key sets the server fetches.
+// HTTPS on a host that isn't visibly private, for documents and key sets the server
+// fetches: the check webhook callback URLs pass.
 function publicHttpsUrl(value: string): URL | undefined {
-  const url = plainUrl(value)
-  if (!url || url.protocol !== 'https:') return undefined
-  const host = url.hostname.toLowerCase()
-  if (IP_LITERAL.test(host) || host === 'localhost' || host.endsWith('.localhost')) return undefined
-  return url
+  return refuseCallbackUrl(value) === undefined ? new URL(value) : undefined
 }
 
 async function readLimited(
