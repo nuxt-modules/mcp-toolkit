@@ -226,6 +226,13 @@ export interface McpObserver {
    * read each POST body once more, within the engine's body limit.
    */
   message?: (message: McpMessage) => void
+  /**
+   * The methods `message` receives, such as `['initialize', 'tools/list']`.
+   * The endpoint reads an answer only when an observer receives its method,
+   * so naming them spares every other response, such as a large tool result,
+   * a second parse. Without it, `message` receives every method.
+   */
+  messageMethods?: readonly string[]
   /** An agent sent feedback, with `feedback` enabled on the endpoint. */
   feedback?: (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
   /** A webhook delivery of an emitted event succeeded, failed, waits for a retry, or was skipped by `payload`. */
