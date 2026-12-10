@@ -1,5 +1,29 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.5
+
+### Major Changes
+
+- [#608](https://github.com/nuxt-modules/mcp-toolkit/pull/608) [`535ec68`](https://github.com/nuxt-modules/mcp-toolkit/commit/535ec683bed37549246660c5cf78cb6fedcb7405) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Remove two exports nothing used. `@nuxtjs/mcp-toolkit` no longer exports `resolve`, a path helper for the module's own files. `nitro-mcp-toolkit/module` and `nitro-mcp-toolkit/module/nitro2` no longer export the `ResolvedMcpModuleOptions` type; use `McpModuleOptions`.
+
+### Minor Changes
+
+- [#608](https://github.com/nuxt-modules/mcp-toolkit/pull/608) [`535ec68`](https://github.com/nuxt-modules/mcp-toolkit/commit/535ec683bed37549246660c5cf78cb6fedcb7405) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Remove `gate` from the experimental `McpEngineHandler` contract. A custom engine now returns only `handle` and `notify`. The endpoint runs origin and authentication itself before it refuses an unknown `X-MCP-Tools` name, instead of asking the engine to serve the request once more.
+
+- [#604](https://github.com/nuxt-modules/mcp-toolkit/pull/604) [`08a64ab`](https://github.com/nuxt-modules/mcp-toolkit/commit/08a64ab320b64c29f32dbcba93ee903b58391edf) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Add `messageMethods` to observers, so a `message` hook receives only the JSON-RPC methods it names, and the endpoint reads no other answer. The PostHog observer names `initialize` and `tools/list`, so it no longer parses every tool result a second time. Tracing and `message` observers now also share one parse of each JSON answer. With PostHog and a tracer both on, a 300 KB tool result is answered about 25% faster.
+
+### Patch Changes
+
+- [#608](https://github.com/nuxt-modules/mcp-toolkit/pull/608) [`535ec68`](https://github.com/nuxt-modules/mcp-toolkit/commit/535ec683bed37549246660c5cf78cb6fedcb7405) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `accounts()` now checks client metadata document and `jwks_uri` URLs the same way as webhook callback URLs. It also refuses `.local` names and private IP addresses written in the URL, and accepts public IP addresses it used to refuse. Both checks now refuse a private IPv4 address written inside an IPv6 literal, such as `https://[::ffff:127.0.0.1]/`, which webhook callback URLs used to let through.
+
+- [#607](https://github.com/nuxt-modules/mcp-toolkit/pull/607) [`90cd640`](https://github.com/nuxt-modules/mcp-toolkit/commit/90cd640780804915342ee8da814fc4a49e03ef51) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Retry loading the JWT verifier when the first load fails. `createMcpOAuth` with `jwt` loads jose on the first token it verifies, and a failed load, such as a server chunk the deployment could not fetch, used to be cached, so every later token failed until the server restarted. The next token now loads it again.
+
+- [#610](https://github.com/nuxt-modules/mcp-toolkit/pull/610) [`6ba7c1e`](https://github.com/nuxt-modules/mcp-toolkit/commit/6ba7c1e0ac7d76625a991b943342b7ec1cdf1f60) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Agent intent, feedback text and error messages now have more credentials written in prose redacted: a qualifier between the name and the verb, such as "the password for this app is hunter2" or "the token on staging was t-42", and a credential that follows "with" or "use", such as "log in with pwd hunter2". `pwd`, `passphrase` and `passcode` count as credential names. Sentences that only name a credential, such as "the password reset page is broken", are left unchanged.
+
+- [#606](https://github.com/nuxt-modules/mcp-toolkit/pull/606) [`81e73d5`](https://github.com/nuxt-modules/mcp-toolkit/commit/81e73d506fef56c14b6c97e4505d6ac7c2ad99bf) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Share the runtime's duplicated helpers, with no change to the public API. Every secret comparison (`auth.tokens`, OAuth service tokens, signed input state and webhook challenges) now runs in constant time without revealing the secret's length. Nitro 2 apps now see the same hover docs on `mcp:*` runtime hooks as Nitro 3 apps, and the `auth.schemes` docs now state its real default, `['bearer', 'api-key']`.
+
+- [#603](https://github.com/nuxt-modules/mcp-toolkit/pull/603) [`9eace79`](https://github.com/nuxt-modules/mcp-toolkit/commit/9eace79ff9e3135e920820c864379a49ff7c5ae0) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Stamp the server's full identity on tool, resource, prompt and extension results as they are built, instead of parsing and re-serializing every `2026-07-28` response. A server that sets `description`, `icons` or `websiteUrl` no longer pays a second JSON round trip per call, which doubled the time to answer a 300 KB tool result. Clients still receive the same `io.modelcontextprotocol/serverInfo` metadata on every modern result.
+
 ## 1.0.0-beta.4
 
 ### Minor Changes
