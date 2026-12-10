@@ -4,16 +4,18 @@ Rules for `apps/docs`. They add to the root `AGENTS.md`.
 
 ## Versions
 
-Built with Nuxt Content. The site is versioned like nuxt.com: each version in `apps/docs/shared/utils/versions.ts` is served under its own prefix (`/0.x`, `/1.x`) from its own collection. The site deploys from `main`, which holds the 1.x pages and the docs app. `LOCAL_DOCS_BRANCH` in `versions.ts` names the branch the file is on: that version is read from the checkout, and every other version is cloned from its branch's `apps/docs/content` at build time, so the 0.x pages come from `v0`. Pages are written with unprefixed internal links, which the build prefixes. Docs app changes land on `main` only; the landing page (`content/index.md`) is part of the app, not of a version. A push to `v0` does not rebuild the site: redeploy `main` after changing 0.x pages. Preview another version's local checkout with `DOCS_CONTENT_1X=/path/to/apps/docs/content pnpm dev` from `apps/docs` (Turbo's strict env mode drops it under `pnpm dev:docs`). Redirects for moved pages live in `apps/docs/nuxt.config.ts`. Agent output is versioned the same way: `/<version>/llms-full.txt` and `/<version>/.well-known/skills/` serve each branch's pages and `apps/docs/skills`, while the unprefixed `/llms-full.txt` and `/.well-known/skills/` serve the default version.
+- Each version in `shared/utils/versions.ts` is served under its own prefix (`/0.x`, `/1.x`). `LOCAL_DOCS_BRANCH` names the version read from this checkout; every other version is cloned from its branch's `apps/docs/content` at build time, so 0.x pages come from `v0`.
+- Write internal links without a version prefix; the build adds it.
+- Docs app changes, including the landing page `content/index.md`, land on `main` only. A push to `v0` does not rebuild the site: redeploy `main` after changing 0.x pages.
+- Preview another version's checkout with `DOCS_CONTENT_1X=/path/to/apps/docs/content pnpm dev` from `apps/docs`; Turbo's strict env mode drops the variable under `pnpm dev:docs`.
+- Redirects for moved pages live in `nuxt.config.ts`.
 
 ## Content
 
-The 1.0 docs include Nuxt OAuth setup at `/getting-started/oauth`, and retired Code Mode links redirect to migration guidance. Keep examples complete and validate them against generated Nuxt types; document provider-login checks separately from local JWT verification.
-
-Keep substantive documentation examples for typed output and caching. Explain the actual beta API: schema `examples` are JSON Schema annotations, MCP `_meta` is extension metadata, and `_meta.inputExamples` is a custom client convention. Do not present removed convenience options as implemented APIs or remove useful examples merely to shorten a guide.
-
-The docs' own MCP server lives in `server/mcp/`: tools (`list-pages`, `get-page`) and prompts (`create-tool`, `troubleshoot`, …). `pnpm eval` runs its Evalite evals.
+- Keep examples complete and check them against generated Nuxt types.
+- Document only APIs that exist. Do not shorten a guide by removing useful examples.
 
 ## Agent skill
 
-`skills/manage-mcp` is the published skill for people building MCP servers with the toolkit. Docus serves `skills/` at `/.well-known/skills/` (and `/<version>/.well-known/skills/`), and users install it with `npx skills add https://mcp-toolkit.nuxt.dev`. When a change alters behavior the skill documents, update `SKILL.md` or the matching file in `references/` in the same PR. Keep every reference linked directly from `SKILL.md`, and keep `SKILL.md` under 500 lines.
+- `skills/manage-mcp` is the published skill for people building MCP servers with the toolkit, served at `/.well-known/skills/` and `/<version>/.well-known/skills/`. Update `SKILL.md` or the matching `references/` file in the same PR as a change to behavior it documents.
+- Link every reference directly from `SKILL.md`, and keep `SKILL.md` under 500 lines.
