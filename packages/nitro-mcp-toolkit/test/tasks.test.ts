@@ -15,10 +15,14 @@ async function rpc(
   handler: McpHandler,
   method: string,
   params: Record<string, unknown> = {},
-  { declare = true, user = 'ada' } = {},
+  {
+    declare = true,
+    user = 'ada',
+    waitUntil,
+  }: { declare?: boolean; user?: string; waitUntil?: (promise: Promise<unknown>) => void } = {},
 ) {
   const name = params.name ?? params.taskId
-  const response = await handler.fetch(
+  const request = Object.assign(
     new Request('http://localhost/mcp', {
       method: 'POST',
       headers: {
@@ -44,7 +48,10 @@ async function rpc(
         },
       }),
     }),
+    // What serverless runtimes attach so work can outlive the response.
+    waitUntil ? { waitUntil } : {},
   )
+  const response = await handler.fetch(request)
   const body = (await response.json()) as { result?: Record<string, any>; error?: { code: number } }
   return { status: response.status, ...body }
 }
@@ -140,6 +147,34 @@ describe('tasks extension', () => {
     })
   })
 
+  it("keeps the request alive with the runtime's waitUntil until the task settles", async () => {
+    const { handler, finish } = taskEndpoint()
+    const kept: Promise<unknown>[] = []
+    const created = await rpc(
+      handler,
+      'tools/call',
+      { name: 'render', arguments: {} },
+      { waitUntil: (promise) => kept.push(promise) },
+    )
+    const taskId = created.result!.taskId as string
+    expect(kept).toHaveLength(1)
+
+    let settled = false
+    void kept[0]!.then(() => (settled = true))
+    await settle()
+    expect(settled).toBe(false)
+
+    await rpc(handler, 'tasks/update', {
+      taskId,
+      inputResponses: { confirm: { action: 'accept' } },
+    })
+    finish('done')
+    await kept[0]
+    expect((await rpc(handler, 'tasks/get', { taskId })).result).toMatchObject({
+      status: 'completed',
+    })
+  })
+
   it('answers a client that did not declare tasks directly, and refuses it the task methods', async () => {
     const { handler } = taskEndpoint()
     const direct = await rpc(
@@ -164,6 +199,77 @@ describe('tasks extension', () => {
     expect((await rpc(handler, 'tasks/cancel', { taskId })).result).toBeDefined()
     expect((await rpc(handler, 'tasks/get', { taskId })).result).toMatchObject({
       status: 'cancelled',
+    })
+  })
+
+  describe('with shared storage, as on two serverless instances', () => {
+    function sharedStorage() {
+      const items = new Map<string, unknown>()
+      return {
+        getItem: (key: string) => structuredClone(items.get(key)) ?? null,
+        setItem: (key: string, value: unknown) => void items.set(key, structuredClone(value)),
+        removeItem: (key: string) => void items.delete(key),
+        getKeys: (base: string) => [...items.keys()].filter((key) => key.startsWith(base)),
+      }
+    }
+
+    function instances() {
+      const options: McpTasksOptions = {
+        storage: sharedStorage(),
+        pollIntervalMs: 5,
+        bind: (event) => event.req.headers.get('x-user')!,
+      }
+      return { a: taskEndpoint(options), b: taskEndpoint(options) }
+    }
+
+    it('serves get and update on the instance that did not create the task', async () => {
+      const { a, b } = instances()
+      const created = await rpc(a.handler, 'tools/call', { name: 'render', arguments: {} })
+      const taskId = created.result!.taskId as string
+
+      await settle()
+      expect((await rpc(b.handler, 'tasks/get', { taskId })).result).toMatchObject({
+        taskId,
+        status: 'input_required',
+        inputRequests: { confirm: { method: 'elicitation/create' } },
+      })
+      expect((await rpc(b.handler, 'tasks/get', { taskId }, { user: 'bob' })).error?.code).toBe(
+        -32602,
+      )
+
+      await rpc(b.handler, 'tasks/update', {
+        taskId,
+        inputResponses: { confirm: { action: 'accept' } },
+      })
+      a.finish('done')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      const completed = (await rpc(b.handler, 'tasks/get', { taskId })).result
+      expect(completed).toMatchObject({
+        status: 'completed',
+        result: { content: [{ type: 'text', text: 'done {"action":"accept"}' }] },
+      })
+      expect(completed).not.toHaveProperty('owner')
+    })
+
+    it('cancels from the other instance and stops the run where it started', async () => {
+      const { a, b } = instances()
+      const kept: Promise<unknown>[] = []
+      const created = await rpc(
+        a.handler,
+        'tools/call',
+        { name: 'render', arguments: {} },
+        { waitUntil: (promise) => kept.push(promise) },
+      )
+      const taskId = created.result!.taskId as string
+
+      await rpc(b.handler, 'tasks/cancel', { taskId })
+      expect((await rpc(b.handler, 'tasks/get', { taskId })).result).toMatchObject({
+        status: 'cancelled',
+      })
+      await kept[0]
+      expect((await rpc(a.handler, 'tasks/get', { taskId })).result).toMatchObject({
+        status: 'cancelled',
+      })
     })
   })
 

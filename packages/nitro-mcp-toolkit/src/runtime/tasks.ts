@@ -7,6 +7,7 @@ import {
 } from './extension.ts'
 import type { H3Event } from 'h3'
 import type { McpExtension } from './extension.ts'
+import type { McpEventsStorage } from './webhook.ts'
 import type { CallToolResult, InputRequestMap, InputResponsesFor } from './spec.ts'
 
 /** The tasks extension's identifier (SEP-2663). */
@@ -65,7 +66,19 @@ export interface McpTasksOptions {
   pollIntervalMs?: number
   /** Ties each task to its caller; another caller sees it as unknown. */
   bind?: (event: H3Event) => string
+  /**
+   * Keeps task state where every instance can reach it, so `tasks/get`,
+   * `tasks/update` and `tasks/cancel` work wherever a request lands. Nitro's
+   * `useStorage('mcp-tasks')` satisfies it. The work still runs in the
+   * instance that created the task. In memory by default.
+   */
+  storage?: McpEventsStorage
 }
+
+type StoredTask = McpTask & { owner?: string }
+type InboxMessage = { cancel: true } | { inputResponses: Record<string, unknown> }
+
+const inbox = (taskId: string) => `${taskId}:inbox:`
 
 class TaskRecord implements McpTaskController {
   readonly taskId = crypto.randomUUID()
@@ -87,12 +100,27 @@ class TaskRecord implements McpTaskController {
   }[] = []
   private answers = new Map<string, unknown>()
   private minted = new Set<string>()
+  /** Every snapshot write in order, so storage never holds an older state than memory. */
+  saved: Promise<void> = Promise.resolve()
 
-  constructor(spec: McpTaskSpec, options: Required<Omit<McpTasksOptions, 'bind'>>, owner?: string) {
+  readonly storage?: McpEventsStorage
+
+  constructor(spec: McpTaskSpec, options: TaskStore['options'], owner?: string) {
     this.ttlMs = spec.ttlMs === undefined ? options.ttlMs : spec.ttlMs
     this.pollIntervalMs = spec.pollIntervalMs ?? options.pollIntervalMs
     if (spec.statusMessage !== undefined) this.statusMessage = spec.statusMessage
     if (owner !== undefined) this.owner = owner
+    if (options.storage) this.storage = options.storage
+  }
+
+  save() {
+    const storage = this.storage
+    if (!storage) return
+    const snapshot: StoredTask = {
+      ...this.toDetailed(),
+      ...(this.owner !== undefined ? { owner: this.owner } : {}),
+    }
+    this.saved = this.saved.then(() => storage.setItem(this.taskId, snapshot))
   }
 
   get signal() {
@@ -113,6 +141,7 @@ class TaskRecord implements McpTaskController {
     if (patch.pollIntervalMs !== undefined) this.pollIntervalMs = patch.pollIntervalMs
     if (patch.ttlMs !== undefined) this.ttlMs = patch.ttlMs
     this.lastUpdatedAt = Date.now()
+    this.save()
   }
 
   requestInput<TRequests extends InputRequestMap>(
@@ -177,6 +206,7 @@ class TaskRecord implements McpTaskController {
     this.abort.abort(reason)
     this.pending.clear()
     for (const waiter of this.waiters.splice(0)) waiter.reject(new McpError({ message: reason }))
+    this.save()
   }
 
   toTask(): McpTask {
@@ -202,7 +232,8 @@ class TaskRecord implements McpTaskController {
 
 interface TaskStore {
   tasks: Map<string, TaskRecord>
-  options: Required<Omit<McpTasksOptions, 'bind'>> & Pick<McpTasksOptions, 'bind'>
+  options: Required<Omit<McpTasksOptions, 'bind' | 'storage'>> &
+    Pick<McpTasksOptions, 'bind' | 'storage'>
 }
 
 const stores = new WeakMap<McpExtension, TaskStore>()
@@ -218,24 +249,69 @@ function sweep(store: TaskStore) {
     if (record.expired(now)) {
       store.tasks.delete(id)
       record.settle('cancelled', 'Task expired')
+      const storage = record.storage
+      if (storage) record.saved = record.saved.then(() => storage.removeItem(id))
     }
 }
 
-function findTask(event: H3Event, params: Record<string, unknown> | undefined): TaskRecord {
+const notFound = () => new McpError({ code: INVALID_PARAMS, message: 'Task not found' })
+
+/** The task this instance runs, or the snapshot another instance stored. */
+async function findTask(
+  event: H3Event,
+  params: Record<string, unknown> | undefined,
+): Promise<{ store: TaskStore; record: TaskRecord } | { store: TaskStore; stored: StoredTask }> {
   requireClientExtension(event, TASKS_EXTENSION)
   const store = storeFor(event)!
   const taskId = params?.taskId
   if (typeof taskId !== 'string' || !taskId)
     throw new McpError({ code: INVALID_PARAMS, message: 'Missing or invalid "taskId" parameter' })
   sweep(store)
+  const owner = store.options.bind?.(event)
   const record = store.tasks.get(taskId)
   // A task bound to another caller answers like an unknown one, so it is not an oracle.
-  if (!record || record.owner !== store.options.bind?.(event))
-    throw new McpError({ code: INVALID_PARAMS, message: 'Task not found' })
-  return record
+  if (record) {
+    if (record.owner !== owner) throw notFound()
+    return { store, record }
+  }
+  const storage = store.options.storage
+  const stored = storage && ((await storage.getItem(taskId)) as StoredTask | null)
+  if (!storage || !stored || stored.owner !== owner) throw notFound()
+  if (stored.ttlMs !== null && Date.now() >= Date.parse(stored.createdAt) + stored.ttlMs) {
+    await storage.removeItem(taskId)
+    throw notFound()
+  }
+  return { store, stored }
+}
+
+function withoutOwner({ owner: _owner, ...task }: StoredTask): McpTask {
+  return task
+}
+
+/** Applies what other instances left in the task's inbox until the task settles. */
+async function watch(record: TaskRecord, storage: McpEventsStorage) {
+  while (!record.terminal) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        record.signal.removeEventListener('abort', done)
+        resolve()
+      }
+      const timer = setTimeout(done, record.pollIntervalMs)
+      record.signal.addEventListener('abort', done)
+    })
+    for (const key of await storage.getKeys(inbox(record.taskId))) {
+      const message = (await storage.getItem(key)) as InboxMessage | null
+      await storage.removeItem(key)
+      if (!message) continue
+      if ('cancel' in message) record.settle('cancelled', 'Cancelled by client')
+      else record.deliver(message.inputResponses)
+    }
+  }
 }
 
 async function run(record: TaskRecord, spec: McpTaskSpec) {
+  const watching = record.storage && watch(record, record.storage)
   try {
     const result = await spec.run(record)
     if (record.terminal) return
@@ -263,13 +339,16 @@ async function run(record: TaskRecord, spec: McpTaskSpec) {
       isError: true,
     }
     record.settle('completed')
+  } finally {
+    await watching
+    await record.saved
   }
 }
 
 /**
  * The tasks extension (SEP-2663): a tool can answer with a task handle that
  * the client polls with `tasks/get`. Runs on every engine. One instance serves
- * one endpoint; tasks live in memory.
+ * one endpoint; tasks live in memory unless `storage` is set.
  *
  * @experimental Follows the extension contract, which may change in any release.
  *
@@ -287,6 +366,7 @@ export function mcpTasks(options: McpTasksOptions = {}): McpExtension {
       ttlMs: options.ttlMs === undefined ? 600_000 : options.ttlMs,
       pollIntervalMs: options.pollIntervalMs ?? 1000,
       ...(options.bind ? { bind: options.bind } : {}),
+      ...(options.storage ? { storage: options.storage } : {}),
     },
   }
   let installed = false
@@ -298,20 +378,51 @@ export function mcpTasks(options: McpTasksOptions = {}): McpExtension {
       installed = true
     },
     methods: {
-      'tasks/get': (params, event) => ({ ...findTask(event, params).toDetailed() }),
-      'tasks/update': (params, event) => {
-        const record = findTask(event, params)
+      'tasks/get': async (params, event) => {
+        const found = await findTask(event, params)
+        return 'record' in found ? { ...found.record.toDetailed() } : withoutOwner(found.stored)
+      },
+      'tasks/update': async (params, event) => {
+        const found = await findTask(event, params)
         const responses = params?.inputResponses
         if (!responses || typeof responses !== 'object' || Array.isArray(responses))
           throw new McpError({
             code: INVALID_PARAMS,
             message: 'Missing or invalid "inputResponses" parameter',
           })
-        record.deliver(responses as Record<string, unknown>)
+        const inputResponses = responses as Record<string, unknown>
+        if ('record' in found) found.record.deliver(inputResponses)
+        else
+          await found.store.options.storage!.setItem(
+            `${inbox(found.stored.taskId)}${crypto.randomUUID()}`,
+            { inputResponses } satisfies InboxMessage,
+          )
         return {}
       },
-      'tasks/cancel': (params, event) => {
-        findTask(event, params).settle('cancelled', 'Cancelled by client')
+      'tasks/cancel': async (params, event) => {
+        const found = await findTask(event, params)
+        if ('record' in found) {
+          found.record.settle('cancelled', 'Cancelled by client')
+          return {}
+        }
+        const { stored } = found
+        if (
+          stored.status === 'completed' ||
+          stored.status === 'cancelled' ||
+          stored.status === 'failed'
+        )
+          return {}
+        const storage = found.store.options.storage!
+        await storage.setItem(`${inbox(stored.taskId)}${crypto.randomUUID()}`, {
+          cancel: true,
+        } satisfies InboxMessage)
+        // Report the cancellation at once; the running instance aborts the work on its next poll.
+        const { inputRequests: _inputRequests, ...rest } = stored
+        await storage.setItem(stored.taskId, {
+          ...rest,
+          status: 'cancelled',
+          lastUpdatedAt: new Date().toISOString(),
+        } satisfies StoredTask)
         return {}
       },
     },
@@ -334,11 +445,15 @@ export function canCreateTask(event: H3Event): boolean {
 /**
  * Answer a `tools/call` with a task handle and run the work in the
  * background. Throws `-32021` when the client did not declare tasks on this
- * request; check `canCreateTask` to fall back to a direct result.
+ * request; check `canCreateTask` to fall back to a direct result. With
+ * `storage`, resolves once the task is stored, so any instance can find it.
  *
  * @experimental Follows the extension contract, which may change in any release.
  */
-export function mcpTask(event: H3Event, spec: McpTaskSpec): McpTask & { resultType: 'task' } {
+export async function mcpTask(
+  event: H3Event,
+  spec: McpTaskSpec,
+): Promise<McpTask & { resultType: 'task' }> {
   const store = storeFor(event)
   if (!store) throw new McpError({ message: 'Tasks are not enabled on this endpoint' })
   requireClientExtension(event, TASKS_EXTENSION)
@@ -346,7 +461,10 @@ export function mcpTask(event: H3Event, spec: McpTaskSpec): McpTask & { resultTy
   if (store.tasks.size >= store.options.max)
     throw new McpError({ message: 'Too many active tasks' })
   const record = new TaskRecord(spec, store.options, store.options.bind?.(event))
+  record.save()
+  await record.saved
   store.tasks.set(record.taskId, record)
-  void run(record, spec)
+  // Serverless runtimes stop the function once the response is sent; `waitUntil` keeps it running.
+  event.waitUntil(run(record, spec))
   return { resultType: 'task', ...record.toTask() }
 }
