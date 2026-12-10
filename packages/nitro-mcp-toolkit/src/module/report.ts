@@ -6,7 +6,6 @@ import {
   discoverExtensions,
   discoverServerConfig,
   discoverSkills,
-  skillFolders,
 } from './discover.ts'
 import type { DiscoveredDefinition } from './discover.ts'
 import type { McpModuleOptions } from './options.ts'
@@ -63,9 +62,9 @@ export function reportDefinitions(
   nitro: McpNitro,
   route: string,
   dir: readonly string[],
-  include?: McpModuleOptions['include'],
-  discovery = false,
-  skillsFolders: readonly string[] = skillFolders(dir),
+  include: McpModuleOptions['include'],
+  discovery: boolean,
+  skillsFolders: readonly string[],
 ): void {
   let reported: string | undefined
 

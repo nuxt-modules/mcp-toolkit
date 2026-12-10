@@ -3,18 +3,13 @@
 // is what tinyglobby returns on Windows too.
 import { basename, dirname, join, relative } from 'pathe'
 import { glob } from 'tinyglobby'
-import { identityFromFilename } from './naming.ts'
+import { identityFromFilename, MODULE_FILE_RE, MODULE_GLOB } from './naming.ts'
 
 /** The directories the convention reserves, in listing order. */
 export const DEFINITION_DIRS = ['tools', 'resources', 'prompts', 'events'] as const
 
 export type DefinitionDir = (typeof DEFINITION_DIRS)[number]
 export type DefinitionFiles = Partial<Record<DefinitionDir, readonly string[]>>
-
-const PATTERN = '**/*.{ts,js,mts,mjs}'
-
-const MODULE_EXTENSIONS = '{ts,js,mts,mjs}'
-const EXTENSIONS_FILE_RE = /^(?:extensions|plugins)\.(?:ts|js|mts|mjs)$/
 
 /** A definition file, and everything its path says about the definition. */
 export interface DiscoveredDefinition {
@@ -67,7 +62,7 @@ async function discoverDirectory(dir: string): Promise<DiscoveredDefinition[]> {
   const perDir = await Promise.all(
     DEFINITION_DIRS.map(async (definitionDir) => {
       const root = join(dir, definitionDir)
-      const paths = await glob(PATTERN, {
+      const paths = await glob(`**/*.${MODULE_GLOB}`, {
         cwd: root,
         absolute: true,
         onlyFiles: true,
@@ -160,7 +155,7 @@ async function discoverRootFile(
     return []
   }
 
-  const paths = await glob(`${name}.${MODULE_EXTENSIONS}`, {
+  const paths = await glob(`${name}.${MODULE_GLOB}`, {
     cwd: dir,
     absolute: true,
     onlyFiles: true,
@@ -170,13 +165,16 @@ async function discoverRootFile(
   return paths.sort((a, b) => a.localeCompare(b))
 }
 
+const EXTENSIONS_FILE_RE = new RegExp(`^(?:extensions|plugins)${MODULE_FILE_RE.source}`)
+const SERVER_CONFIG_RE = new RegExp(`^index${MODULE_FILE_RE.source}`)
+
 /** Whether `path` is the extensions file of the directory scanned at `dir`. */
 export function isExtensionsFile(dir: string, path: string): boolean {
   return dirname(path) === dir && EXTENSIONS_FILE_RE.test(basename(path))
 }
 
 export function isServerConfigFile(dir: string, path: string): boolean {
-  return dirname(path) === dir && /^index\.(?:ts|js|mts|mjs)$/.test(basename(path))
+  return dirname(path) === dir && SERVER_CONFIG_RE.test(basename(path))
 }
 
 function describe(dir: DefinitionDir, root: string, path: string): DiscoveredDefinition {

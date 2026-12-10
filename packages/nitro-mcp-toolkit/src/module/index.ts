@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { createModule } from './shared.ts'
 import type { McpModuleOptions } from './options.ts'
+import type { McpEndpoint } from './nitro.ts'
 import type { McpHooks } from '../runtime/hooks.ts'
 import type { NitroModule } from 'nitro/types'
 
@@ -12,48 +13,10 @@ export type {
 } from './options.ts'
 
 declare module 'nitro/types' {
-  interface NitroRuntimeHooks {
-    /**
-     * Fires once per tool call that settles into a result, on every endpoint the
-     * module serves. An error a listener throws is logged and never reaches the client.
-     *
-     * @example
-     * ```ts
-     * // server/plugins/mcp-metrics.ts
-     * export default definePlugin((nitroApp) => {
-     *   nitroApp.hooks.hook('mcp:tool:called', ({ name, result, durationMs }) => {
-     *     metric('mcp.tool.duration_ms', durationMs, { toolName: name, outcome: result.isError ? 'error' : 'success' })
-     *   })
-     * })
-     * ```
-     */
-    'mcp:tool:called': McpHooks['mcp:tool:called']
-    /** An MCP HTTP request reached an endpoint. Pair with `mcp:request:end`. */
-    'mcp:request': McpHooks['mcp:request']
-    /** The response was returned, or its event stream closed. */
-    'mcp:request:end': McpHooks['mcp:request:end']
-    /** A tool, resource, prompt or completion handler is about to run. */
-    'mcp:operation': McpHooks['mcp:operation']
-    /** That handler finished, with its outcome, duration and any thrown error. */
-    'mcp:operation:end': McpHooks['mcp:operation:end']
-    /** An authentication, authorization or scope decision. Never carries the credential. */
-    'mcp:auth': McpHooks['mcp:auth']
-    /** An agent sent feedback through the endpoint's feedback tool. */
-    'mcp:feedback': McpHooks['mcp:feedback']
-    /** A webhook delivery of an emitted MCP event succeeded or exhausted its retries. */
-    'mcp:event:delivery': McpHooks['mcp:event:delivery']
-  }
+  interface NitroRuntimeHooks extends McpHooks {}
 }
 
-/**
- * A Nitro module serving one MCP endpoint. `handlerId` is the generated module
- * a route or a plugin imports to reach that endpoint's handler.
- */
-export type McpNitroModule = NitroModule & {
-  handlerId: string
-  /** The name this endpoint's handler has on `nitro-mcp-toolkit/servers`. */
-  exportName: string
-}
+export type McpNitroModule = NitroModule & McpEndpoint
 
 /**
  * Serve an MCP endpoint from the files under `dir`: every definition in
@@ -79,9 +42,7 @@ export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
   const module = createModule(options)
 
   return {
-    name: module.name,
-    handlerId: module.handlerId,
-    exportName: module.exportName,
+    ...module,
     setup(nitro) {
       // Generated modules import `nitro-mcp-toolkit` by name, which a host that only
       // depends on it through another package, such as Nuxt under pnpm, cannot resolve.

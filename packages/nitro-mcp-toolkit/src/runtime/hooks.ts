@@ -14,19 +14,40 @@ import type { McpEventDelivery } from './webhook.ts'
 
 /** The flat hooks `mcpHooksObserver` calls, as Nitro declares them. */
 export interface McpHooks {
+  /** An MCP HTTP request reached an endpoint. Pair with `mcp:request:end`. */
   'mcp:request': (request: McpRequestInfo) => void | Promise<void>
+  /** The response was returned, or its event stream closed. */
   'mcp:request:end': (payload: {
     request: McpRequestInfo
     end: McpRequestEnd
   }) => void | Promise<void>
+  /** A tool, resource, prompt or completion handler is about to run. */
   'mcp:operation': (operation: McpOperationInfo) => void | Promise<void>
+  /** That handler finished, with its outcome, duration and any thrown error. */
   'mcp:operation:end': (payload: {
     operation: McpOperationInfo
     end: McpOperationEnd
   }) => void | Promise<void>
+  /** An authentication, authorization or scope decision. Never carries the credential. */
   'mcp:auth': (decision: McpAuthDecision) => void | Promise<void>
+  /**
+   * Fires once per tool call that settles into a result, on every endpoint the
+   * module serves. An error a listener throws is logged and never reaches the client.
+   *
+   * @example
+   * ```ts
+   * // server/plugins/mcp-metrics.ts
+   * export default definePlugin((nitroApp) => {
+   *   nitroApp.hooks.hook('mcp:tool:called', ({ name, result, durationMs }) => {
+   *     metric('mcp.tool.duration_ms', durationMs, { toolName: name, outcome: result.isError ? 'error' : 'success' })
+   *   })
+   * })
+   * ```
+   */
   'mcp:tool:called': (call: McpToolCall) => void | Promise<void>
+  /** An agent sent feedback through the endpoint's feedback tool. */
   'mcp:feedback': (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
+  /** A webhook delivery of an emitted MCP event succeeded or exhausted its retries. */
   'mcp:event:delivery': (delivery: McpEventDelivery) => void | Promise<void>
 }
 
