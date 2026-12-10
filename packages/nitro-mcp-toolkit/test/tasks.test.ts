@@ -213,17 +213,19 @@ describe('tasks extension', () => {
       }
     }
 
-    function instances() {
+    function instances(extra: McpTasksOptions = {}) {
+      const storage = sharedStorage()
       const options: McpTasksOptions = {
-        storage: sharedStorage(),
+        storage,
         pollIntervalMs: 5,
         bind: (event) => event.req.headers.get('x-user')!,
+        ...extra,
       }
-      return { a: taskEndpoint(options), b: taskEndpoint(options) }
+      return { a: taskEndpoint(options), b: taskEndpoint(options), storage }
     }
 
     it('serves get and update on the instance that did not create the task', async () => {
-      const { a, b } = instances()
+      const { a, b, storage } = instances()
       const created = await rpc(a.handler, 'tools/call', { name: 'render', arguments: {} })
       const taskId = created.result!.taskId as string
 
@@ -249,6 +251,31 @@ describe('tasks extension', () => {
         result: { content: [{ type: 'text', text: 'done {"action":"accept"}' }] },
       })
       expect(completed).not.toHaveProperty('owner')
+
+      await rpc(b.handler, 'tasks/update', {
+        taskId,
+        inputResponses: { confirm: { action: 'decline' } },
+      })
+      expect(storage.getKeys(`${taskId}:inbox:`)).toEqual([])
+    })
+
+    it('counts tasks against max while their first write is pending', async () => {
+      const storage = sharedStorage()
+      const slow = {
+        ...storage,
+        setItem: async (key: string, value: unknown) => {
+          await settle()
+          storage.setItem(key, value)
+        },
+      }
+      const { handler } = taskEndpoint({ storage: slow, max: 1 })
+      const [first, second] = await Promise.all([
+        rpc(handler, 'tools/call', { name: 'render', arguments: {} }),
+        rpc(handler, 'tools/call', { name: 'render', arguments: {} }),
+      ])
+      expect([first.result?.resultType, second.result?.resultType].filter(Boolean)).toEqual([
+        'task',
+      ])
     })
 
     it('cancels from the other instance and stops the run where it started', async () => {

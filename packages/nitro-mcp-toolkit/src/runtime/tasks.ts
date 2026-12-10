@@ -80,6 +80,12 @@ type InboxMessage = { cancel: true } | { inputResponses: Record<string, unknown>
 
 const inbox = (taskId: string) => `${taskId}:inbox:`
 
+/** Removes a task's snapshot and whatever is left in its inbox. */
+async function forget(storage: McpEventsStorage, taskId: string) {
+  for (const key of await storage.getKeys(inbox(taskId))) await storage.removeItem(key)
+  await storage.removeItem(taskId)
+}
+
 class TaskRecord implements McpTaskController {
   readonly taskId = crypto.randomUUID()
   readonly createdAt = Date.now()
@@ -250,7 +256,7 @@ function sweep(store: TaskStore) {
       store.tasks.delete(id)
       record.settle('cancelled', 'Task expired')
       const storage = record.storage
-      if (storage) record.saved = record.saved.then(() => storage.removeItem(id))
+      if (storage) record.saved = record.saved.then(() => forget(storage, id))
     }
 }
 
@@ -278,7 +284,7 @@ async function findTask(
   const stored = storage && ((await storage.getItem(taskId)) as StoredTask | null)
   if (!storage || !stored || stored.owner !== owner) throw notFound()
   if (stored.ttlMs !== null && Date.now() >= Date.parse(stored.createdAt) + stored.ttlMs) {
-    await storage.removeItem(taskId)
+    await forget(storage, taskId)
     throw notFound()
   }
   return { store, stored }
@@ -308,6 +314,7 @@ async function watch(record: TaskRecord, storage: McpEventsStorage) {
       else record.deliver(message.inputResponses)
     }
   }
+  for (const key of await storage.getKeys(inbox(record.taskId))) await storage.removeItem(key)
 }
 
 async function run(record: TaskRecord, spec: McpTaskSpec) {
@@ -391,12 +398,18 @@ export function mcpTasks(options: McpTasksOptions = {}): McpExtension {
             message: 'Missing or invalid "inputResponses" parameter',
           })
         const inputResponses = responses as Record<string, unknown>
-        if ('record' in found) found.record.deliver(inputResponses)
-        else
-          await found.store.options.storage!.setItem(
-            `${inbox(found.stored.taskId)}${crypto.randomUUID()}`,
-            { inputResponses } satisfies InboxMessage,
-          )
+        if ('record' in found) {
+          found.record.deliver(inputResponses)
+          return {}
+        }
+        const { stored } = found
+        if (stored.status !== 'input_required' || !stored.inputRequests) return {}
+        // One key per outstanding request: repeated answers overwrite instead of piling up.
+        for (const [key, value] of Object.entries(inputResponses))
+          if (Object.hasOwn(stored.inputRequests, key))
+            await found.store.options.storage!.setItem(`${inbox(stored.taskId)}input:${key}`, {
+              inputResponses: { [key]: value },
+            } satisfies InboxMessage)
         return {}
       },
       'tasks/cancel': async (params, event) => {
@@ -413,7 +426,7 @@ export function mcpTasks(options: McpTasksOptions = {}): McpExtension {
         )
           return {}
         const storage = found.store.options.storage!
-        await storage.setItem(`${inbox(stored.taskId)}${crypto.randomUUID()}`, {
+        await storage.setItem(`${inbox(stored.taskId)}cancel`, {
           cancel: true,
         } satisfies InboxMessage)
         // Report the cancellation at once; the running instance aborts the work on its next poll.
@@ -461,9 +474,15 @@ export async function mcpTask(
   if (store.tasks.size >= store.options.max)
     throw new McpError({ message: 'Too many active tasks' })
   const record = new TaskRecord(spec, store.options, store.options.bind?.(event))
-  record.save()
-  await record.saved
+  // Counted against `max` before the write, so concurrent calls can't all pass the check.
   store.tasks.set(record.taskId, record)
+  record.save()
+  try {
+    await record.saved
+  } catch (error) {
+    store.tasks.delete(record.taskId)
+    throw error
+  }
   // Serverless runtimes stop the function once the response is sent; `waitUntil` keeps it running.
   event.waitUntil(run(record, spec))
   return { resultType: 'task', ...record.toTask() }
