@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
+import { z } from 'zod'
+import {
+  createMcpHandler,
+  defineMcpPrompt,
+  defineMcpResource,
+  defineMcpTool,
+} from '../src/runtime/index.ts'
+import { MODERN_PROTOCOL_VERSION } from '../src/runtime/protocol.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 
 const identity = {
@@ -35,6 +42,75 @@ describe('what the server advertises', () => {
 
     await using legacy = await createMcpTestClient(handler, { era: 'legacy' })
     expect(legacy.getServerVersion()).toEqual(identity)
+  })
+
+  it('stamps the full identity on every modern result and none on legacy ones', async () => {
+    const handler = createMcpHandler({
+      ...identity,
+      tools: [
+        defineMcpTool({
+          name: 'add',
+          inputSchema: z.object({ value: z.number() }),
+          handler: ({ value }) => String(value + 1),
+        }),
+      ],
+      resources: [
+        defineMcpResource({ name: 'notes', uri: 'file:///notes', handler: () => 'notes' }),
+      ],
+      prompts: [defineMcpPrompt({ name: 'hello', handler: () => 'Hello' })],
+    })
+    const send = async (method: string, params: Record<string, unknown>, extra = {}) => {
+      const response = await handler.fetch(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+            'mcp-method': method,
+            ...('name' in params ? { 'mcp-name': String(params.name) } : {}),
+            ...('uri' in params ? { 'mcp-name': String(params.uri) } : {}),
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params: {
+              ...params,
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
+                'io.modelcontextprotocol/clientCapabilities': {},
+                ...extra,
+              },
+            },
+          }),
+        }),
+      )
+      const text = await response.text()
+      const data = response.headers.get('content-type')?.includes('text/event-stream')
+        ? text
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => JSON.parse(line.slice(5)))
+            .find((message) => 'result' in message)
+        : JSON.parse(text)
+      return data.result._meta?.['io.modelcontextprotocol/serverInfo']
+    }
+
+    // Results the toolkit builds.
+    expect(await send('tools/call', { name: 'add', arguments: { value: 1 } })).toEqual(identity)
+    expect(await send('resources/read', { uri: 'file:///notes' })).toEqual(identity)
+    expect(await send('prompts/get', { name: 'hello' })).toEqual(identity)
+    // Results the engine builds itself, and a streamed answer.
+    expect(await send('tools/list', {})).toEqual(identity)
+    expect(await send('tools/call', { name: 'add', arguments: { value: 'x' } })).toEqual(identity)
+    expect(
+      await send('tools/call', { name: 'add', arguments: { value: 1 } }, { progressToken: 'p' }),
+    ).toEqual(identity)
+
+    await using legacy = await createMcpTestClient(handler, { era: 'legacy' })
+    const result = await legacy.callTool({ name: 'add', arguments: { value: 1 } })
+    expect(result._meta?.['io.modelcontextprotocol/serverInfo']).toBeUndefined()
   })
 
   it('leaves out an empty icon list on both eras', async () => {
