@@ -2,6 +2,7 @@ import { asProtocolError } from './errors.ts'
 import { intentOf, modelOf } from './intent.ts'
 import { isInputRequired, thrownErrors } from './results.ts'
 import { insufficientScope } from './scopes.ts'
+import { operationTraceId } from './tracing.ts'
 import type { H3Event } from 'h3'
 import type {
   CallToolResult,
@@ -103,6 +104,12 @@ export interface McpOperationInfo {
   era?: 'modern' | 'legacy'
   client?: Implementation
   trace?: McpRequestContext['trace']
+  /**
+   * The trace this operation belongs to, as 32 hex characters: its MCP span's
+   * when the request is traced, otherwise the one the client sent in
+   * `_meta.traceparent`. evlog, PostHog and feedback reports record the same value.
+   */
+  traceId?: string
   signal?: AbortSignal
   event: H3Event
 }
@@ -179,7 +186,7 @@ export interface McpFeedbackReport extends McpFeedback {
   /** The verified OAuth `sub` claim. Never sent by the webhook destination. */
   subject?: string
   sessionId?: string
-  /** From the `traceparent` the client sent in `_meta`. */
+  /** The trace of the feedback tool's call, as `McpOperationInfo.traceId` reads it. */
   traceId?: string
   /** The model the agent runs as, when the client or the agent reported it. */
   model?: McpModel
@@ -345,7 +352,7 @@ type Operation = Omit<
 >
 type ContextFields = Pick<
   McpOperationInfo,
-  'requestId' | 'sessionId' | 'protocolVersion' | 'era' | 'client' | 'trace' | 'signal'
+  'requestId' | 'sessionId' | 'protocolVersion' | 'era' | 'client' | 'trace' | 'traceId' | 'signal'
 >
 
 async function observe<R>(
@@ -358,6 +365,7 @@ async function observe<R>(
   const mcp = event.context.mcp
   const intent = operation.kind === 'tool' ? intentOf(details.arguments) : undefined
   const model = operation.kind === 'tool' ? modelOf(details.arguments, mcp?.meta) : undefined
+  const traceId = operationTraceId(event)
   const info: McpOperationInfo = {
     ...operation,
     ...details,
@@ -369,6 +377,7 @@ async function observe<R>(
     era: mcp?.era,
     client: mcp?.clientInfo,
     trace: mcp?.trace,
+    ...(traceId ? { traceId } : {}),
     signal: mcp?.signal,
     event,
   }

@@ -242,6 +242,7 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
             ...(operation.requestId !== undefined
               ? { jsonrpc: { request: { id: String(operation.requestId) } } }
               : {}),
+            ...(operation.traceId ? { traceId: operation.traceId } : {}),
             ...(end.code !== undefined ? { rpc: { status_code: String(end.code) } } : {}),
           })
           if (capturing) {

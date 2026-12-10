@@ -25,6 +25,7 @@ export interface McpSpanContext {
 
 /** @internal */
 export interface McpSpan {
+  spanContext(): McpSpanContext
   setAttribute(key: string, value: string | number): unknown
   setStatus(status: { code: number }): unknown
   updateName(name: string): unknown
@@ -137,6 +138,21 @@ const REQUEST_ERRORS = new Map([
   [-32014, 'invalid_request'],
   [-32015, 'invalid_request'],
 ])
+
+// Each traced request's operation spans by JSON-RPC id, shared across handlers.
+const operationSpans = new WeakMap<H3Event, (requestId: unknown) => McpSpan | undefined>()
+
+/**
+ * The trace an operation belongs to: the trace of its MCP span when the
+ * request is traced, otherwise the one the client sent in `_meta.traceparent`.
+ *
+ * @internal
+ */
+export function operationTraceId(event: H3Event): string | undefined {
+  const mcp = event.context.mcp
+  const span = guard(() => operationSpans.get(event)?.(mcp?.requestId))
+  return span?.spanContext().traceId ?? traceparent(mcp?.trace?.traceparent)?.traceId
+}
 
 const SERVER_FAILURES = new Set(['execution_failure', 'tool_error'])
 
@@ -575,6 +591,11 @@ export function createTracing(
       })
       if (!trace) return next(event)
       traces.set(event, trace)
+      // Started before the operation runs, so every observer reads the same trace.
+      operationSpans.set(event, (id) => {
+        const message = pending(trace, id)
+        return message && startSpan(trace, message)
+      })
 
       let response: Response
       try {

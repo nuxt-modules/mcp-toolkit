@@ -82,8 +82,10 @@ export function vercelTracer(inbound: McpSpanContext | undefined): McpTracer | u
       const recorded: Record<string, string | number> = {}
       const events: { name: string; timeUnixNano: string; attributes: unknown[] }[] = []
       let status = 0
+      const spanId = randomHex(8)
 
       const span: McpSpan = {
+        spanContext: () => ({ traceId, spanId, traceFlags: 1 }),
         setAttribute(key, entry) {
           recorded[key] = entry
         },
@@ -115,7 +117,7 @@ export function vercelTracer(inbound: McpSpanContext | undefined): McpTracer | u
                     spans: [
                       {
                         traceId,
-                        spanId: randomHex(8),
+                        spanId,
                         ...(root ? { parentSpanId: root.spanId } : {}),
                         name,
                         // OTLP numbers span kinds from 1, the API from 0.

@@ -10,10 +10,15 @@ import { HTTPError } from 'h3'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createMcpHandler, defineMcpResource, defineMcpTool } from '../src/runtime/index.ts'
+import { evlog } from '../src/runtime/evlog.ts'
+import { feedback } from '../src/runtime/feedback.ts'
 import { otel } from '../src/runtime/otel.ts'
+import { posthog } from '../src/runtime/posthog.ts'
 import { mcpClientName } from '../src/runtime/tracing.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
-import type { McpHandlerOptions } from '../src/runtime/index.ts'
+import type { WideEvent } from 'evlog'
+import type { McpFeedbackReport, McpHandlerOptions } from '../src/runtime/index.ts'
+import type { McpPostHogMessage } from '../src/runtime/posthog.ts'
 import type { McpTestClientOptions } from '../src/testing/index.ts'
 import { onSdk } from './helpers/engine.ts'
 
@@ -241,6 +246,57 @@ describe('built-in tracing', () => {
     expect(call.links.map((link) => link.context.spanId)).toEqual([clientSpan])
     const query = exporter.getFinishedSpans().find((span) => span.name === 'db.query')
     expect(query?.parentSpanContext?.spanId).toBe(call.spanContext().spanId)
+  })
+
+  it("gives evlog, PostHog and feedback the trace of the call's span", async () => {
+    const requestTrace = '4bf92f3577b34da6a3ce929d0e0e4736'
+    const clientTrace = '0af7651916cd43dd8448eb211c80319c'
+    const logged: WideEvent[] = []
+    const captured: McpPostHogMessage[] = []
+    const reports: McpFeedbackReport[] = []
+    const observers = [
+      evlog({ drain: ({ event }) => void logged.push(event) }),
+      posthog({ capture: (message) => void captured.push(message) }),
+    ]
+    const tools = [add]
+    const sent = feedback({ send: (report) => void reports.push(report) })
+    // A request-level trace wins over the client's own, which the span only links to.
+    await using joined = await serve(
+      { tools, observers, feedback: sent },
+      { headers: { traceparent: `00-${requestTrace}-00f067aa0ba902b7-01` } },
+    )
+    const _meta = { traceparent: `00-${clientTrace}-b7ad6b7169203331-01` }
+    await joined.callTool({ name: 'add', arguments: { a: 1, b: 2 }, _meta })
+    await joined.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'idea', summary: 'Add a subtract tool.' },
+      _meta,
+    })
+    // With no trace to join, the span starts a new one, which only the span knows.
+    await using fresh = await serve({ tools, observers })
+    await fresh.callTool({ name: 'add', arguments: { a: 3, b: 4 } })
+
+    const calls = (await spans()).filter((span) => span.name === 'tools/call add')
+    const traceIds = calls.map((span) => span.spanContext().traceId)
+    expect(traceIds[0]).toBe(requestTrace)
+    expect(traceIds[1]).not.toBe(requestTrace)
+    const operations = logged.filter(
+      (event) => typeof event.mcp === 'object' && event.mcp !== null && 'operation' in event.mcp,
+    )
+    expect(operations.map((event) => event.traceId)).toEqual([
+      requestTrace,
+      requestTrace,
+      traceIds[1],
+    ])
+    expect(
+      captured
+        .filter((message) => message.event === '$mcp_tool_call')
+        .map((message) => message.properties.$trace_id),
+    ).toEqual(traceIds)
+    expect(reports.map((report) => report.traceId)).toEqual([requestTrace])
+    expect(
+      captured.find((message) => message.event === '$mcp_feedback')?.properties.$trace_id,
+    ).toBe(requestTrace)
   })
 
   it("continues the client's trace from _meta when the request carries none", async () => {
