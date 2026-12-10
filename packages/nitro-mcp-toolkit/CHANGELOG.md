@@ -1,5 +1,52 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.4
+
+### Minor Changes
+
+- [#591](https://github.com/nuxt-modules/mcp-toolkit/pull/591) [`941b1eb`](https://github.com/nuxt-modules/mcp-toolkit/commit/941b1eb9ba30ce6065337f364f91c06fd9356817) Thanks [@event](https://github.com/event)! - `accounts()` can issue app tokens through the OAuth `client_credentials` grant, which Vercel Connect uses for connectors that act as an application rather than a user. Pass `app`, which receives the client and returns the identity it acts as, or nothing to refuse it:
+
+  ```ts
+  accounts({
+    login: '/login',
+   => getUserSession(event).then(session => session.user),
+    // The client ID is the URL of the client's metadata document, as shown on its consent page.
+    app: ({ clientId, clientName }) => trustedApps.has(clientId) ? { sub: `app:${clientId}`, name: clientName } : null,
+  })
+  ```
+
+  Only clients whose metadata document declares `private_key_jwt` and `client_credentials` can ask, and every request must carry their signed assertion. `authorize` applies to the identity as it does to a user. The token comes without a refresh token, and the grant is advertised only when `app` is set.
+
+- [#599](https://github.com/nuxt-modules/mcp-toolkit/pull/599) [`a97506f`](https://github.com/nuxt-modules/mcp-toolkit/commit/a97506ff1ef804874e9372f328be8997b9f690a9) Thanks [@HugoRCD](https://github.com/HugoRCD)! - evlog and PostHog now attribute MCP calls to your users when the endpoint knows the token's `sub` is your app's user ID: with `accounts()`, `betterAuth()`, `clerk()`, `workos()`, or the new `oauth: { subjectIsUserId: true }`. evlog records it as `userId`, the field evlog's Better Auth integration and PostHog drain read, and PostHog uses it as the distinct ID with no person properties. Service tokens, API keys, app tokens and `client_credentials` tokens (whose `sub` is their `client_id` or `azp`) are recorded as `mcp.caller` in evlog and stay anonymous in PostHog. Observers read the same value as `operation.caller`.
+
+  evlog no longer records `mcp.auth.subject`, because a provider's subject can be an email address. A subject shaped like an email is never recorded.
+
+- [#600](https://github.com/nuxt-modules/mcp-toolkit/pull/600) [`cab51d0`](https://github.com/nuxt-modules/mcp-toolkit/commit/cab51d03d6e9db7125fe9107f00066fc569bf5b8) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `okta()` now attributes MCP calls in evlog and PostHog to the Okta user ID in the access token's `uid` claim, never to `sub`, which Okta sets to the user's login (often an email). Tokens without `uid`, such as `client_credentials` tokens, stay anonymous. Other providers can name their user ID claim with the new `oauth: { userIdClaim }` option.
+
+- [#597](https://github.com/nuxt-modules/mcp-toolkit/pull/597) [`1bcb8bd`](https://github.com/nuxt-modules/mcp-toolkit/commit/1bcb8bd5cea8523630644e344805b6e1481f2b22) Thanks [@HugoRCD](https://github.com/HugoRCD)! - One trace ID now identifies an MCP call in every destination. Observers receive it as `operation.traceId`: the trace of the call's span, or the trace in the client's `_meta.traceparent` when nothing records spans. The `evlog()` observer writes it as the wide event's `traceId`, the `posthog()` observer sends it as `$trace_id` on tool calls, exceptions, resource reads and feedback, and feedback reports carry it as `traceId`. To find the logs, analytics events and feedback for a slow span, search for its trace ID.
+
+  A feedback report's `traceId` used to be the client's trace. When the request is traced, it is now the trace of the server's span, which links to the client's trace.
+
+- [#595](https://github.com/nuxt-modules/mcp-toolkit/pull/595) [`81b5f33`](https://github.com/nuxt-modules/mcp-toolkit/commit/81b5f33976df388ac4e6cc5b6d776e4097d28ad5) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `mcpTasks()` takes a `storage` option, such as `useStorage('mcp-tasks')` on a durable driver, so `tasks/get`, `tasks/update` and `tasks/cancel` work on any instance, not only the one that created the task. The work still runs on the creating instance, which picks up input responses and cancellations from other instances every `pollIntervalMs`.
+
+  `mcpTask()` now returns a promise. With `storage`, it resolves once the task is stored, so a client never polls for a task that doesn't exist yet. Handlers that `return mcpTask(...)` need no change.
+
+### Patch Changes
+
+- [#590](https://github.com/nuxt-modules/mcp-toolkit/pull/590) [`b685b54`](https://github.com/nuxt-modules/mcp-toolkit/commit/b685b54ebba78d0c3f060e3efeb62356fc3951e3) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Make the built-in `send-feedback` tool pass MCP quality checks. It now declares `idempotentHint: false`, since each call records another report, and an `outputSchema` of `{ message: string }`, so clients receive the acknowledgement as `structuredContent` alongside the JSON text. Reports from clients that send `tool_name` instead of `toolName` now keep the tool name.
+
+- [#589](https://github.com/nuxt-modules/mcp-toolkit/pull/589) [`7a03709`](https://github.com/nuxt-modules/mcp-toolkit/commit/7a0370974df75fea3cc0c0c831ae251ee4e2d94f) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Send the server's `description`, `icons` and `websiteUrl` in the `io.modelcontextprotocol/serverInfo` `_meta` of every 2026-07-28 result on the default h3-mcp engine. They were left out, so modern clients saw only `name`, `version` and `title`, while 2025 clients got all of them from `initialize`. An empty `icons` list is still left out. The SDK engine already sent them.
+
+- [#592](https://github.com/nuxt-modules/mcp-toolkit/pull/592) [`1a1e667`](https://github.com/nuxt-modules/mcp-toolkit/commit/1a1e667344260dcf8ad2a0f0554bbcc079ebf05f) Thanks [@HugoRCD](https://github.com/HugoRCD)! - On Vercel, the default engine now ends each `subscriptions/listen` stream with a `complete` result 5 seconds before the function's `maxDuration`, so the client listens again. These streams used to stay open until Vercel killed the invocation, which logged a "Task timed out after 300 seconds" runtime error per stream and dropped the stream's span.
+
+- [#598](https://github.com/nuxt-modules/mcp-toolkit/pull/598) [`266db84`](https://github.com/nuxt-modules/mcp-toolkit/commit/266db84cf32c95fb73a6eedf30cdef3fa6066c03) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Agent intent, feedback text and error messages now have credentials written in prose redacted, such as "password is hunter2" or "the API key was k1-live-42", not only `password=…` pairs. Observers, evlog, PostHog and spans receive `password is [REDACTED]`.
+
+- [#596](https://github.com/nuxt-modules/mcp-toolkit/pull/596) [`28d66e1`](https://github.com/nuxt-modules/mcp-toolkit/commit/28d66e1ec815dc563331e8f0521c26c2900a7744) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `mcpTasks({ storage })` now counts a task against `max` before saving it, so parallel calls can no longer start more tasks than `max` allows. Answers and cancellations sent through another instance no longer pile up in storage: each outstanding input request keeps one entry, updates to a task that isn't waiting for input write nothing, and a task's entries are removed when it finishes or expires.
+
+- [#595](https://github.com/nuxt-modules/mcp-toolkit/pull/595) [`81b5f33`](https://github.com/nuxt-modules/mcp-toolkit/commit/81b5f33976df388ac4e6cc5b6d776e4097d28ad5) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `mcpTask()` now hands each task's work to the runtime's `waitUntil`. On serverless platforms such as Vercel, a task no longer stops when the function finishes sending its task handle; it keeps running until it settles or the function reaches its maximum duration.
+
+- [#592](https://github.com/nuxt-modules/mcp-toolkit/pull/592) [`1a1e667`](https://github.com/nuxt-modules/mcp-toolkit/commit/1a1e667344260dcf8ad2a0f0554bbcc079ebf05f) Thanks [@HugoRCD](https://github.com/HugoRCD)! - MCP spans report caller mistakes and clients more accurately in Vercel MCP Observability and other tracing backends. A tool that throws a 4xx H3, Nitro, Nuxt or evlog error, such as a 404 for a page an agent guessed, is now a `request_error` with `error.type` `not_found`, `forbidden`, `rate_limited` or `invalid_request`, instead of a failed `execution_failure`. A refused call to a tool the endpoint serves keeps `gen_ai.tool.name`, so it no longer shows as "Unknown". `vercel.rpc.client.name` also reads the client's `clientInfo` name when the `User-Agent` names only a runtime, and names GitHub Copilot's `github/*` clients `vscode`, as Copilot in VS Code already is.
+
 ## 1.0.0-beta.3
 
 ### Minor Changes
