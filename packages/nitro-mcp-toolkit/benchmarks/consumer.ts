@@ -10,6 +10,7 @@ import { gzipSync } from 'node:zlib'
 import { build, createNitro } from 'nitro/builder'
 import { dirname, join, relative, resolve } from 'pathe'
 import { z } from 'zod'
+import { commitOf, extractRevision, git, packageDir, root } from './revision.ts'
 
 const scenarios = ['minimal', 'oauth', 'discovery', 'catalog', 'bare'] as const
 type Scenario = (typeof scenarios)[number]
@@ -129,16 +130,7 @@ async function main() {
   )
   const repeats = Number(values.repeats)
   assert(Number.isSafeInteger(repeats) && repeats > 0)
-  const packageDir = fileURLToPath(new URL('..', import.meta.url))
-  const root = resolve(packageDir, '../..')
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
-  const revision = git(
-    'rev-parse',
-    '--verify',
-    '--end-of-options',
-    `${positionals[0] ?? 'HEAD'}^{commit}`,
-  )
+  const revision = commitOf(positionals[0] ?? 'HEAD')
   const output = resolve(
     values.output ??
       join(
@@ -153,15 +145,9 @@ async function main() {
   const json = (path: string, value: unknown) =>
     writeFile(path, JSON.stringify(value, null, 2) + '\n')
   try {
-    const archive = execFileSync('git', ['archive', revision, 'packages/nitro-mcp-toolkit'], {
-      cwd: root,
-      // The package's tarball outgrew the 1 MiB default.
-      maxBuffer: 64 * 1024 * 1024,
-    })
+    const archive = extractRevision(revision, ['packages/nitro-mcp-toolkit'], temporary)
     await writeFile(join(output, 'source.tar'), archive)
-    execFileSync('tar', ['-xf', '-', '-C', temporary], { input: archive })
     const snapshot = join(temporary, 'packages/nitro-mcp-toolkit')
-    await symlink(join(packageDir, 'node_modules'), join(snapshot, 'node_modules'), 'junction')
     execFileSync(process.execPath, [join(packageDir, 'node_modules/obuild/dist/cli.mjs')], {
       cwd: snapshot,
       stdio: 'inherit',
@@ -316,13 +302,13 @@ export default createMcpHandler({
     await json(join(output, 'results.json'), results)
     const lockfile = await readFile(join(root, 'pnpm-lock.yaml'))
     await writeFile(join(output, 'pnpm-lock.yaml'), lockfile)
-    for (const file of ['consumer.ts', 'consumer-worker.ts'])
+    for (const file of ['consumer.ts', 'consumer-worker.ts', 'revision.ts'])
       await cp(join(packageDir, 'benchmarks', file), join(output, file))
     await json(join(output, 'metadata.json'), {
       revision,
       harnessHashes: Object.fromEntries(
         await Promise.all(
-          ['consumer.ts', 'consumer-worker.ts'].map(async (file) => [
+          ['consumer.ts', 'consumer-worker.ts', 'revision.ts'].map(async (file) => [
             file,
             createHash('sha256')
               .update(await readFile(join(output, file)))

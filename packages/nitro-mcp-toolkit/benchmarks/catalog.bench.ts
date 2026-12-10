@@ -1,18 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { cpus, release, tmpdir } from 'node:os'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { join, resolve } from 'pathe'
 import { H3Event, toResponse } from 'h3'
@@ -20,6 +12,7 @@ import { createHooks } from 'hookable'
 import { defineMcpHandler, defineTool } from 'h3-mcp'
 import { z } from 'zod'
 import type { McpHooks } from '../src/runtime/index.ts'
+import { commitOf, extractRevision, git, packageDir, root } from './revision.ts'
 
 const protocol = '2026-07-28'
 /** Rows in the `large` workload's result, about 300 KB on the wire. */
@@ -45,17 +38,8 @@ async function compare() {
   const time = Number(values.time)
   assert(Number.isSafeInteger(repeats) && repeats > 0, 'repeats must be a positive integer')
   assert(Number.isSafeInteger(time) && time > 0, 'time must be a positive number of milliseconds')
-  const packageDir = fileURLToPath(new URL('..', import.meta.url))
-  const root = resolve(packageDir, '../..')
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
-  const baseline = git('rev-parse', '--verify', '--end-of-options', `${positionals[0]}^{commit}`)
-  const candidate = git(
-    'rev-parse',
-    '--verify',
-    '--end-of-options',
-    `${positionals[1] ?? 'HEAD'}^{commit}`,
-  )
+  const baseline = commitOf(positionals[0]!)
+  const candidate = commitOf(positionals[1] ?? 'HEAD')
   const startedAt = new Date().toISOString()
   const output = values.output
     ? resolve(values.output)
@@ -106,21 +90,10 @@ async function compare() {
     for (const [name, revision] of Object.entries({ baseline, candidate })) {
       const directory = join(temporary, name)
       mkdirSync(directory)
-      const archive = execFileSync(
-        'git',
-        [
-          'archive',
-          revision,
-          'packages/nitro-mcp-toolkit/src',
-          'packages/nitro-mcp-toolkit/package.json',
-        ],
-        { cwd: root, maxBuffer: 64 * 1024 * 1024 },
-      )
-      execFileSync('tar', ['-xf', '-', '-C', directory], { input: archive })
-      symlinkSync(
-        join(packageDir, 'node_modules'),
-        join(directory, 'packages/nitro-mcp-toolkit/node_modules'),
-        'junction',
+      extractRevision(
+        revision,
+        ['packages/nitro-mcp-toolkit/src', 'packages/nitro-mcp-toolkit/package.json'],
+        directory,
       )
     }
     const summary = [
