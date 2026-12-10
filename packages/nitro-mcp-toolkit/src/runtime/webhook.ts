@@ -194,8 +194,13 @@ function isPrivateIPv4(host: string): boolean {
 function isPrivateIPv6(host: string): boolean {
   const address = host.replace(/^\[|\]$/g, '').toLowerCase()
   if (address === '::' || address === '::1') return true
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(address)
-  if (mapped) return isPrivateIPv4(mapped[1]!)
+  // An IPv4 address inside IPv6 (mapped, compatible, translated or NAT64), which
+  // `URL` always writes in hex: `[::ffff:127.0.0.1]` becomes `[::ffff:7f00:1]`.
+  const embedded = /^(?:::(?:ffff:(?:0:)?)?|64:ff9b::)([\da-f]{1,4}):([\da-f]{1,4})$/.exec(address)
+  if (embedded) {
+    const [high, low] = [Number.parseInt(embedded[1]!, 16), Number.parseInt(embedded[2]!, 16)]
+    return isPrivateIPv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`)
+  }
   return /^(fc|fd|fe[89ab])/.test(address)
 }
 

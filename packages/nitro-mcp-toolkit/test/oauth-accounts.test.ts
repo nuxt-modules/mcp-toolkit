@@ -547,7 +547,11 @@ describe('accounts()', () => {
     expect(mismatched.status).toBe(400)
 
     fetched.length = 0
-    for (const clientId of ['https://10.0.0.1/client.json', 'https://printer.local/client.json']) {
+    for (const clientId of [
+      'https://10.0.0.1/client.json',
+      'https://printer.local/client.json',
+      'https://[::ffff:127.0.0.1]/client.json',
+    ]) {
       const privateHost = await routes(app(), {
         req: new Request(authorizeUrl(clientId, challenge)),
       })
