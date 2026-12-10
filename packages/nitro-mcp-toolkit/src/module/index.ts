@@ -5,12 +5,7 @@ import type { McpEndpoint } from './nitro.ts'
 import type { McpHooks } from '../runtime/hooks.ts'
 import type { NitroModule } from 'nitro/types'
 
-export type {
-  McpModuleOAuthOptions,
-  McpModuleOptions,
-  McpServerOptions,
-  ResolvedMcpModuleOptions,
-} from './options.ts'
+export type { McpModuleOAuthOptions, McpModuleOptions, McpServerOptions } from './options.ts'
 
 declare module 'nitro/types' {
   interface NitroRuntimeHooks extends McpHooks {}
