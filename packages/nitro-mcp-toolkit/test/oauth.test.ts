@@ -12,6 +12,7 @@ import {
 } from '../src/runtime/index.ts'
 import { callerOf } from '../src/runtime/caller.ts'
 import { clerk } from '../src/runtime/oauth/clerk.ts'
+import { okta } from '../src/runtime/oauth/okta.ts'
 import { workos } from '../src/runtime/oauth/workos.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { AddressInfo } from 'node:net'
@@ -469,6 +470,22 @@ describe('createMcpOAuth jwt', () => {
       expect(await caller({ azp: 'ada' })).toEqual({ id: 'ada', type: 'service' })
     },
   )
+
+  it("attributes an Okta call to the user's uid, never to its login, and leaves app tokens anonymous", async () => {
+    const setup = okta({ resource: RESOURCE, issuer: 'https://acme.okta.com/oauth2/default' })
+    const oauth = createMcpOAuth({ ...setup, jwt: { ...setup.jwt, jwks: jwksUrl } })
+    const caller = async (claims: Record<string, unknown>) => {
+      const event = new H3Event(new Request(RESOURCE))
+      const token = await sign(claims, RESOURCE, String(setup.issuer))
+      expect(await oauth.auth.validate!({ scheme: 'bearer', token }, event)).toBe(true)
+      return callerOf(event)
+    }
+    expect(await caller({ sub: 'ada@example.com', uid: '00u1ab2cd' })).toEqual({
+      id: '00u1ab2cd',
+      type: 'user',
+    })
+    expect(await caller({ sub: '0oa9client', cid: '0oa9client' })).toBeUndefined()
+  })
 
   it('rejects proof-bound tokens presented without a proof', async () => {
     expect(

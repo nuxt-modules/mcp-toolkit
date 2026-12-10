@@ -100,6 +100,8 @@ export function okta(
   return {
     ...(options.resource ? { resource: options.resource } : {}),
     issuer: normalized,
+    // `sub` is the user's login by default, often an email; `uid` is the Okta user ID.
+    userIdClaim: 'uid',
     jwt: {
       jwks: `${normalized}/v1/keys`,
       ...(options.audience !== undefined ? { audience: options.audience } : {}),

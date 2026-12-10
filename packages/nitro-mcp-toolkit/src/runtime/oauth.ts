@@ -170,6 +170,13 @@ export interface McpOAuthOptions {
    * personal detail.
    */
   subjectIsUserId?: boolean
+  /**
+   * The claim holding the app's user ID when it isn't `sub`, such as Okta's
+   * `uid`, which `okta()` sets. Observers attribute each call to that user; a
+   * token without the claim, such as a client_credentials token, stays
+   * anonymous. Takes precedence over `subjectIsUserId`.
+   */
+  userIdClaim?: string
   /** @internal Set by `accounts()`, which issues tokens itself. */
   readonly [oauthServer]?: McpOAuthServerFactory
 }
@@ -632,8 +639,11 @@ export function buildMcpOAuth(
         return refuse(event, 'verify_rejected')
       const claims = context.oauth
       const sub = claims?.sub
-      // A client_credentials token names its client as `sub` (RFC 9068), so it acts as a service.
-      if (options.subjectIsUserId && typeof sub === 'string')
+      if (options.userIdClaim) {
+        const id = claims?.[options.userIdClaim]
+        if (typeof id === 'string') setCaller(event, { id, type: 'user' })
+      } else if (options.subjectIsUserId && typeof sub === 'string')
+        // A client_credentials token names its client as `sub` (RFC 9068), so it acts as a service.
         setCaller(event, {
           id: sub,
           type: sub === claims?.client_id || sub === claims?.azp ? 'service' : 'user',
