@@ -62,30 +62,37 @@ const extensionCacheHints = new WeakMap<H3Event, { ttlMs: number; cacheScope: st
 const SERVER_INFO_META = 'io.modelcontextprotocol/serverInfo'
 
 type ResultRewrite = (result: Record<string, unknown>) => Record<string, unknown>
+type ServerInfoStamp = <R extends object>(result: R) => R
+/** Finishes a result the toolkit built for this request, before h3-mcp decorates it. */
+type Stamp = <R extends object>(result: R, event: H3Event) => R
 
 /**
  * h3-mcp 0.2.0 stamps only `name`, `version` and `title` in a modern result's
- * `serverInfo` `_meta`, so this adds the rest of the `Implementation` the SDK
- * engine and `initialize` send; drop it once h3-mcp stamps them itself.
+ * `serverInfo` `_meta`, and keeps one the result already carries, so this adds
+ * the rest of the `Implementation` the SDK engine and `initialize` send. It
+ * runs on the results the toolkit builds, and through `rewriteResults` on the
+ * ones h3-mcp builds; drop it once h3-mcp stamps them itself.
  */
-function serverInfoRewrite({
+function serverInfoStamp({
+  name,
+  version,
+  title,
   description,
   icons,
   websiteUrl,
-}: McpEngineSpec['server']): ResultRewrite | undefined {
+}: McpEngineSpec['server']): ServerInfoStamp | undefined {
   const missing = {
     ...(description ? { description } : {}),
     ...(icons?.length ? { icons } : {}),
     ...(websiteUrl ? { websiteUrl } : {}),
   }
   if (!Object.keys(missing).length) return undefined
+  const echoed = { name, version, ...(title !== undefined ? { title } : {}) }
   return (result) => {
-    const meta = result._meta
-    if (!isParams(meta) || !isParams(meta[SERVER_INFO_META])) return result
-    return {
-      ...result,
-      _meta: { ...meta, [SERVER_INFO_META]: { ...missing, ...meta[SERVER_INFO_META] } },
-    }
+    const meta = '_meta' in result && isParams(result._meta) ? result._meta : {}
+    const info = meta[SERVER_INFO_META] ?? echoed
+    if (!isParams(info)) return result
+    return { ...result, _meta: { ...meta, [SERVER_INFO_META]: { ...missing, ...info } } }
   }
 }
 
@@ -146,7 +153,10 @@ async function rewriteResults(
 }
 
 /** A toolkit extension as an h3-mcp plugin; `setup` already ran when the handler was created. */
-function toPlugin({ id, settings = {}, methods, results }: McpExtension): ExtensionPlugin {
+function toPlugin(
+  { id, settings = {}, methods, results }: McpExtension,
+  stamp: Stamp,
+): ExtensionPlugin {
   return {
     id,
     settings: () => settings,
@@ -171,7 +181,7 @@ function toPlugin({ id, settings = {}, methods, results }: McpExtension): Extens
                           ttlMs: result.ttlMs,
                           cacheScope: result.cacheScope,
                         })
-                      return result
+                      return stamp(result, event)
                     }),
                   ),
               ]),
@@ -302,10 +312,11 @@ function toEngineTool(
   { call: run, inputSchema, ...tool }: McpCatalogTool,
   natural: Record<string, unknown> | undefined,
   wrapsSchema: boolean,
+  stamp: Stamp,
 ): EngineTool {
   const call = relay(async (args: unknown, event: H3Event) => {
     const result = await run(args, event)
-    if ('resultType' in result || !isLegacy(event)) return result
+    if ('resultType' in result || !isLegacy(event)) return stamp(result, event)
     const value = result.structuredContent
     const isObject = typeof value === 'object' && value !== null && !Array.isArray(value)
     if (value === undefined || (isObject && !wrapsSchema)) return result
@@ -322,13 +333,13 @@ function toEngineTool(
     : { ...tool, ...outputSchema, handler: (event: H3Event) => call(undefined, event) }
 }
 
-function toEngine(catalog: McpCatalog) {
+function toEngine(catalog: McpCatalog, stamp: Stamp) {
   const byEntry = new Map<McpCatalogTool, EngineTool>()
   const perEra = new Map<EngineTool, (event: H3Event) => EngineTool>()
   for (const tool of catalog.tools) {
     const natural = tool.outputSchema && jsonSchema(tool.outputSchema, 'output')
     const wrapsSchema = natural !== undefined && natural.type !== 'object'
-    const engineTool = toEngineTool(tool, natural, wrapsSchema)
+    const engineTool = toEngineTool(tool, natural, wrapsSchema, stamp)
     byEntry.set(tool, engineTool)
     if (natural && wrapsSchema)
       perEra.set(engineTool, (event) => ({
@@ -342,7 +353,7 @@ function toEngine(catalog: McpCatalog) {
     perEra,
     resources: catalog.resources.map(({ read, ...resource }) => ({
       ...resource,
-      handler: relay((uri: URL, event: H3Event) => read(uri, event)),
+      handler: relay(async (uri: URL, event: H3Event) => stamp(await read(uri, event), event)),
     })),
     // `defineResourceTemplate` is what puts RFC 6570 matching in the bundle.
     resourceTemplates: catalog.resourceTemplates.map(({ read, list, complete, ...template }) => {
@@ -350,8 +361,8 @@ function toEngine(catalog: McpCatalog) {
         ...template,
         ...(list ? { list: relay(list) } : {}),
         ...(complete ? { complete: relay(complete) } : {}),
-        handler: relay((uri: URL, variables: Record<string, string>, event: H3Event) =>
-          read(uri, variables, event),
+        handler: relay(async (uri: URL, variables: Record<string, string>, event: H3Event) =>
+          stamp(await read(uri, variables, event), event),
         ),
       })
       return template.uriTemplate.includes('{+')
@@ -361,7 +372,9 @@ function toEngine(catalog: McpCatalog) {
         : engineTemplate
     }),
     prompts: catalog.prompts.map(({ get: run, arguments: args, ...prompt }) => {
-      const get = relay(run)
+      const get = relay(async (input: unknown, event: H3Event) =>
+        stamp(await run(input, event), event),
+      )
       return args
         ? {
             ...prompt,
@@ -454,8 +467,25 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
       selectTools,
       prepare,
     } = spec
+    const fillServerInfo = serverInfoStamp(server)
+    // Results the toolkit stamped need no rewrite; h3-mcp keeps their `serverInfo`.
+    const stamped = new WeakSet<H3Event>()
+    const stamp: Stamp = (result, event) => {
+      if (
+        !fillServerInfo ||
+        event.req.headers.get('mcp-protocol-version') !== MODERN_PROTOCOL_VERSION
+      )
+        return result
+      stamped.add(event)
+      return fillServerInfo(result)
+    }
     const installed = extensions.length
-      ? { extensionPlugins: [...extensions.map(toPlugin), ...(plugins?.extensionPlugins ?? [])] }
+      ? {
+          extensionPlugins: [
+            ...extensions.map((extension) => toPlugin(extension, stamp)),
+            ...(plugins?.extensionPlugins ?? []),
+          ],
+        }
       : plugins
     const shared = {
       ...server,
@@ -467,7 +497,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
     const gate = defineMcpHandler(shared)
     const anonymousGate = anonymous && defineMcpHandler({ ...shared, auth: false })
 
-    const engine = toEngine(catalog)
+    const engine = toEngine(catalog, stamp)
     const { notify, onListen } = createNotifier()
     let lastSelection: readonly McpCatalogTool[] | undefined
     let lastTools: EngineTool[] = []
@@ -501,10 +531,12 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
           }
         : undefined
     const sessions = withSessionLimit(session)
-    const fillServerInfo = serverInfoRewrite(server)
+    // Read once the handler returned: a buffered answer is stamped by then, and a
+    // stream's results are stamped later, so its rewrite runs and keeps them as they are.
     const rewriteFor = (event: H3Event): ResultRewrite | undefined => {
       const hints = extensionCacheHints.get(event)
       const stamp =
+        !stamped.has(event) &&
         event.req.headers.get('mcp-protocol-version') === MODERN_PROTOCOL_VERSION
           ? fillServerInfo
           : undefined
