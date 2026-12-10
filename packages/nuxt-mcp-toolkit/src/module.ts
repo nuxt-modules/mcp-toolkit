@@ -18,7 +18,6 @@ async function importsListMcpDefinitions(alias: string | undefined): Promise<boo
   return LIST_MCP_DEFINITIONS.test(await readFile(file, 'utf8'))
 }
 
-export const { resolve } = createResolver(import.meta.url)
 export type McpHeaderValue = string | string[] | null | undefined
 export interface McpInspectorConfig { headers?: Record<string, McpHeaderValue> }
 

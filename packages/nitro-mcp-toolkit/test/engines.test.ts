@@ -40,7 +40,6 @@ describe('a custom engine', () => {
             resourcesChanged() {},
             resourceUpdated() {},
           },
-          gate: async () => new Response(null, { status: 202 }),
           handle: async (event) =>
             Response.json({
               plugins,

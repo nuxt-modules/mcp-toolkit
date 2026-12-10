@@ -160,6 +160,11 @@ describe('an OAuth endpoint with anonymous', () => {
     expect(refused.headers.get('www-authenticate')).toContain('error="invalid_token"')
     expect((await list({ authorization: 'Basic dXNlcjpwYXNz' })).status).toBe(401)
     expect((await list()).status).toBe(200)
+    // An unknown `X-MCP-Tools` name is refused only once auth has run.
+    expect((await list({ authorization: 'Bearer forged', 'x-mcp-tools': 'missing' })).status).toBe(
+      401,
+    )
+    expect((await list({ 'x-mcp-tools': 'missing' })).status).toBe(400)
   })
 
   it('treats an API key header as a credential, never as anonymous', async () => {

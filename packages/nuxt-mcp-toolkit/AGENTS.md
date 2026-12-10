@@ -37,7 +37,7 @@ Input helpers publish `h3/generic` event signatures, including signed-state code
 
 Tests are Vitest suites in `test/`, built against the mini Nuxt apps in `test/fixtures/`, which resolve their dependencies from the root install. Copy the pattern in `test/basic.test.ts`: `setup({ rootDir })` from `@nuxt/test-utils/e2e` once per `describe`, then connect with `createMcpTestClient` from `nitro-mcp-toolkit/testing`. Add cases to an existing fixture before creating another, since each fixture is a full Nuxt build.
 
-- `shared-engine.test.ts` covers modern/legacy wiring, layers, auth, context, subscriptions, and disconnects.
+- `shared-engine.test.ts` covers modern/legacy wiring, layers, auth, the composed-route context, subscriptions, and disconnects.
 - `surface.test.ts` keeps the Nuxt subpath mirrors in step with the Nitro runtime.
 - `types.test.ts` checks the public MCP request types inside the Nuxt host.
 

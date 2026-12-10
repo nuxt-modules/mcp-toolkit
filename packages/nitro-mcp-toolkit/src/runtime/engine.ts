@@ -62,11 +62,6 @@ export interface McpEngineSpec {
 export interface McpEngineHandler {
   /** Serve one MCP request. */
   handle: (event: H3Event) => Promise<Response>
-  /**
-   * Run origin and authentication alone. A request that passes them is
-   * answered without reaching any definition.
-   */
-  gate: (event: H3Event) => Promise<Response>
   /** Push list-changed and resource-updated events to listening clients. */
   notify: McpNotifier
 }

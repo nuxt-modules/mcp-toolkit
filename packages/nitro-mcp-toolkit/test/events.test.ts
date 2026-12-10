@@ -17,6 +17,7 @@ import type {
   McpWebhookOptions,
   McpWebhookSubscription,
 } from '../src/runtime/index.ts'
+import { refuseCallbackUrl } from '../src/runtime/webhook.ts'
 import { mcpRequest } from './helpers/request.ts'
 import { memoryStorage } from './helpers/storage.ts'
 
@@ -996,4 +997,27 @@ describe('MCP Events webhook delivery', () => {
       /payloadSchema/,
     )
   })
+})
+
+describe('webhook callback URLs', () => {
+  it.each([
+    'https://localhost/hook',
+    'https://printer.local/hook',
+    'https://10.0.0.1/hook',
+    'https://[::1]/hook',
+    'https://[::ffff:127.0.0.1]/hook',
+    'https://[0:0:0:0:0:ffff:a9fe:a9fe]/hook',
+    'https://[::ffff:0:192.168.0.1]/hook',
+    'https://[::10.0.0.1]/hook',
+    'https://[64:ff9b::7f00:1]/hook',
+  ])('refuses the private address %s', (url) => {
+    expect(refuseCallbackUrl(url)).toBe('delivery.url must point at a public address.')
+  })
+
+  it.each(['https://hooks.example.com/a', 'https://8.8.8.8/hook', 'https://[::ffff:8.8.8.8]/hook'])(
+    'accepts the public address %s',
+    (url) => {
+      expect(refuseCallbackUrl(url)).toBeUndefined()
+    },
+  )
 })
