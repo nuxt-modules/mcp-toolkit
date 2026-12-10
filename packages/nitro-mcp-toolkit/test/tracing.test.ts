@@ -188,9 +188,23 @@ describe.each(['modern', 'legacy'] as const)('built-in tracing, %s era', (era) =
     expect(refused.every((span) => span.status.code === SpanStatusCode.UNSET)).toBe(true)
     expect(refused[0]?.name).toBe('tools/call')
     expect(refused[0]?.attributes).not.toHaveProperty('gen_ai.tool.name')
-    // A served tool keeps its name when the call is refused, so it is not "Unknown".
     expect(refused[1]?.name).toBe('tools/call add')
-    expect(refused[1]?.attributes['gen_ai.tool.name']).toBe('add')
+  })
+
+  it('names a served tool whose call was answered with a JSON-RPC error', async () => {
+    // Scopes on an endpoint with no OAuth refuse every call with -32003.
+    await using client = await serve(
+      { tools: [defineMcpTool({ name: 'drafts', scopes: ['drafts:read'], handler: () => 'x' })] },
+      { era },
+    )
+    await client.callTool({ name: 'drafts' }).catch(() => undefined)
+
+    const call = await span('tools/call drafts')
+    expect(call.attributes).toMatchObject({
+      'gen_ai.tool.name': 'drafts',
+      'vercel.rpc.outcome': 'request_error',
+      'error.type': 'forbidden',
+    })
   })
 })
 
