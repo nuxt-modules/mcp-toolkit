@@ -736,6 +736,99 @@ describe('accounts()', () => {
       expect(fetched).toEqual([CIMD, JWKS_URI])
     })
 
+    describe('asking for an app token with client_credentials', () => {
+      const appToken = { grant_type: 'client_credentials', scope: 'read admin' }
+      const trusted = (
+        options: Partial<AccountsOptions> = {},
+        authorize?: McpHandlerOptions['authorize'],
+      ) =>
+        app(authorize, {
+          app: ({ clientId, clientName }) =>
+            clientId === CIMD ? { sub: 'app:connect', name: clientName } : null,
+          ...options,
+        })
+
+      it('advertises the grant only when the app trusts app clients', async () => {
+        const grants = async (server: Server) =>
+          (await fields(await server.oauth.authorizationServerHandler({ req: { method: 'GET' } })))
+            .grant_types_supported
+        expect(await grants(app())).toBe('authorization_code,refresh_token')
+        expect(await grants(trusted())).toBe('authorization_code,refresh_token,client_credentials')
+      })
+
+      it('issues an access token without a refresh token to a signed client the app trusts', async () => {
+        const { privateKey, jwk } = await keyPair()
+        serveDocument({
+          jwks: { keys: [jwk] },
+          grant_types: ['authorization_code', 'client_credentials'],
+        })
+        const server = trusted()
+
+        const tokens = await exchange(server, { ...appToken, ...(await signed(privateKey)) })
+        expect(tokens.status).toBe(200)
+        expect(tokens.body).toMatchObject({
+          token_type: 'Bearer',
+          scope: 'read admin',
+          expires_in: '600',
+        })
+        expect(tokens.body).not.toHaveProperty('refresh_token')
+        expect(await (await server.fetch(mcpCall(tokens.body.access_token))).text()).toContain(
+          'app:connect',
+        )
+
+        // Without a signature the client is not proven, whatever `app` says.
+        expect(await exchange(server, { ...appToken, client_id: CIMD })).toMatchObject({
+          status: 401,
+          body: { error: 'invalid_client' },
+        })
+      })
+
+      it('applies authorize to the app as to a user', async () => {
+        const { privateKey, jwk } = await keyPair()
+        serveDocument({ jwks: { keys: [jwk] }, grant_types: ['client_credentials'] })
+
+        const narrowed = await exchange(
+          trusted({}, () => ['read']),
+          { ...appToken, ...(await signed(privateKey)) },
+        )
+        expect(narrowed.body.scope).toBe('read')
+
+        const refused = await exchange(
+          trusted({}, (identity) => identity.sub !== 'app:connect'),
+          { ...appToken, ...(await signed(privateKey)) },
+        )
+        expect(refused).toMatchObject({ status: 400, body: { error: 'unauthorized_client' } })
+      })
+
+      it('refuses a client the app does not trust or that did not declare the grant', async () => {
+        const { privateKey, jwk } = await keyPair()
+        serveDocument({ jwks: { keys: [jwk] }, grant_types: ['client_credentials'] })
+        const untrusted = trusted({ app: () => null })
+        expect(
+          await exchange(untrusted, { ...appToken, ...(await signed(privateKey)) }),
+        ).toMatchObject({ status: 400, body: { error: 'unauthorized_client' } })
+
+        serveDocument({ jwks: { keys: [jwk] } })
+        expect(
+          await exchange(trusted(), { ...appToken, ...(await signed(privateKey)) }),
+        ).toMatchObject({ status: 400, body: { error: 'unauthorized_client' } })
+
+        serveDocument({ jwks: { keys: [jwk] }, grant_types: ['client_credentials'] })
+        expect(await exchange(app(), { ...appToken, ...(await signed(privateKey)) })).toMatchObject(
+          { status: 400, body: { error: 'unsupported_grant_type' } },
+        )
+      })
+
+      it('refuses a public client', async () => {
+        const server = trusted()
+        const { body } = await register(server)
+        expect(await exchange(server, { ...appToken, client_id: body.client_id })).toMatchObject({
+          status: 400,
+          body: { error: 'unauthorized_client' },
+        })
+      })
+    })
+
     it('refuses a document with an unknown method or private_key_jwt without keys', async () => {
       const challenge = await challengeOf(VERIFIER)
       for (const document of [
