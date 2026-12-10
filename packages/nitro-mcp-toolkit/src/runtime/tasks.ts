@@ -347,6 +347,7 @@ export function mcpTask(event: H3Event, spec: McpTaskSpec): McpTask & { resultTy
     throw new McpError({ message: 'Too many active tasks' })
   const record = new TaskRecord(spec, store.options, store.options.bind?.(event))
   store.tasks.set(record.taskId, record)
-  void run(record, spec)
+  // Serverless runtimes stop the function once the response is sent; `waitUntil` keeps it running.
+  event.waitUntil(run(record, spec))
   return { resultType: 'task', ...record.toTask() }
 }
