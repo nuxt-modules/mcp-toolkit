@@ -62,6 +62,18 @@ describe('feedback', () => {
     const { tools: listed } = await client.listTools()
     const tool = listed.find((entry) => entry.name === 'send-feedback')
     expect(tool?.inputSchema.required).toEqual(['kind', 'summary'])
+    expect(tool?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    })
+    expect(tool?.outputSchema).toMatchObject({
+      type: 'object',
+      properties: { message: { type: 'string' } },
+      required: ['message'],
+      additionalProperties: false,
+    })
 
     const result = await client.callTool({
       name: 'send-feedback',
@@ -74,6 +86,9 @@ describe('feedback', () => {
       },
     })
 
+    expect(result.structuredContent).toEqual({
+      message: expect.stringMatching(/^Feedback recorded/),
+    })
     expect(textOf(result)).toMatch(/continue the user's task/)
     expect(reports).toHaveLength(1)
     const [report] = reports
@@ -87,6 +102,23 @@ describe('feedback', () => {
       tool: { exists: true },
     })
     expect(report).not.toHaveProperty('suggestion')
+  })
+
+  it('reads tool_name when toolName is omitted', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { reports, client: connecting } = serve()
+    await using client = await connecting
+    for (const args of [
+      { tool_name: 'refund-order' },
+      { toolName: 'ping', tool_name: 'refund-order' },
+    ])
+      await client.callTool({
+        name: 'send-feedback',
+        arguments: { kind: 'confusing', summary: 'The description is unclear.', ...args },
+      })
+    expect(reports.map((report) => report.toolName)).toEqual(['refund-order', 'ping'])
+    expect(reports[0]).toMatchObject({ tool: { exists: true } })
+    expect(reports[0]).not.toHaveProperty('tool_name')
   })
 
   it('calls the mcp:feedback hook', async () => {

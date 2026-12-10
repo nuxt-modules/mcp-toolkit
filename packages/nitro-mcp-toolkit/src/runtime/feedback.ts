@@ -142,6 +142,8 @@ function validate(value: unknown): StandardSchemaV1.Result<McpFeedback> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     return { issues: [{ message: 'Expected an object' }] }
   const input: Fields = { ...value }
+  // Some clients rename arguments to snake_case.
+  if (input.toolName === undefined) input.toolName = input.tool_name
   const issues: Issue[] = []
   const kind = choice(input, 'kind', KINDS, true, issues)
   const summary = text(input, 'summary', true, issues)
@@ -166,6 +168,37 @@ const feedbackSchema: StandardSchemaV1<McpFeedback> & StandardJSONSchemaV1<McpFe
     vendor: 'nitro-mcp-toolkit',
     validate,
     jsonSchema: { input: () => jsonSchema, output: () => jsonSchema },
+  },
+}
+
+interface Acknowledgement {
+  message: string
+}
+
+const acknowledgementJsonSchema = {
+  type: 'object',
+  properties: { message: { type: 'string' } },
+  required: ['message'],
+  additionalProperties: false,
+}
+
+const acknowledgementSchema: StandardSchemaV1<Acknowledgement> &
+  StandardJSONSchemaV1<Acknowledgement> = {
+  '~standard': {
+    version: 1,
+    vendor: 'nitro-mcp-toolkit',
+    validate: (value) =>
+      typeof value === 'object' &&
+      value !== null &&
+      'message' in value &&
+      typeof value.message === 'string' &&
+      Object.keys(value).length === 1
+        ? { value: { message: value.message } }
+        : { issues: [{ message: 'Expected { message: string }' }] },
+    jsonSchema: {
+      input: () => acknowledgementJsonSchema,
+      output: () => acknowledgementJsonSchema,
+    },
   },
 }
 
@@ -371,11 +404,17 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
         name,
         title: 'Send Feedback',
         description: options.description ?? DESCRIPTION,
-        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
         inputSchema: feedbackSchema,
+        outputSchema: acknowledgementSchema,
         handler: async (feedback, event) => {
           await receive(feedback, event)
-          return ACKNOWLEDGEMENT
+          return { message: ACKNOWLEDGEMENT }
         },
       })
       const hint = `If this keeps failing after you adjust your request, report it with \`${name}\`.`
