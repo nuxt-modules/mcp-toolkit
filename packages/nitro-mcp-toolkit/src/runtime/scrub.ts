@@ -1,5 +1,6 @@
+// A credential's name, then `:` or `=`, or a verb as in "password is hunter2", then its value.
 const CREDENTIAL_KEY =
-  /\b((?:authorization|set-cookie|cookie|x-api-key|password|passwd|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)"?\s*[:=]\s*"?)(?:Bearer\s+)?[^\s",;&]+/gi
+  /\b((?:authorization|set-cookie|cookie|x-api-key|password|passwd|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)(?:"?\s*[:=]\s*|\s+(?:is|was|are|equals|set to)\s+)"?)(?:Bearer\s+)?[^\s",;&]+/gi
 
 // Name segments that mark a URL query or fragment value as a credential.
 const CREDENTIAL_PARAMS = new Set([
