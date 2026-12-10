@@ -53,25 +53,57 @@ function isParams(value: unknown): value is Record<string, unknown> {
 /**
  * Cache fields an extension method returned. h3-mcp 0.2.0 keeps `ttlMs` and
  * `cacheScope` only on its own cacheable methods and strips them from every
- * other result, so `withCacheHints` puts them back; drop both once h3-mcp
+ * other result, so `rewriteResults` puts them back; drop both once h3-mcp
  * lets an extension method keep them.
  */
 const extensionCacheHints = new WeakMap<H3Event, { ttlMs: number; cacheScope: string }>()
 
-function withHints(message: unknown, hints: { ttlMs: number; cacheScope: string }): unknown {
+const SERVER_INFO_META = 'io.modelcontextprotocol/serverInfo'
+
+type ResultRewrite = (result: Record<string, unknown>) => Record<string, unknown>
+
+/**
+ * h3-mcp 0.2.0 stamps only `name`, `version` and `title` in a modern result's
+ * `serverInfo` `_meta`, so this adds the rest of the `Implementation` the SDK
+ * engine and `initialize` send; drop it once h3-mcp stamps them itself.
+ */
+function serverInfoRewrite({
+  description,
+  icons,
+  websiteUrl,
+}: McpEngineSpec['server']): ResultRewrite | undefined {
+  const missing = {
+    ...(description ? { description } : {}),
+    ...(icons?.length ? { icons } : {}),
+    ...(websiteUrl ? { websiteUrl } : {}),
+  }
+  if (!Object.keys(missing).length) return undefined
+  return (result) => {
+    const meta = result._meta
+    if (!isParams(meta) || !isParams(meta[SERVER_INFO_META])) return result
+    return {
+      ...result,
+      _meta: { ...meta, [SERVER_INFO_META]: { ...missing, ...meta[SERVER_INFO_META] } },
+    }
+  }
+}
+
+function rewriteMessage(message: unknown, rewrite: ResultRewrite): unknown {
   return isParams(message) && isParams(message.result)
-    ? { ...message, result: { ...message.result, ...hints } }
+    ? { ...message, result: rewrite(message.result) }
     : message
 }
 
-async function withCacheHints(response: Response, event: H3Event): Promise<Response> {
-  const hints = extensionCacheHints.get(event)
+async function rewriteResults(
+  response: Response,
+  rewrite: ResultRewrite | undefined,
+): Promise<Response> {
   const type = response.headers.get('content-type') ?? ''
-  if (!hints || !response.body) return response
+  if (!rewrite || !response.body) return response
   const headers = new Headers(response.headers)
   headers.delete('content-length')
   if (type.includes('application/json'))
-    return new Response(JSON.stringify(withHints(await response.json(), hints)), {
+    return new Response(JSON.stringify(rewriteMessage(await response.json(), rewrite)), {
       status: response.status,
       headers,
     })
@@ -79,14 +111,14 @@ async function withCacheHints(response: Response, event: H3Event): Promise<Respo
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   let buffer = ''
-  const rewrite = (block: string) =>
+  const rewriteBlock = (block: string) =>
     block
       .split('\n')
       .map((line) => {
         if (!line.startsWith('data:')) return line
         const data = line.slice(line[5] === ' ' ? 6 : 5)
         try {
-          return `data: ${JSON.stringify(withHints(JSON.parse(data), hints))}`
+          return `data: ${JSON.stringify(rewriteMessage(JSON.parse(data), rewrite))}`
         } catch {
           return line
         }
@@ -99,12 +131,12 @@ async function withCacheHints(response: Response, event: H3Event): Promise<Respo
           buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n')
           let end: number
           while ((end = buffer.indexOf('\n\n')) !== -1) {
-            controller.enqueue(encoder.encode(`${rewrite(buffer.slice(0, end))}\n\n`))
+            controller.enqueue(encoder.encode(`${rewriteBlock(buffer.slice(0, end))}\n\n`))
             buffer = buffer.slice(end + 2)
           }
         },
         flush(controller) {
-          if (buffer) controller.enqueue(encoder.encode(rewrite(buffer)))
+          if (buffer) controller.enqueue(encoder.encode(rewriteBlock(buffer)))
         },
       }),
     ),
@@ -453,6 +485,18 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
           }
         : undefined
     const sessions = withSessionLimit(session)
+    const fillServerInfo = serverInfoRewrite(server)
+    const rewriteFor = (event: H3Event): ResultRewrite | undefined => {
+      const hints = extensionCacheHints.get(event)
+      const stamp =
+        event.req.headers.get('mcp-protocol-version') === MODERN_PROTOCOL_VERSION
+          ? fillServerInfo
+          : undefined
+      if (!hints) return stamp
+      return stamp
+        ? (result) => stamp({ ...result, ...hints })
+        : (result) => ({ ...result, ...hints })
+    }
 
     const handler = defineMcpHandler(
       (event) => ({
@@ -488,7 +532,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
             if (cancellation) return toResponse(await guard.acknowledge(event), event)
           }
         }
-        return withCacheHints(await toResponse(await handler(event), event), event)
+        return rewriteResults(await toResponse(await handler(event), event), rewriteFor(event))
       },
     }
   },
