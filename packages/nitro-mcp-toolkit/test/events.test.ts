@@ -3,7 +3,6 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import {
   EVENTS_EXTENSION,
-  MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   defineMcpEvent,
   defineMcpObserver,
@@ -18,6 +17,8 @@ import type {
   McpWebhookOptions,
   McpWebhookSubscription,
 } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
+import { memoryStorage } from './helpers/storage.ts'
 
 // An upstream change log, where a cursor is a position in it.
 const changes = [
@@ -70,41 +71,8 @@ function serve(options: McpHandlerOptions = {}) {
   return createMcpHandler({ events: [ticketUpdated, broken, scoped], ...options })
 }
 
-let nextId = 1
-async function rpc(
-  handler: McpHandler,
-  method: string,
-  params: Record<string, unknown> = {},
-  modern = true,
-) {
-  const response = await handler.fetch(
-    new Request('http://localhost/mcp', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        ...(modern ? { 'mcp-protocol-version': MODERN_PROTOCOL_VERSION } : {}),
-        'mcp-method': method,
-        ...(typeof params.name === 'string' ? { 'mcp-name': params.name } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: nextId++,
-        method,
-        params: modern
-          ? {
-              ...params,
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-                'io.modelcontextprotocol/clientCapabilities': {
-                  extensions: { [EVENTS_EXTENSION]: {} },
-                },
-              },
-            }
-          : params,
-      }),
-    }),
-  )
+async function rpc(handler: McpHandler, method: string, params: Record<string, unknown> = {}) {
+  const response = await handler.fetch(mcpRequest(method, params))
   return (await response.json()) as {
     result?: Record<string, unknown>
     error?: { code: number; message: string; data?: Record<string, unknown> }
@@ -302,23 +270,15 @@ describe('MCP Events', () => {
   it('is not served to 2025-era clients', async () => {
     const handler = serve()
     const init = await handler.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
+      mcpRequest(
+        'initialize',
+        {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'probe', version: '1.0.0' },
         },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: {
-            protocolVersion: '2025-11-25',
-            capabilities: {},
-            clientInfo: { name: 'probe', version: '1.0.0' },
-          },
-        }),
-      }),
+        { version: '2025-11-25' },
+      ),
     )
     const body = await init.text()
     expect(body).not.toContain(EVENTS_EXTENSION)
@@ -328,6 +288,7 @@ describe('MCP Events', () => {
 describe('MCP Events webhook delivery', () => {
   const secret = `whsec_${Buffer.from(randomBytes(32)).toString('base64')}`
   const deployArgs = z.object({ project: z.string() })
+  afterEach(() => void vi.useRealTimers())
   const deploys = () =>
     defineMcpEvent({
       name: 'deploy.finished',
@@ -343,8 +304,14 @@ describe('MCP Events webhook delivery', () => {
     body: Record<string, unknown>
   }
 
-  // A receiver that echoes verification challenges and answers deliveries with `status`.
-  function receiver(status = 204, echo = true) {
+  // A receiver that echoes verification challenges and answers other messages with `status`,
+  // or with the next of `failures` for a message `fails` picks.
+  function receiver(
+    status = 204,
+    echo = true,
+    failures: number[] = [],
+    fails: (body: Record<string, unknown>) => boolean = () => true,
+  ) {
     const received: Received[] = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const headers = Object.fromEntries(new Headers(init?.headers).entries())
@@ -360,7 +327,9 @@ describe('MCP Events webhook delivery', () => {
         return echo
           ? Response.json({ challenge: body.challenge })
           : Response.json({ challenge: 'wrong' })
-      return new Response(null, { status })
+      return new Response(null, {
+        status: (failures.length && fails(body) && failures.shift()) || status,
+      })
     }
     return { received, fetch }
   }
@@ -579,8 +548,6 @@ describe('MCP Events webhook delivery', () => {
   })
 
   describe('per subscriber', () => {
-    afterEach(() => void vi.useRealTimers())
-
     const payloadSchema = z.object({
       project: z.string(),
       status: z.string(),
@@ -692,23 +659,10 @@ describe('MCP Events webhook delivery', () => {
         },
         remove: (id) => void rows.delete(id),
       }
-      const items = new Map<string, unknown>()
-      const storage: McpEventsStorage = {
-        getItem: (key) => items.get(key) ?? null,
-        setItem: (key, value) => void items.set(key, value),
-        removeItem: (key) => void items.delete(key),
-        getKeys: (base) => [...items.keys()].filter((key) => key.startsWith(base)),
-      }
-      const statuses = [503]
-      const { received, fetch } = receiver()
-      const send: typeof globalThis.fetch = async (input, init) => {
-        const response = await fetch(input, init)
-        return JSON.parse(String(init?.body)).eventId && statuses.length
-          ? new Response(null, { status: statuses.shift() })
-          : response
-      }
+      const storage = memoryStorage()
+      const { received, fetch } = receiver(204, true, [503], (body) => Boolean(body.eventId))
       const { type, handler, subscribeAs } = tenantServer(undefined, {
-        fetch: send,
+        fetch,
         webhook: { storage, subscriptions },
       })
 
@@ -719,13 +673,16 @@ describe('MCP Events webhook delivery', () => {
         method: 'events/subscribe',
       })
       await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
-      expect([...items.keys()].map((key) => key.split(':')[0])).toEqual(['verified', 'pending'])
+      expect([...storage.items.keys()].map((key) => key.split(':')[0])).toEqual([
+        'verified',
+        'pending',
+      ])
 
       vi.setSystemTime(Date.now() + 61_000)
       await handler.retryEvents()
       const sent = received.filter(({ body }) => body.eventId)
       expect(sent.map(({ headers }) => headers['x-mcp-subscription-id'])).toEqual([id, id])
-      expect([...items.keys()].map((key) => key.split(':')[0])).toEqual(['verified'])
+      expect([...storage.items.keys()].map((key) => key.split(':')[0])).toEqual(['verified'])
 
       await type.terminate({ principal: 'owner' })
       expect(rows.size).toBe(0)
@@ -733,24 +690,10 @@ describe('MCP Events webhook delivery', () => {
   })
 
   describe('retries', () => {
-    afterEach(() => void vi.useRealTimers())
-
     // Answers each delivery with the next status, then 204.
     function flaky(...statuses: number[]) {
-      const deliveries: Received[] = []
-      const { fetch } = receiver()
-      const send: typeof globalThis.fetch = async (input, init) => {
-        const response = await fetch(input, init)
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
-        if (body.type === 'verification') return response
-        deliveries.push({
-          url: String(input),
-          headers: Object.fromEntries(new Headers(init?.headers).entries()),
-          body,
-        })
-        return new Response(null, { status: statuses.shift() ?? 204 })
-      }
-      return { deliveries, fetch: send }
+      const { received, fetch } = receiver(204, true, statuses)
+      return { deliveries: () => received.filter(({ body }) => body.eventId), fetch }
     }
 
     function recorded(fetch: typeof globalThis.fetch) {
@@ -776,18 +719,18 @@ describe('MCP Events webhook delivery', () => {
       expect(outcomes).toEqual([{ outcome: 'retrying', attempts: 1, status: 503 }])
 
       await handler.retryEvents()
-      expect(deliveries).toHaveLength(1)
+      expect(deliveries()).toHaveLength(1)
 
       vi.setSystemTime(Date.now() + 61_000)
       await handler.retryEvents()
-      expect(deliveries).toHaveLength(2)
-      expect(deliveries[1]!.body).toEqual(deliveries[0]!.body)
-      expect(deliveries[1]!.headers['webhook-id']).toBe(deliveries[0]!.headers['webhook-id'])
+      expect(deliveries()).toHaveLength(2)
+      expect(deliveries()[1]!.body).toEqual(deliveries()[0]!.body)
+      expect(deliveries()[1]!.headers['webhook-id']).toBe(deliveries()[0]!.headers['webhook-id'])
       expect(outcomes[1]).toEqual({ outcome: 'delivered', attempts: 2, status: 204 })
 
       vi.setSystemTime(Date.now() + 86_400_000)
       await handler.retryEvents()
-      expect(deliveries).toHaveLength(2)
+      expect(deliveries()).toHaveLength(2)
     })
 
     it('gives up after the last retry on the schedule', async () => {
@@ -798,15 +741,15 @@ describe('MCP Events webhook delivery', () => {
       await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
       // 1, 4 and 10 minutes after each failure: four attempts within 15 minutes.
       for (const wait of [60_000, 240_000, 600_000]) {
-        const sent = deliveries.length
+        const sent = deliveries().length
         vi.setSystemTime(Date.now() + wait - 1_000)
         await handler.retryEvents()
-        expect(deliveries).toHaveLength(sent)
+        expect(deliveries()).toHaveLength(sent)
         vi.setSystemTime(Date.now() + 1_000)
         await handler.retryEvents()
-        expect(deliveries).toHaveLength(sent + 1)
+        expect(deliveries()).toHaveLength(sent + 1)
       }
-      expect(deliveries).toHaveLength(4)
+      expect(deliveries()).toHaveLength(4)
       expect(outcomes.map(({ outcome }) => outcome)).toEqual([
         'retrying',
         'retrying',
@@ -815,7 +758,7 @@ describe('MCP Events webhook delivery', () => {
       ])
       vi.setSystemTime(Date.now() + 86_400_000)
       await handler.retryEvents()
-      expect(deliveries).toHaveLength(4)
+      expect(deliveries()).toHaveLength(4)
     })
 
     it('drops pending deliveries of a subscription that was removed', async () => {
@@ -831,21 +774,11 @@ describe('MCP Events webhook delivery', () => {
       })
       vi.setSystemTime(Date.now() + 61_000)
       await handler.retryEvents()
-      expect(deliveries).toHaveLength(1)
+      expect(deliveries()).toHaveLength(1)
     })
   })
 
   describe('termination', () => {
-    function storage(): McpEventsStorage {
-      const items = new Map<string, unknown>()
-      return {
-        getItem: (key) => items.get(key) ?? null,
-        setItem: (key, value) => void items.set(key, value),
-        removeItem: (key) => void items.delete(key),
-        getKeys: (base) => [...items.keys()].filter((key) => key.startsWith(base)),
-      }
-    }
-
     // The same endpoint after a deploy: its event types, sharing the first one's storage.
     function redeployed(
       shared: McpEventsStorage,
@@ -866,7 +799,7 @@ describe('MCP Events webhook delivery', () => {
       received.filter(({ body }) => body.type === 'terminated')
 
     it('ends subscriptions to an event type the endpoint no longer serves', async () => {
-      const shared = storage()
+      const shared = memoryStorage()
       const { received, fetch } = receiver()
       const before = redeployed(shared, fetch, [deploys()])
       const { result } = await subscribe(before, 'web')
@@ -894,7 +827,7 @@ describe('MCP Events webhook delivery', () => {
     })
 
     it('ends subscriptions when a schema changes incompatibly, not when it grows', async () => {
-      const shared = storage()
+      const shared = memoryStorage()
       const { received, fetch } = receiver()
       await subscribe(redeployed(shared, fetch, [deploys()]), 'web')
 
@@ -933,15 +866,8 @@ describe('MCP Events webhook delivery', () => {
 
     it('ends the subscriptions the application revokes with Forbidden, and retries the envelope', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })
-      const statuses = [503]
-      const { received, fetch } = receiver()
-      const send: typeof globalThis.fetch = async (input, init) => {
-        const response = await fetch(input, init)
-        return JSON.parse(String(init?.body)).type === 'terminated' && statuses.length
-          ? new Response(null, { status: statuses.shift() })
-          : response
-      }
-      const { type, handler } = webhookServer(send)
+      const { received, fetch } = receiver(204, true, [503], (body) => body.type === 'terminated')
+      const { type, handler } = webhookServer(fetch)
       await subscribe(handler, 'web')
       await subscribe(handler, 'api')
 
@@ -972,8 +898,6 @@ describe('MCP Events webhook delivery', () => {
   })
 
   describe('replay', () => {
-    afterEach(() => void vi.useRealTimers())
-
     const log = [
       { id: 'e1', project: 'web' },
       { id: 'e2', project: 'api' },
@@ -982,13 +906,7 @@ describe('MCP Events webhook delivery', () => {
 
     // An event type backed by a log it can read back, which the application also emits.
     function replayable(statuses: number[] = [], more = false, skip?: string) {
-      const { received, fetch } = receiver()
-      const send: typeof globalThis.fetch = async (input, init) => {
-        const response = await fetch(input, init)
-        return JSON.parse(String(init?.body)).type === 'verification' || !statuses.length
-          ? response
-          : new Response(null, { status: statuses.shift() })
-      }
+      const { received, fetch } = receiver(204, true, statuses)
       const type = defineMcpEvent({
         name: 'deploy.finished',
         inputSchema: z.object({ project: z.string() }),
@@ -1009,7 +927,7 @@ describe('MCP Events webhook delivery', () => {
       })
       const handler = createMcpHandler({
         events: [type],
-        eventsOptions: { chatgpt: false, webhook: { fetch: send, principal: () => 'user-1' } },
+        eventsOptions: { chatgpt: false, webhook: { fetch, principal: () => 'user-1' } },
       })
       const occurrences = () =>
         received.filter(({ body }) => body.eventId).map(({ body }) => [body.eventId, body.cursor])

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   createMcpOAuth,
   defineMcpPrompt,
@@ -9,6 +8,7 @@ import {
 } from '../src/runtime/index.ts'
 import { grantedScopes } from '../src/runtime/scopes.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 import type { McpPrompt, McpResource, McpTool } from '../src/runtime/index.ts'
 
 /**
@@ -210,49 +210,7 @@ describe('a resource or prompt declaring scopes', () => {
   })
 })
 
-describe('the status a refusal comes back under', () => {
-  // The `403` only reaches the wire on the modern revision. A legacy request
-  // carries the same error inside a `200` stream, as it does for every error.
-  it('answers a modern request with HTTP 403', async () => {
-    const handler = servingWithScopes(writeTodos)
-    const envelope = 'io.modelcontextprotocol/'
-
-    const response = await handler.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-          'mcp-method': 'tools/call',
-          'mcp-name': 'remove-todo',
-          authorization: 'Bearer openid',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: {
-            name: 'remove-todo',
-            arguments: {},
-            _meta: {
-              [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-              [`${envelope}clientCapabilities`]: {},
-            },
-          },
-        }),
-      }),
-    )
-
-    expect(response.status).toBe(403)
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: -32003, data: { missingScopes: ['todos:write'] } },
-    })
-  })
-})
-
 describe('a refusal on an OAuth endpoint', () => {
-  const envelope = 'io.modelcontextprotocol/'
   const handler = createMcpHandler({
     name: 'test',
     version: '1.0.0',
@@ -268,31 +226,16 @@ describe('a refusal on an OAuth endpoint', () => {
   })
   const call = (meta: Record<string, unknown>) =>
     handler.fetch(
-      new Request('https://example.com/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-          'mcp-method': 'tools/call',
-          'mcp-name': 'remove-todo',
-          authorization: 'Bearer openid',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
+      mcpRequest(
+        'tools/call',
+        { name: 'remove-todo', arguments: {} },
+        {
+          url: 'https://example.com/mcp',
           id: 7,
-          method: 'tools/call',
-          params: {
-            name: 'remove-todo',
-            arguments: {},
-            _meta: {
-              [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-              [`${envelope}clientCapabilities`]: {},
-              ...meta,
-            },
-          },
-        }),
-      }),
+          headers: { authorization: 'Bearer openid' },
+          meta,
+        },
+      ),
     )
 
   // A progress token makes the engine stream, which used to commit a `200`

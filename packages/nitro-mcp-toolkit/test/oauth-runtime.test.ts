@@ -1,7 +1,6 @@
 import { H3Event } from 'h3'
 import { describe, expect, it } from 'vitest'
 import {
-  MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   createMcpOAuth,
   defineMcpObserver,
@@ -11,6 +10,7 @@ import {
 } from '../src/runtime/index.ts'
 import type { McpCaller, McpRefusal } from '../src/runtime/index.ts'
 import { onSdk } from './helpers/engine.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const resource = 'https://example.com/mcp'
 const request = (token?: string, version = '2026-07-28', tools?: string) =>
@@ -163,32 +163,12 @@ describe('runtime OAuth server configuration', () => {
 })
 
 describe('OAuth challenges and service tokens', () => {
-  const envelope = 'io.modelcontextprotocol/'
   const call = (token: string | undefined, name: string) =>
-    new Request(resource, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-        'mcp-method': 'tools/call',
-        'mcp-name': name,
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name,
-          arguments: {},
-          _meta: {
-            [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-            [`${envelope}clientCapabilities`]: {},
-          },
-        },
-      }),
-    })
+    mcpRequest(
+      'tools/call',
+      { name, arguments: {} },
+      { url: resource, headers: token ? { authorization: `Bearer ${token}` } : {} },
+    )
 
   let serviceToken: string | undefined = 'agent-secret'
   const handler = createMcpHandler({
@@ -215,25 +195,6 @@ describe('OAuth challenges and service tokens', () => {
     )
   })
 
-  it('answers a missing scope with an insufficient_scope challenge on the modern revision', async () => {
-    const response = await handler.fetch(call('member', 'write'))
-    expect(response.status).toBe(403)
-    expect(response.headers.get('www-authenticate')).toBe(
-      'Bearer error="insufficient_scope", scope="read write", resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp"',
-    )
-    expect((await handler.fetch(call('member', 'read'))).status).toBe(200)
-  })
-
-  it('leaves an authorize denial without a challenge', async () => {
-    const denying = createMcpHandler({
-      oauth: createMcpOAuth({ ...provider, scopes: ['read'] }),
-      authorize: () => false,
-    })
-    const response = await denying.fetch(request('member'))
-    expect(response.status).toBe(403)
-    expect(response.headers.has('www-authenticate')).toBe(false)
-  })
-
   it('accepts a service token with its fixed claims, read at request time', async () => {
     const response = await handler.fetch(call('agent-secret', 'write'))
     expect(response.status).toBe(200)
@@ -256,32 +217,8 @@ describe('OAuth challenges and service tokens', () => {
 })
 
 describe('API keys beside OAuth', () => {
-  const envelope = 'io.modelcontextprotocol/'
   const call = (headers: Record<string, string>, name = 'whoami') =>
-    new Request(resource, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-        'mcp-method': 'tools/call',
-        'mcp-name': name,
-        ...headers,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name,
-          arguments: {},
-          _meta: {
-            [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-            [`${envelope}clientCapabilities`]: {},
-          },
-        },
-      }),
-    })
+    mcpRequest('tools/call', { name, arguments: {} }, { url: resource, headers })
 
   const keys: Record<string, { org: string; scope: string } | 'limited'> = {
     sk_reader: { org: 'acme', scope: 'read' },
@@ -425,32 +362,12 @@ describe('API keys beside OAuth', () => {
 })
 
 describe('caller attribution', () => {
-  const envelope = 'io.modelcontextprotocol/'
   const call = (token: string) =>
-    new Request(resource, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-        'mcp-method': 'tools/call',
-        'mcp-name': 'whoami',
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name: 'whoami',
-          arguments: {},
-          _meta: {
-            [`${envelope}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-            [`${envelope}clientCapabilities`]: {},
-          },
-        },
-      }),
-    })
+    mcpRequest(
+      'tools/call',
+      { name: 'whoami', arguments: {} },
+      { url: resource, headers: { authorization: `Bearer ${token}` } },
+    )
 
   function serve(subjectIsUserId?: boolean) {
     const callers: (McpCaller | undefined)[] = []

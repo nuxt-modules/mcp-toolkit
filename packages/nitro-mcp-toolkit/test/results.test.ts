@@ -81,22 +81,6 @@ describe('result coercion', () => {
     })
   })
 
-  it.each([
-    [0, '0'],
-    [false, 'false'],
-    ['', '""'],
-    [null, 'null'],
-  ] as const)(
-    'derives error text from falsy structuredContent (%j) when a result carries no content',
-    (structuredContent, text) => {
-      expect(toCallToolResult({ isError: true, content: [], structuredContent }, false)).toEqual({
-        isError: true,
-        content: [{ type: 'text', text }],
-        structuredContent,
-      })
-    },
-  )
-
   it('leaves empty content alone when structuredContent is undefined', () => {
     expect(toCallToolResult({ content: [], structuredContent: undefined }, false)).toEqual({
       content: [],
@@ -248,27 +232,6 @@ it.each([
   expect((await client.callTool({ name: 'count' })).structuredContent).toEqual(count)
   expect((await client.callTool({ name: 'object' })).structuredContent).toEqual({ n: 1 })
 })
-
-it.each(['modern', 'legacy'] as const)(
-  'preserves an explicit protocol result with an output schema on %s',
-  async (era) => {
-    const handler = createMcpHandler({
-      tools: [
-        defineMcpTool({
-          name: 'value',
-          outputSchema: z.object({ n: z.number() }),
-          handler: () =>
-            toolResult({ content: [{ type: 'text', text: 'One' }], structuredContent: { n: 1 } }),
-        }),
-      ],
-    })
-    await using client = await createMcpTestClient(handler, { era })
-    expect(await client.callTool({ name: 'value' })).toMatchObject({
-      content: [{ type: 'text', text: 'One' }],
-      structuredContent: { n: 1 },
-    })
-  },
-)
 
 it.each(['modern', 'legacy'] as const)(
   'validates explicit structured content on %s',

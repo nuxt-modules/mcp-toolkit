@@ -48,14 +48,27 @@ describe('a built Nitro app with evlog and mcp({ evlog })', () => {
     })
   })
 
+  const connect = (route: string) =>
+    createMcpTestClient(
+      { fetch: (request) => Promise.resolve(server.fetch(request)) },
+      { url: `http://localhost${route}` },
+    )
+  // The wide events the fixture drained for the order a test placed on `route`.
+  const eventsFor = async (route: string) => {
+    const events = (await (await server.fetch(new Request('http://localhost/events'))).json()) as {
+      order?: { id: string }
+      mcp?: unknown
+    }[]
+    return events.filter((event) => event.order?.id === `o_${route}`)
+  }
+
   it.each([
     ['h3-mcp', '/mcp'],
     ['sdk', '/sdk/mcp'],
   ])(
     'puts MCP fields and the tool’s own fields on one wide event with %s',
     async (_engine, route) => {
-      const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
-      await using client = await createMcpTestClient(handler, { url: `http://localhost${route}` })
+      await using client = await connect(route)
 
       const result = await client.callTool({
         name: 'refund',
@@ -63,16 +76,8 @@ describe('a built Nitro app with evlog and mcp({ evlog })', () => {
       })
       expect(result.isError).toBe(true)
 
-      const read = async () => {
-        const events = (await (
-          await server.fetch(new Request('http://localhost/events'))
-        ).json()) as {
-          order?: { id: string }
-        }[]
-        return events.filter((event) => event.order?.id === `o_${route}`)
-      }
-      await expect.poll(async () => (await read()).length).toBe(1)
-      const [event] = await read()
+      await expect.poll(async () => (await eventsFor(route)).length).toBe(1)
+      const [event] = await eventsFor(route)
       expect(event).toMatchObject({
         level: 'error',
         path: route,
@@ -92,21 +97,11 @@ describe('a built Nitro app with evlog and mcp({ evlog })', () => {
     ['joins evlog without being configured', '/auto/mcp', true],
     ['stays off with evlog: false', '/off/mcp', false],
   ])('%s', async (_name, route, joined) => {
-    const handler = { fetch: (request: Request) => Promise.resolve(server.fetch(request)) }
-    await using client = await createMcpTestClient(handler, { url: `http://localhost${route}` })
+    await using client = await connect(route)
     await client.callTool({ name: 'refund', arguments: { orderId: `o_${route}` } })
 
-    const read = async () => {
-      const events = (await (
-        await server.fetch(new Request('http://localhost/events'))
-      ).json()) as {
-        order?: { id: string }
-        mcp?: unknown
-      }[]
-      return events.filter((event) => event.order?.id === `o_${route}`)
-    }
-    await expect.poll(async () => (await read()).length).toBe(1)
-    const [event] = await read()
+    await expect.poll(async () => (await eventsFor(route)).length).toBe(1)
+    const [event] = await eventsFor(route)
     if (joined) expect(event).toMatchObject({ mcp: { method: { name: 'tools/call' } } })
     else expect(event).not.toHaveProperty('mcp')
   })

@@ -18,22 +18,17 @@ import type {
   McpOperationInfo,
   McpRequestEnd,
 } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const TOKEN = 'secret-token-value'
 
 /** A bare 2025-revision `ping`, which both engines answer. */
 const ping = (token: string, headers: Record<string, string> = {}) =>
-  new Request('http://localhost/mcp', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': '2025-11-25',
-      authorization: `Bearer ${token}`,
-      ...headers,
-    },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-  })
+  mcpRequest(
+    'ping',
+    {},
+    { version: '2025-11-25', headers: { authorization: `Bearer ${token}`, ...headers } },
+  )
 
 /** Records every event an observer receives, in order. */
 function recorder() {
@@ -405,23 +400,19 @@ describe('observers', () => {
       ],
     })
     const controller = new AbortController()
-    const request = new Request('http://localhost/mcp', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2025-11-25',
-        authorization: `Bearer ${TOKEN}`,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        // A progress token makes h3-mcp answer with a stream it can watch close.
-        params: { name: 'slow', arguments: {}, _meta: { progressToken: 1 } },
-      }),
-    })
+    const request = new Request(
+      mcpRequest(
+        'tools/call',
+        { name: 'slow', arguments: {} },
+        {
+          version: '2025-11-25',
+          headers: { authorization: `Bearer ${TOKEN}` },
+          // A progress token makes h3-mcp answer with a stream it can watch close.
+          meta: { progressToken: 1 },
+        },
+      ),
+      { signal: controller.signal },
+    )
 
     // The SDK follows the request's signal; h3-mcp follows its response stream.
     const response = handler.fetch(request)
@@ -503,16 +494,11 @@ describe('observers', () => {
     })
     // An event-stream answer is reported as the client reads it.
     const response = await handler.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': '2025-11-25',
-          authorization: `Bearer ${TOKEN}`,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'no/such-method' }),
-      }),
+      mcpRequest(
+        'no/such-method',
+        {},
+        { id: 7, version: '2025-11-25', headers: { authorization: `Bearer ${TOKEN}` } },
+      ),
     )
     await response.text()
 

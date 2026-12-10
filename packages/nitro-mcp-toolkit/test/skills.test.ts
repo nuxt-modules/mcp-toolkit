@@ -1,8 +1,9 @@
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
 import { describe, expect, it } from 'vitest'
-import { MODERN_PROTOCOL_VERSION, createMcpHandler } from '../src/runtime/index.ts'
+import { createMcpHandler } from '../src/runtime/index.ts'
 import type { McpSkill, McpSkills } from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const skillMd = (name: string, description: string, extra = '') =>
   `---\nname: ${name}\ndescription: ${description}\n${extra}---\n\n# ${name}\n`
@@ -105,27 +106,7 @@ describe('skills extension', () => {
     const handler = createMcpHandler({ skills: many })
     const page = async (cursor?: string) => {
       const response = await handler.fetch(
-        new Request('http://localhost/mcp', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-            'mcp-method': 'skills/list',
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'skills/list',
-            params: {
-              ...(cursor === undefined ? {} : { cursor }),
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-                'io.modelcontextprotocol/clientCapabilities': {},
-              },
-            },
-          }),
-        }),
+        mcpRequest('skills/list', cursor === undefined ? {} : { cursor }),
       )
       return ((await response.json()) as { result: { skills: any[]; nextCursor?: string } }).result
     }

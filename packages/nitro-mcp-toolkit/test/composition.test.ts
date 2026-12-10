@@ -51,10 +51,7 @@ describe('composing definitions', () => {
       )
       const auth: McpHandlerOptions['auth'] = {
         schemes: ['bearer'],
-        validate: (credential, event) => {
-          event.context.oauth = { sub: credential.token, scope: 'account:read' }
-          return true
-        },
+        validate: ({ token }) => ({ sub: token, scope: 'account:read' }),
       }
       const first = createMcpHandler({ name: 'first', auth, tools: [shared] })
       const second = createMcpHandler({ name: 'second', auth, tools: [shared] })

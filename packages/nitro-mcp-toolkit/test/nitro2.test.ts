@@ -1,22 +1,21 @@
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join, normalize } from 'pathe'
-import { build, createNitro, writeTypes } from 'nitropack/core'
-import type { Nitro } from 'nitropack/types'
+import { createNitro, writeTypes } from 'nitropack/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import mcp from '../src/module/nitro2.ts'
 import { MODERN_PROTOCOL_VERSION } from '../src/runtime/index.ts'
 import { createMcpTestClient, textOf } from '../src/testing/index.ts'
+import { buildNitro2 } from './helpers/built-app.ts'
+import type { BuiltApp } from './helpers/built-app.ts'
 import { composedOptions, composedVirtual } from './helpers/composed-server.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 describe('a built Nitro 2 app', () => {
   let root: string
-  let nitro: Nitro
-  let http: Server | undefined
+  let app: BuiltApp | undefined
   let origin: string
   let bundledModules: string[]
   const handler = { fetch: (request: Request) => fetch(request) }
@@ -124,11 +123,9 @@ export default defineNitroPlugin(app => {
       await mkdir(join(path, '..'), { recursive: true })
       await writeFile(path, contents)
     }
-    nitro = await createNitro({
+    const built = await buildNitro2({
       rootDir: root,
       srcDir: 'server',
-      dev: false,
-      preset: 'node-listener',
       nodeModulesDirs: [
         normalize(fileURLToPath(new URL('../../../node_modules', import.meta.url))),
       ],
@@ -180,26 +177,12 @@ export default defineNitroPlugin(app => {
         }),
       ],
     })
-    await build(nitro)
-    const entry: { listener: (request: IncomingMessage, response: ServerResponse) => void } =
-      await import(`${nitro.options.output.serverDir}/index.mjs`)
-    const server = createServer(entry.listener)
-    http = server
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('Expected a TCP test server.')
-    origin = `http://127.0.0.1:${address.port}`
+    app = built
+    origin = built.origin
   }, 60_000)
 
   afterAll(async () => {
-    const server = http
-    if (server) {
-      server.closeAllConnections()
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      )
-    }
-    await nitro?.close()
+    await app?.close()
     if (root) await rm(root, { recursive: true, force: true })
   })
 
@@ -267,43 +250,30 @@ export default defineNitroPlugin(app => {
   )
 
   it('enforces the configured request body limit', async () => {
-    const response = await fetch(`${origin}/composed/mcp`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: { name: 'message', arguments: { padding: 'x'.repeat(9000) } },
-      }),
-    })
+    const response = await fetch(
+      mcpRequest(
+        'tools/call',
+        { name: 'message', arguments: { padding: 'x'.repeat(9000) } },
+        { url: `${origin}/composed/mcp` },
+      ),
+    )
     expect(response.status).toBe(413)
   })
 
   it.for(['2025-03-26', '2025-06-18', '2025-11-25'])(
     'negotiates protocol revision %s',
     async (protocolVersion) => {
-      const response = await fetch(`${origin}/mcp`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': protocolVersion,
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: {
+      const response = await fetch(
+        mcpRequest(
+          'initialize',
+          {
             protocolVersion,
             capabilities: {},
             clientInfo: { name: 'legacy-fixture', version: '1.0.0' },
           },
-        }),
-      })
+          { url: `${origin}/mcp`, version: protocolVersion },
+        ),
+      )
       expect(response.status).toBe(200)
       const result = z
         .object({ result: z.object({ protocolVersion: z.string() }) })
@@ -376,30 +346,16 @@ export default defineNitroPlugin(app => {
     async (era) => {
       const before = await readSignals()
       const controller = new AbortController()
-      const meta =
-        era === 'modern'
-          ? {
-              'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-              'io.modelcontextprotocol/clientCapabilities': {},
-            }
-          : {}
-      const response = await fetch(`${origin}/mcp`, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': era === 'modern' ? MODERN_PROTOCOL_VERSION : '2025-11-25',
-          'mcp-method': 'tools/call',
-          'mcp-name': 'slow',
+      const request = mcpRequest(
+        'tools/call',
+        { name: 'slow' },
+        {
+          url: `${origin}/mcp`,
+          version: era === 'modern' ? MODERN_PROTOCOL_VERSION : '2025-11-25',
+          meta: { progressToken: 'cancel-test' },
         },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name: 'slow', _meta: { ...meta, progressToken: 'cancel-test' } },
-        }),
-      })
+      )
+      const response = await fetch(new Request(request, { signal: controller.signal }))
       expect(response.status).toBe(200)
       expect(response.headers.get('content-type')).toContain('text/event-stream')
       controller.abort()
@@ -424,34 +380,14 @@ describe('a Nitro 2 app without the toolkit in its node_modules', () => {
 export default defineMcpTool({ handler: () => 'pong' })
 `,
     )
-    const app = await createNitro({
-      rootDir: root,
-      srcDir: 'server',
-      dev: false,
-      preset: 'node-listener',
-      modules: [published()],
-    })
-
+    const served = await buildNitro2({ rootDir: root, srcDir: 'server', modules: [published()] })
     try {
-      await build(app)
-      const entry: { listener: (request: IncomingMessage, response: ServerResponse) => void } =
-        await import(`${app.options.output.serverDir}/index.mjs`)
-      const server = createServer(entry.listener)
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('Expected a TCP test server.')
-      try {
-        await using client = await createMcpTestClient(
-          { fetch: (request: Request) => fetch(request) },
-          { url: `http://127.0.0.1:${address.port}/mcp` },
-        )
-        expect(textOf(await client.callTool({ name: 'ping' }))).toBe('pong')
-      } finally {
-        server.closeAllConnections()
-        await new Promise<void>((resolve) => server.close(() => resolve()))
-      }
+      await using client = await createMcpTestClient(served, {
+        url: 'http://localhost/mcp',
+      })
+      expect(textOf(await client.callTool({ name: 'ping' }))).toBe('pong')
     } finally {
-      await app.close()
+      await served.close()
       await rm(root, { recursive: true, force: true })
     }
   }, 60_000)

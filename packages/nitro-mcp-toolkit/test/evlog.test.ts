@@ -211,10 +211,7 @@ describe('evlog()', () => {
       {
         auth: {
           schemes: ['bearer'],
-          validate: (_credential, event) => {
-            event.context.oauth = { sub: 'user_1', scope: 'orders:read' }
-            return true
-          },
+          validate: () => ({ sub: 'user_1', scope: 'orders:read' }),
         },
         tools: [defineMcpTool({ name: 'purge', scopes: ['orders:write'], handler: () => 'gone' })],
       },

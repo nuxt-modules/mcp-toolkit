@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   defineMcpPrompt,
   defineMcpResource,
@@ -9,6 +8,7 @@ import {
 import { createMcpTestClient } from '../src/testing/index.ts'
 import type { McpHandler } from '../src/runtime/index.ts'
 import { onSdk } from './helpers/engine.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 function serve() {
   return createMcpHandler({
@@ -20,27 +20,7 @@ function serve() {
 
 function listen(handler: McpHandler, id: number) {
   return handler.fetch(
-    new Request('http://localhost/mcp', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-        'mcp-method': 'subscriptions/listen',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id,
-        method: 'subscriptions/listen',
-        params: {
-          notifications: { toolsListChanged: true },
-          _meta: {
-            'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-            'io.modelcontextprotocol/clientCapabilities': {},
-          },
-        },
-      }),
-    }),
+    mcpRequest('subscriptions/listen', { notifications: { toolsListChanged: true } }, { id }),
   )
 }
 

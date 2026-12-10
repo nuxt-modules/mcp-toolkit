@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { MODERN_PROTOCOL_VERSION, createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
+import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
 import type { McpHandler, McpHandlerOptions } from '../src/runtime/index.ts'
 import { onSdk } from './helpers/engine.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const JSON_HEADERS = {
   'content-type': 'application/json',
@@ -32,10 +33,7 @@ function slowEndpoint(options: McpHandlerOptions = {}) {
     ...options,
     auth: {
       schemes: ['bearer'],
-      validate: ({ token }, event) => {
-        event.context.oauth = { sub: token, scope: token === 'alice' ? 'jobs:run' : '' }
-        return true
-      },
+      validate: ({ token }) => ({ sub: token, scope: token === 'alice' ? 'jobs:run' : '' }),
     },
     tools: [
       defineMcpTool({
@@ -52,39 +50,37 @@ function slowEndpoint(options: McpHandlerOptions = {}) {
   return { handler, running, finish }
 }
 
+const LEGACY = '2025-11-25'
+
 function callSlow(
   handler: McpHandler,
   era: 'modern' | 'legacy',
   headers: Record<string, string> = {},
 ) {
-  const modern = era === 'modern'
-  return post(
-    handler,
-    'alice',
-    {
-      jsonrpc: '2.0',
-      id: 7,
-      method: 'tools/call',
-      params: {
-        name: 'slow',
-        ...(modern
-          ? {
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-                'io.modelcontextprotocol/clientCapabilities': {},
-              },
-            }
-          : {}),
+  return handler.fetch(
+    mcpRequest(
+      'tools/call',
+      { name: 'slow' },
+      {
+        id: 7,
+        ...(era === 'legacy' ? { version: LEGACY } : {}),
+        headers: { authorization: 'Bearer alice', ...headers },
       },
-    },
-    modern
-      ? {
-          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-          'mcp-method': 'tools/call',
-          'mcp-name': 'slow',
-          ...headers,
-        }
-      : headers,
+    ),
+  )
+}
+
+function initialize(handler: McpHandler, id = 0) {
+  return handler.fetch(
+    mcpRequest(
+      'initialize',
+      {
+        protocolVersion: LEGACY,
+        capabilities: {},
+        clientInfo: { name: 'alice', version: '1.0.0' },
+      },
+      { id, version: LEGACY, headers: { authorization: 'Bearer alice' } },
+    ),
   )
 }
 
@@ -159,39 +155,21 @@ describe('request cancellation', () => {
 
   it('caps the legacy sessions that session: true keeps', async () => {
     const { handler } = slowEndpoint({ session: true })
-    const initialize = async (id: number) => {
-      const response = await post(handler, 'alice', {
-        jsonrpc: '2.0',
-        id,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-06-18',
-          capabilities: {},
-          clientInfo: { name: 'alice', version: '1.0.0' },
-        },
-      })
+    const open = async (id: number) => {
+      const response = await initialize(handler, id)
       return { session: response.headers.get('mcp-session-id'), text: await response.text() }
     }
-    const opened = await Promise.all(Array.from({ length: 1000 }, (_, id) => initialize(id)))
+    const opened = await Promise.all(Array.from({ length: 1000 }, (_, id) => open(id)))
     expect(opened.every(({ session }) => session)).toBe(true)
 
-    const refused = await initialize(1000)
+    const refused = await open(1000)
     expect(refused.session).toBeNull()
     expect(refused.text).toContain('Too many active sessions')
   })
 
   it('lets a legacy client cancel its own request within its session', async () => {
     const { handler, running, finish } = slowEndpoint({ session: true })
-    const initialized = await post(handler, 'alice', {
-      jsonrpc: '2.0',
-      id: 0,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'alice', version: '1.0.0' },
-      },
-    })
+    const initialized = await initialize(handler)
     const session = { 'mcp-session-id': initialized.headers.get('mcp-session-id')! }
     await initialized.body?.cancel()
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MODERN_PROTOCOL_VERSION,
   createMcpHandler,
   createMcpOAuth,
   defineMcpObserver,
@@ -8,6 +7,7 @@ import {
 } from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 import type { McpAuthDecision, McpHandlerOptions } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const roles: Record<string, string> = { ada: 'admin', bob: 'member', eve: 'contractor' }
 
@@ -26,10 +26,7 @@ function serve(options: Partial<McpHandlerOptions> = {}) {
     version: '1.0.0',
     auth: {
       schemes: ['bearer'],
-      validate: (credential, event) => {
-        event.context.oauth = { sub: credential.token, role: roles[credential.token] }
-        return credential.token in roles
-      },
+      validate: ({ token }) => token in roles && { sub: token, role: roles[token] },
     },
     toolEnabled: (tool, event) =>
       !tool.tags?.includes('internal') || event.context.oauth?.role !== 'contractor',
@@ -144,30 +141,11 @@ describe('enabled on an endpoint with scopes', () => {
   })
   const call = (user: string) =>
     handler.fetch(
-      new Request('https://example.com/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-          'mcp-method': 'tools/call',
-          'mcp-name': 'purge',
-          authorization: `Bearer ${user}`,
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: {
-            name: 'purge',
-            arguments: {},
-            _meta: {
-              'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-              'io.modelcontextprotocol/clientCapabilities': {},
-            },
-          },
-        }),
-      }),
+      mcpRequest(
+        'tools/call',
+        { name: 'purge', arguments: {} },
+        { url: 'https://example.com/mcp', headers: { authorization: `Bearer ${user}` } },
+      ),
     )
 
   it('refuses an enabled tool for its scope', async () => {

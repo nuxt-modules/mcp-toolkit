@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MODERN_PROTOCOL_VERSION,
   canCreateTask,
   createMcpHandler,
   defineMcpTool,
@@ -8,6 +7,8 @@ import {
   mcpTasks,
 } from '../src/runtime/index.ts'
 import type { McpHandler, McpTasksOptions } from '../src/runtime/index.ts'
+import { mcpRequest } from './helpers/request.ts'
+import { memoryStorage } from './helpers/storage.ts'
 
 const TASKS = 'io.modelcontextprotocol/tasks'
 
@@ -23,30 +24,9 @@ async function rpc(
 ) {
   const name = params.name ?? params.taskId
   const request = Object.assign(
-    new Request('http://localhost/mcp', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-        'mcp-method': method,
-        'x-user': user,
-        ...(typeof name === 'string' ? { 'mcp-name': name } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method,
-        params: {
-          ...params,
-          _meta: {
-            'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
-            'io.modelcontextprotocol/clientCapabilities': declare
-              ? { extensions: { [TASKS]: {} } }
-              : {},
-          },
-        },
-      }),
+    mcpRequest(method, params, {
+      headers: { 'x-user': user, ...(typeof name === 'string' ? { 'mcp-name': name } : {}) },
+      capabilities: declare ? { extensions: { [TASKS]: {} } } : {},
     }),
     // What serverless runtimes attach so work can outlive the response.
     waitUntil ? { waitUntil } : {},
@@ -98,23 +78,15 @@ describe('tasks extension', () => {
   it('does not advertise the extension to a 2025-era client, which cannot call its methods', async () => {
     const { handler } = taskEndpoint()
     const response = await handler.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
+      mcpRequest(
+        'initialize',
+        {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'legacy', version: '1.0.0' },
         },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: {
-            protocolVersion: '2025-11-25',
-            capabilities: {},
-            clientInfo: { name: 'legacy', version: '1.0.0' },
-          },
-        }),
-      }),
+        { version: '2025-11-25' },
+      ),
     )
     const body = await response.text()
     const message = JSON.parse(body.startsWith('{') ? body : body.slice(body.indexOf('{')))
@@ -203,18 +175,8 @@ describe('tasks extension', () => {
   })
 
   describe('with shared storage, as on two serverless instances', () => {
-    function sharedStorage() {
-      const items = new Map<string, unknown>()
-      return {
-        getItem: (key: string) => structuredClone(items.get(key)) ?? null,
-        setItem: (key: string, value: unknown) => void items.set(key, structuredClone(value)),
-        removeItem: (key: string) => void items.delete(key),
-        getKeys: (base: string) => [...items.keys()].filter((key) => key.startsWith(base)),
-      }
-    }
-
     function instances(extra: McpTasksOptions = {}) {
-      const storage = sharedStorage()
+      const storage = memoryStorage()
       const options: McpTasksOptions = {
         storage,
         pollIntervalMs: 5,
@@ -260,7 +222,7 @@ describe('tasks extension', () => {
     })
 
     it('counts tasks against max while their first write is pending', async () => {
-      const storage = sharedStorage()
+      const storage = memoryStorage()
       const slow = {
         ...storage,
         setItem: async (key: string, value: unknown) => {
