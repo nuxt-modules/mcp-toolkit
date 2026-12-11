@@ -1023,10 +1023,11 @@ export function serveWithEngine<Plugins>(
       ? { selectTools: visibleTools, prepare }
       : { selectTools: (event) => selectTools(event.req.headers.get('x-mcp-tools')).tools }),
   }
+  const stateful = sessionsEnabled(session)
   assertSupported(engine, {
     // An h3-mcp plugin passed as an extension, as a plugins file can on the SDK engine.
     plugins: plugins !== undefined || !extensions.every(isMcpExtension),
-    sessions: sessionsEnabled(session),
+    sessions: stateful,
     legacyOnly: era === 'legacy',
   })
   for (const extension of installed) extension.setup?.()
@@ -1151,7 +1152,7 @@ export function serveWithEngine<Plugins>(
   }
   const traced = tracing ? (event: H3Event) => tracing.serve(event, answer, engineLimits) : answer
   const messaged = observers.some((observer) => observer.message)
-    ? (event: H3Event) => serveMessages(observers, event, traced, engineLimits)
+    ? (event: H3Event) => serveMessages(observers, event, traced, engineLimits, stateful)
     : traced
 
   const run = observers.some((observer) => observer.request)

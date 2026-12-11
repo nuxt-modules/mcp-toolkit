@@ -1,7 +1,9 @@
 import { asProtocolError, isRecord } from './errors.ts'
-import { sha256 } from './encoding.ts'
+import { fromBase64Url, sha256, toBase64Url } from './encoding.ts'
+import { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 import { scrub } from './scrub.ts'
 import { callerOf } from './caller.ts'
+import { statelessSessionHeader } from './observe.ts'
 import type { H3Event } from 'h3'
 import type { McpModel } from './intent.ts'
 import type {
@@ -11,11 +13,18 @@ import type {
   McpOperationEnd,
   McpOperationInfo,
   McpRequestInfo,
+  McpStatelessSessionInit,
 } from './observe.ts'
 
 type Awaitable<T> = T | Promise<T>
 type Properties = Record<string, unknown>
 type ClientInfo = { name: string; version?: string }
+type SessionSource = 'client_metadata' | 'transport' | 'generated'
+type SessionToken = {
+  sessionId: string
+  client?: ClientInfo
+  protocolVersion?: string
+}
 type Source = {
   client?: ClientInfo
   sessionId?: string
@@ -317,18 +326,74 @@ function callerIdentity(event: H3Event): McpPostHogIdentity | undefined {
   return caller?.type === 'user' ? { distinctId: caller.id } : undefined
 }
 
+function randomSessionId(): string {
+  return `ses_${crypto.randomUUID().replaceAll('-', '')}`
+}
+
 async function hashed(sessionId: string): Promise<string> {
   return `ses_${(await sha256(sessionId)).slice(0, 32)}`
 }
 
 const PRINTABLE = /^[\x20-\x7e]{1,128}$/
+const SESSION_ID = /^ses_[0-9a-f]{32}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const NIL_UUID = '00000000-0000-0000-0000-000000000000'
 const VSCODE = ['visual studio code', 'visual studio code - insiders']
+
+// Stateless `Mcp-Session-Id` token limits, matching `@posthog/mcp`'s `session-token.ts`.
+const MAX_TOKEN_LENGTH = 4096
+const MAX_TOKEN_FIELD_LENGTH = 200
+const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/
+const utf8Encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder()
+
+function encodeSessionToken(payload: McpStatelessSessionInit & { sessionId: string }): string {
+  const wire: Record<string, string> = { sid: payload.sessionId }
+  if (payload.clientName) wire.cn = cut(payload.clientName, MAX_TOKEN_FIELD_LENGTH)
+  if (payload.clientVersion) wire.cv = cut(payload.clientVersion, MAX_TOKEN_FIELD_LENGTH)
+  if (payload.protocolVersion) wire.pv = cut(payload.protocolVersion, MAX_TOKEN_FIELD_LENGTH)
+  return toBase64Url(utf8Encoder.encode(JSON.stringify(wire)))
+}
+
+function decodeSessionToken(value: string | null | undefined): SessionToken | undefined {
+  if (!value || value.length > MAX_TOKEN_LENGTH || !BASE64URL.test(value)) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(utf8Decoder.decode(fromBase64Url(value)))
+  } catch {
+    return undefined
+  }
+  if (!isRecord(parsed) || typeof parsed.sid !== 'string' || !SESSION_ID.test(parsed.sid))
+    return undefined
+  const clientName = text(parsed.cn)
+  const clientVersion = text(parsed.cv)
+  const protocolVersion = text(parsed.pv)
+  return {
+    sessionId: parsed.sid,
+    ...(clientName
+      ? {
+          client: {
+            name: cut(clientName, MAX_TOKEN_FIELD_LENGTH),
+            ...(clientVersion ? { version: cut(clientVersion, MAX_TOKEN_FIELD_LENGTH) } : {}),
+          },
+        }
+      : {}),
+    ...(protocolVersion ? { protocolVersion: cut(protocolVersion, MAX_TOKEN_FIELD_LENGTH) } : {}),
+  }
+}
+
+function isModern(event: H3Event): boolean {
+  return (
+    event.context.mcp?.era === 'modern' ||
+    event.req.headers.get('mcp-protocol-version') === MODERN_PROTOCOL_VERSION ||
+    event.req.headers.has('mcp-method')
+  )
+}
 
 /**
  * The `_meta` key each client names its conversation with, as PostHog's own
- * MCP SDK reads them. A key is trusted only from the client that defines it,
- * recognized by its user agent or client name, both lowercased.
+ * MCP SDK reads them (plus OpenCode). A key is trusted only from the client
+ * that defines it, recognized by its user agent or client name, both lowercased.
  */
 const CONVERSATION_KEYS: {
   key: string
@@ -362,19 +427,29 @@ const CONVERSATION_KEYS: {
     is: (agent, name) =>
       agent.startsWith('cursor/') || name === 'cursor' || name === 'cursor-vscode',
   },
+  {
+    key: 'ai.opencode/sessionID',
+    shape: PRINTABLE,
+    is: (agent, name) => agent.startsWith('opencode/') || name === 'opencode',
+  },
 ]
 
 /** The conversation the client named in `_meta`, as `key:id`, so stateless calls share a session. */
-function clientConversation(event: H3Event): string | undefined {
+function clientConversation(event: H3Event, fallbackClientName?: string): string | undefined {
   const mcp = event.context.mcp
   if (!mcp?.meta) return undefined
   const agent = event.req.headers.get('user-agent')?.toLowerCase() ?? ''
-  const name = mcp.clientInfo?.name.toLowerCase() ?? ''
+  const name = (mcp.clientInfo?.name ?? fallbackClientName)?.toLowerCase() ?? ''
   const row = CONVERSATION_KEYS.find((candidate) => candidate.is(agent, name))
   if (!row) return undefined
   const id = mcp.meta[row.key]
   if (typeof id !== 'string' || !row.shape.test(id)) return undefined
-  return `${row.key}:${row.shape === UUID ? id.toLowerCase() : id}`
+  if (row.shape === UUID) {
+    const normalized = id.toLowerCase()
+    if (normalized === NIL_UUID) return undefined
+    return `${row.key}:${normalized}`
+  }
+  return `${row.key}:${id}`
 }
 
 /**
@@ -414,25 +489,39 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     return work
   }
 
-  async function session(event: H3Event, sessionId: string | undefined): Promise<string> {
+  async function session(
+    event: H3Event,
+    sessionId: string | undefined,
+  ): Promise<{ sessionId: string; source: SessionSource; token?: SessionToken }> {
+    const token = isModern(event)
+      ? undefined
+      : decodeSessionToken(sessionId ?? event.req.headers.get('mcp-session-id'))
     // The client's conversation outlives a legacy session, and is all a 2026-07-28 call carries.
-    const conversation = clientConversation(event)
-    if (conversation) return hashed(conversation)
-    if (sessionId) return hashed(sessionId)
+    const conversation = clientConversation(
+      event,
+      token?.client?.name ?? (sessionId ? sessionClients.get(sessionId)?.name : undefined),
+    )
+    if (conversation)
+      return { sessionId: await hashed(conversation), source: 'client_metadata', token }
+    if (token)
+      return { sessionId: await hashed(`token:${token.sessionId}`), source: 'transport', token }
+    if (sessionId) return { sessionId: await hashed(sessionId), source: 'transport' }
     let id = sessions.get(event)
     if (!id) {
-      id = `ses_${crypto.randomUUID().replaceAll('-', '')}`
+      id = randomSessionId()
       sessions.set(event, id)
     }
-    return id
+    return { sessionId: id, source: 'generated' }
   }
 
   async function attribution(event: H3Event, sessionId: string | undefined) {
-    const id = await session(event, sessionId)
+    const resolved = await session(event, sessionId)
     const identity = identify ? await identify(event) : callerIdentity(event)
     return {
-      sessionId: id,
-      distinctId: identity?.distinctId ?? id,
+      sessionId: resolved.sessionId,
+      sessionSource: resolved.source,
+      token: resolved.token,
+      distinctId: identity?.distinctId ?? resolved.sessionId,
       // Anonymous sessions must not each create a person profile.
       person: identity ? {} : { $process_person_profile: false },
       set: identity?.properties ? { $set: identity.properties } : {},
@@ -456,8 +545,10 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
   function clientProperties(
     reported: ClientInfo | undefined,
     sessionId: string | undefined,
+    token: SessionToken | undefined,
   ): Properties {
-    const client = reported ?? (sessionId ? sessionClients.get(sessionId) : undefined)
+    const client =
+      reported ?? token?.client ?? (sessionId ? sessionClients.get(sessionId) : undefined)
     return {
       ...present('$mcp_client_name', client && cut(client.name, MAX_NAME)),
       ...present('$mcp_client_version', client?.version && cut(client.version, MAX_NAME)),
@@ -470,9 +561,10 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
   function common(event: H3Event, who: Who, source: Source, server?: string): Properties {
     return {
       ...serverProperties(event, server),
-      ...clientProperties(source.client, source.sessionId),
-      ...present('$mcp_protocol_version', source.protocolVersion),
+      ...clientProperties(source.client, source.sessionId, who.token),
+      ...present('$mcp_protocol_version', source.protocolVersion ?? who.token?.protocolVersion),
       $session_id: who.sessionId,
+      $mcp_session_source: who.sessionSource,
       ...present('$trace_id', source.traceId),
       ...who.person,
     }
@@ -563,7 +655,8 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       isRecord(info) && typeof info.name === 'string'
         ? { name: info.name, version: text(info.version) }
         : undefined
-    if (initialize && reported && message.sessionId) {
+    const tokenHeader = isModern(event) ? undefined : decodeSessionToken(message.sessionId)
+    if (initialize && reported && message.sessionId && !tokenHeader) {
       if (sessionClients.size >= MAX_SESSION_CLIENTS)
         sessionClients.delete(sessionClients.keys().next().value!)
       sessionClients.set(message.sessionId, reported)
@@ -671,5 +764,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       }
     },
     feedback: (report, event) => track(event, feedback(report, event)).then(() => undefined),
+    [statelessSessionHeader]: (init) =>
+      encodeSessionToken({ sessionId: randomSessionId(), ...init }),
   }
 }

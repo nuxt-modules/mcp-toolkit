@@ -6,6 +6,7 @@ import {
   engineBodyLimit,
   exposesCancellation,
   findCancellation,
+  sessionsEnabled,
 } from '../cancellation.ts'
 import { asProtocolError, isRecord, protocolData } from '../errors.ts'
 import { MODERN_PROTOCOL_VERSION } from '../protocol.ts'
@@ -298,13 +299,20 @@ function convertOnce(schema: StandardTypedV1): StandardTypedV1 | StandardJSONSch
   }
 }
 
+// h3-mcp 0.2.0 copies `Mcp-Session-Id` into `event.context.mcp.sessionId` even when sessions are disabled.
+function clearStatelessSession(event: H3Event, stateful: boolean): void {
+  if (!stateful && event.context.mcp) event.context.mcp.sessionId = undefined
+}
+
 function toEngineTool(
   { call: run, inputSchema, ...tool }: McpCatalogTool,
   natural: Record<string, unknown> | undefined,
   wrapsSchema: boolean,
   stamp: Stamp,
+  stateful: boolean,
 ): EngineTool {
   const call = relay(async (args: unknown, event: H3Event) => {
+    clearStatelessSession(event, stateful)
     const result = await run(args, event)
     if ('resultType' in result || !isLegacy(event)) return stamp(result, event)
     const value = result.structuredContent
@@ -322,13 +330,13 @@ function toEngineTool(
     : { ...tool, ...outputSchema, handler: (event: H3Event) => call(undefined, event) }
 }
 
-function toEngine(catalog: McpCatalog, stamp: Stamp) {
+function toEngine(catalog: McpCatalog, stamp: Stamp, stateful: boolean) {
   const byEntry = new Map<McpCatalogTool, EngineTool>()
   const perEra = new Map<EngineTool, (event: H3Event) => EngineTool>()
   for (const tool of catalog.tools) {
     const natural = tool.outputSchema && jsonSchema(tool.outputSchema, 'output')
     const wrapsSchema = natural !== undefined && natural.type !== 'object'
-    const engineTool = toEngineTool(tool, natural, wrapsSchema, stamp)
+    const engineTool = toEngineTool(tool, natural, wrapsSchema, stamp, stateful)
     byEntry.set(tool, engineTool)
     if (natural && wrapsSchema)
       perEra.set(engineTool, (event) => ({
@@ -342,7 +350,10 @@ function toEngine(catalog: McpCatalog, stamp: Stamp) {
     perEra,
     resources: catalog.resources.map(({ read, ...resource }) => ({
       ...resource,
-      handler: relay(async (uri: URL, event: H3Event) => stamp(await read(uri, event), event)),
+      handler: relay(async (uri: URL, event: H3Event) => {
+        clearStatelessSession(event, stateful)
+        return stamp(await read(uri, event), event)
+      }),
     })),
     // `defineResourceTemplate` is what puts RFC 6570 matching in the bundle.
     resourceTemplates: catalog.resourceTemplates.map(({ read, list, complete, ...template }) => {
@@ -350,9 +361,10 @@ function toEngine(catalog: McpCatalog, stamp: Stamp) {
         ...template,
         ...(list ? { list: relay(list) } : {}),
         ...(complete ? { complete: relay(complete) } : {}),
-        handler: relay(async (uri: URL, variables: Record<string, string>, event: H3Event) =>
-          stamp(await read(uri, variables, event), event),
-        ),
+        handler: relay(async (uri: URL, variables: Record<string, string>, event: H3Event) => {
+          clearStatelessSession(event, stateful)
+          return stamp(await read(uri, variables, event), event)
+        }),
       })
       return template.uriTemplate.includes('{+')
         ? Object.assign(engineTemplate, {
@@ -361,9 +373,10 @@ function toEngine(catalog: McpCatalog, stamp: Stamp) {
         : engineTemplate
     }),
     prompts: catalog.prompts.map(({ get: run, arguments: args, ...prompt }) => {
-      const get = relay(async (input: unknown, event: H3Event) =>
-        stamp(await run(input, event), event),
-      )
+      const get = relay(async (input: unknown, event: H3Event) => {
+        clearStatelessSession(event, stateful)
+        return stamp(await run(input, event), event)
+      })
       return args
         ? {
             ...prompt,
@@ -492,7 +505,8 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
     // created, rather than on the first request.
     defineMcpHandler(shared)
 
-    const engine = toEngine(catalog, stamp)
+    const stateful = sessionsEnabled(session)
+    const engine = toEngine(catalog, stamp, stateful)
     const notifier = notifications ? createNotifier() : undefined
     let lastSelection: readonly McpCatalogTool[] | undefined
     let lastTools: EngineTool[] = []
@@ -575,7 +589,12 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
             if (cancellation) return toResponse(await guard.acknowledge(event), event)
           }
         }
-        return rewriteResults(await toResponse(await handler(event), event), rewriteFor(event))
+        const response = rewriteResults(
+          await toResponse(await handler(event), event),
+          rewriteFor(event),
+        )
+        clearStatelessSession(event, stateful)
+        return response
       },
     }
   },

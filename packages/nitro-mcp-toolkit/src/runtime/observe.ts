@@ -213,6 +213,24 @@ export interface McpScope<End> {
 }
 
 /**
+ * Key of the internal hook an observer (such as `posthog()`) may attach to mint
+ * a stateless `Mcp-Session-Id` header on legacy `initialize` responses when
+ * server-side sessions are off.
+ *
+ * @internal
+ */
+export const statelessSessionHeader: unique symbol = Symbol.for(
+  'nitro-mcp-toolkit.stateless-session-header',
+)
+
+/** @internal */
+export interface McpStatelessSessionInit {
+  clientName?: string
+  clientVersion?: string
+  protocolVersion?: string
+}
+
+/**
  * Watches an endpoint's requests, operations and auth decisions. Every hook is
  * optional; an error one throws is logged and never reaches the client.
  */
@@ -237,6 +255,8 @@ export interface McpObserver {
   feedback?: (report: McpFeedbackReport, event: H3Event) => void | Promise<void>
   /** A webhook delivery of an emitted event succeeded, failed, waits for a retry, or was skipped by `payload`. */
   delivery?: (delivery: McpEventDelivery) => void | Promise<void>
+  /** @internal */
+  [statelessSessionHeader]?: (init: McpStatelessSessionInit) => string | undefined
 }
 
 /**
