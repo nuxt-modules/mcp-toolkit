@@ -258,7 +258,8 @@ function dated(value: unknown): string | undefined {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined
 }
 
-function traceparent(value: unknown): McpSpanContext | undefined {
+/** @internal */
+export function traceparent(value: unknown): McpSpanContext | undefined {
   const match = typeof value === 'string' && TRACEPARENT.exec(value.trim())
   if (!match) return undefined
   const [, version, traceId, spanId, flags] = match

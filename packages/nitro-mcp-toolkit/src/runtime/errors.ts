@@ -193,7 +193,7 @@ export const mcpConfigErrorCatalog = {
   'mcp.UNKNOWN_SITE_ORIGIN':
     'Set `NUXT_PUBLIC_SITE_URL` (Nuxt) or `NITRO_PUBLIC_SITE_URL` (Nitro) to the public URL of the site, or pass an absolute `resource`.',
   'mcp.INVALID_CLERK_CONFIG':
-    'Pass `publishableKey`, or set `CLERK_PUBLISHABLE_KEY`, to the `pk_test_…` or `pk_live_…` key from the Clerk dashboard.',
+    'Pass `publishableKey`, or set `CLERK_PUBLISHABLE_KEY`, to the `pk_test_…` or `pk_live_…` key from the Clerk dashboard. For `clerkAnalytics()`, pass `secretKey`, or set `CLERK_SECRET_KEY`, to the `sk_test_…` or `sk_live_…` key, and an HTTPS `apiUrl`.',
   'mcp.INVALID_OKTA_CONFIG':
     'Pass `issuer` (`https://{domain}/oauth2/{id}`) or `domain` (`acme.okta.com`), not both, or set `OKTA_ISSUER` or `OKTA_DOMAIN`.',
   'mcp.INVALID_WORKOS_CONFIG':

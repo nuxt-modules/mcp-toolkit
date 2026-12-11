@@ -125,6 +125,12 @@ describe('Clerk runtime OAuth', () => {
     expect(event.context.oauth).toBeUndefined()
   })
 
+  it("keeps the token's ID and organization, which Clerk's MCP analytics reports", async () => {
+    const { options, event } = fixture({ id: 'oat_2abc', orgId: 'org_acme' })
+    expect(await options.verify?.(OPAQUE, event)).toBe(true)
+    expect(event.context.oauth).toMatchObject({ jti: 'oat_2abc', org_id: 'org_acme' })
+  })
+
   it('keeps an empty granted scope set empty', async () => {
     const { options, event } = fixture({ scopes: [] })
     expect(await options.verify?.(OPAQUE, event)).toBe(true)

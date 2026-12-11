@@ -16,6 +16,7 @@ export default defineBuildConfig({
         './src/runtime/feedback.ts',
         './src/runtime/otel.ts',
         './src/runtime/posthog.ts',
+        './src/runtime/clerk.ts',
         './src/runtime/install.ts',
         './src/runtime/vercel.ts',
         './src/runtime/oauth/clerk.ts',

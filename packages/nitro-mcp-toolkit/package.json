@@ -55,6 +55,10 @@
       "types": "./dist/runtime/posthog.d.mts",
       "import": "./dist/runtime/posthog.mjs"
     },
+    "./clerk": {
+      "types": "./dist/runtime/clerk.d.mts",
+      "import": "./dist/runtime/clerk.mjs"
+    },
     "./oauth/clerk": {
       "types": "./dist/runtime/oauth/clerk.d.mts",
       "import": "./dist/runtime/oauth/clerk.mjs"
