@@ -202,7 +202,7 @@ describe('model', () => {
     expect(modelDesc).toContain('unknown')
   })
 
-  it('skips both context and llm_model on the feedback tool, while keeping client _meta model', async () => {
+  it('gives the feedback tool llm_model but not context, and prefers client _meta model', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'info').mockImplementation(() => {})
     const reports: unknown[] = []
@@ -218,18 +218,24 @@ describe('model', () => {
 
     const { tools } = await client.listTools()
     const properties = tools.find((tool) => tool.name === 'send-feedback')?.inputSchema.properties
-    expect(properties).not.toHaveProperty('llm_model')
+    expect(properties).toHaveProperty('llm_model')
     expect(properties).not.toHaveProperty('context')
 
     await client.callTool({
       name: 'send-feedback',
-      arguments: { kind: 'missing', summary: 'No bulk cancel tool.' },
+      arguments: { kind: 'missing', summary: 'No bulk cancel tool.', llm_model: 'claude-opus-5-5' },
+    })
+    await client.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'missing', summary: 'No bulk export tool.', llm_model: 'claude-opus-5-5' },
       _meta: { 'x-codex-turn-metadata': { model: 'gpt-5.3-codex' } },
     })
 
     expect(reports).toEqual([
+      expect.objectContaining({ model: { name: 'claude-opus-5-5', source: 'self_reported' } }),
       expect.objectContaining({ model: { name: 'gpt-5.3-codex', source: 'client_metadata' } }),
     ])
+    expect(reports[0]).not.toHaveProperty('llm_model')
   })
 })
 
