@@ -31,7 +31,10 @@ const PAYLOAD_METHODS = new Set(['PATCH', 'POST', 'PUT', 'DELETE'])
 const RAW_BODY = Symbol.for('h3RawBody')
 
 export function isNodeEvent(event: object): event is McpNodeEvent {
-  return 'node' in event && typeof event.node === 'object' && event.node !== null
+  const node = 'node' in event ? event.node : undefined
+  // Nuxt on Nitro 3 gives every event an `event.node`; on a web entry, such as Vercel's, its `res` is a stand-in without `once`.
+  const res = typeof node === 'object' && node !== null && 'res' in node ? node.res : undefined
+  return typeof res === 'object' && res !== null && 'once' in res && typeof res.once === 'function'
 }
 
 const encoder = new TextEncoder()

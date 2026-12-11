@@ -1187,8 +1187,10 @@ export function serveWithEngine<Plugins>(
 
   const fetch = (request: Request, context?: H3EventContext) =>
     run(explainMissingNode(new H3Event(request, context)))
+  // The engine rewraps `event.req` in place, which breaks a request that reads the app event's `req` back,
+  // such as the one a `nuxt/server` handler buffers, so serve every event on one of the toolkit's own.
   const serve = (event: H3Event | McpNodeEvent) =>
-    isNodeEvent(event) ? serveNodeEvent(event, fetch) : run(explainMissingNode(event))
+    isNodeEvent(event) ? serveNodeEvent(event, fetch) : fetch(event.req, event.context)
 
   return Object.assign(serve, {
     ...(oauth ? { oauth } : {}),

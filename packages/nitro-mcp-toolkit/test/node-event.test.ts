@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream'
+import { H3Event } from 'h3'
 import { describe, expect, it, vi } from 'vitest'
 import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
 import { serveNodeEvent } from '../src/runtime/node-event.ts'
@@ -53,6 +54,55 @@ describe('serving an H3 v1 event', () => {
 
   it('reads a body still on the socket', async () => {
     expect((await bodySeen(eventWith({}, new TextEncoder().encode(payload))))?.body).toBe(payload)
+  })
+})
+
+describe('serving an H3 v2 event with a stand-in event.node', () => {
+  const handler = createMcpHandler({
+    tools: [defineMcpTool({ name: 'echo', handler: (event) => event.url.pathname })],
+  })
+
+  // Nuxt 4.7 on Nitro 3, as on Vercel's web entry: the compatibility layer gives every event an
+  // `event.node` without a Node.js response, and a `nuxt/server` middleware buffers the body
+  // behind a request whose `clone()` returns `event.req` as it is when called.
+  function nuxtEvent(body: string): H3Event {
+    const request = new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-06-18',
+      },
+      body,
+    })
+    const event: H3Event = new H3Event(
+      new Proxy(request, {
+        get(target, property) {
+          if (property === 'clone') return () => event.req
+          if (property === 'bodyUsed') return false
+          if (property === 'body') return new Response(body).body
+          if (property === 'json' || property === 'text')
+            return () => new Response(body)[property]()
+          const value: unknown = Reflect.get(target, property, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }),
+    )
+    Object.defineProperty(event, 'node', {
+      configurable: true,
+      value: { req: { url: '/mcp' }, res: {} },
+    })
+    return event
+  }
+
+  it('reads the body from event.req', async () => {
+    const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo' } }
+    const response = await handler(nuxtEvent(JSON.stringify(call)))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      id: 1,
+      result: { content: [{ type: 'text', text: '/mcp' }] },
+    })
   })
 })
 
