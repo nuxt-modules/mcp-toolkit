@@ -21,6 +21,7 @@ import type { McpFeedbackReport, McpHandlerOptions } from '../src/runtime/index.
 import type { McpPostHogMessage } from '../src/runtime/posthog.ts'
 import type { McpTestClientOptions } from '../src/testing/index.ts'
 import { onSdk } from './helpers/engine.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 const exporter = new InMemorySpanExporter()
 const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
@@ -214,6 +215,21 @@ describe.each(['modern', 'legacy'] as const)('built-in tracing, %s era', (era) =
 })
 
 describe('built-in tracing', () => {
+  it('classifies a modern header mismatch (-32020) as a request_error', async () => {
+    const handler = createMcpHandler({ name: 'traced', tools: [add] })
+    const response = await handler.fetch(
+      mcpRequest('tools/list', {}, { headers: { 'mcp-method': 'tools/call' } }),
+    )
+    await response.text()
+
+    const list = await span('tools/list')
+    expect(list.status.code).toBe(SpanStatusCode.UNSET)
+    expect(list.attributes).toMatchObject({
+      'vercel.rpc.outcome': 'request_error',
+      'error.type': 'invalid_request',
+      'rpc.response.status_code': '-32020',
+    })
+  })
   it('joins the request trace, links the client trace from _meta, and parents handler spans', async () => {
     const requestTrace = '4bf92f3577b34da6a3ce929d0e0e4736'
     const requestSpan = '00f067aa0ba902b7'
@@ -337,6 +353,7 @@ describe('built-in tracing', () => {
     ['ai-sdk/2.0.69 node.js/24', 'https://claude.ai/oauth/client.json', 'claude'],
     ['undici', undefined, 'node'],
     ['Python-urllib/3.13', undefined, 'python'],
+    ['Python/3.11 aiohttp/3.14.1', undefined, 'python'],
     ['Go-http-client/2.0', undefined, 'go'],
     ['Bun/1.4.4', undefined, 'bun'],
     ['zig/0.17.1 (std.http)', undefined, 'zig'],

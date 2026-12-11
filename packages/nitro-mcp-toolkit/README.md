@@ -196,6 +196,7 @@ mcp({
   era: 'dual', // or 'modern', for a 2026-07-28-only endpoint
   session: { enabled: true, maxSessions: 100 }, // legacy protocol sessions
   logging: true, // advertise client logging
+  notifications: true, // advertise list-changed and resource-updated streams
   limits: { maxBodySize: 4 * 1024 * 1024 }, // engine request limits, in bytes
   origin: { allow: ['https://app.example.com'] }, // browser clients, see below
   auth: { tokens: [process.env.MCP_TOKEN!] }, // require a credential, see Authentication below
@@ -564,6 +565,8 @@ export default defineMcpTool({
 `requestState` is opaque, server-minted state the client echoes back verbatim — treat it as attacker-controlled input on the way back in. `defineRequestState` is an HMAC-SHA256 codec for that: seal on the way out, open on the way back, and reject anything that fails verification.
 
 ## Change notifications
+
+Notifications are off by default so endpoints that never push changes do not hold idle `subscriptions/listen` streams open. Set `notifications: true` on the server to advertise list-changed and resource-updated support.
 
 `event.context.mcp.notifier` tells clients a list changed or a resource updated, from inside a handler on the same server:
 

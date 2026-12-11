@@ -15,6 +15,7 @@ export type McpServerConfig = Pick<
   | 'era'
   | 'session'
   | 'logging'
+  | 'notifications'
   | 'limits'
   | 'origin'
   | 'auth'

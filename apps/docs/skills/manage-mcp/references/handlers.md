@@ -148,7 +148,7 @@ Do not treat a shared catalog or a tool allowlist as authorization. Keep endpoin
 
 ## Notify the serving endpoint
 
-Inside a definition, use `event.context.mcp.notifier` for catalog or resource changes. Outside a callback, use the generated endpoint's `notify`. The engine's `event.context.mcp.notify` remains its request-scoped callable function.
+Notifications are off by default so servers that never push changes do not hold idle `subscriptions/listen` streams open. Set `notifications: true` on the server to enable `event.context.mcp.notifier` and `handler.notify`. Inside a definition, use `event.context.mcp.notifier` for catalog or resource changes. Outside a callback, use the generated endpoint's `notify`. The engine's `event.context.mcp.notify` remains its request-scoped callable function.
 
 See [catalog notifications](https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/notifications) and [directory ownership](https://mcp-toolkit.nuxt.dev/1.x/servers/directories-layers).
 

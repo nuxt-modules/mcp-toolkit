@@ -154,6 +154,13 @@ export interface McpHandlerOptions {
   instructions?: string
   /** Advertise client logging support. */
   logging?: boolean
+  /**
+   * Advertise list-changed and resource-updated notifications, and keep
+   * `subscriptions/listen` streams open for `handler.notify` and
+   * `event.context.mcp.notifier`. Off by default so endpoints that never push
+   * changes do not hold idle streams open.
+   */
+  notifications?: boolean
   /** @default 'dual' */
   era?: McpEra
   /** Legacy protocol sessions. */
@@ -581,6 +588,7 @@ export function serveWithEngine<Plugins>(
     websiteUrl,
     instructions,
     logging,
+    notifications,
     era,
     session,
     limits,
@@ -992,7 +1000,17 @@ export function serveWithEngine<Plugins>(
   }
 
   const spec: McpEngineSpec = {
-    server: { name, version, title, description, icons, websiteUrl, instructions, logging },
+    server: {
+      name,
+      version,
+      title,
+      description,
+      icons,
+      websiteUrl,
+      instructions,
+      logging,
+      notifications,
+    },
     era,
     session,
     limits,
