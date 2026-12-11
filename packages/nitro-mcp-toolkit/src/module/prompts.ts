@@ -36,6 +36,8 @@ export async function loadMarkdownPrompts(
       } catch (error) {
         throw fail(`its frontmatter is not valid YAML: ${(error as Error).message}`)
       }
+      if (parsed.frontmatter === undefined && /^---(?:\r?\n|$)/.test(parsed.body))
+        throw fail('its frontmatter is missing a closing `---` line')
       // No frontmatter, or an empty one, which YAML reads as `null`.
       const frontmatter = parsed.frontmatter ?? {}
       if (typeof frontmatter !== 'object' || Array.isArray(frontmatter))
@@ -45,9 +47,13 @@ export async function loadMarkdownPrompts(
         if (!KEYS.has(key))
           throw fail(`\`${key}\` is not a prompt field. Use \`name\`, \`title\` or \`description\``)
         if (typeof value !== 'string') throw fail(`\`${key}\` must be a string`)
+        if (!value.trim()) throw fail(`\`${key}\` must not be empty`)
         fields[key] = value
       }
-      const text = parsed.body.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd()
+      const text = parsed.body
+        .replace(/\r\n?/g, '\n')
+        .replace(/^(?:[ \t]*\n)+/, '')
+        .trimEnd()
       if (!text) throw fail('its body is empty')
       return { name, title, ...fields, file, ...(group ? { group } : {}), text }
     }),

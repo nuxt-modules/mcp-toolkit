@@ -251,14 +251,76 @@ describe('markdown prompts', () => {
     ])
   })
 
+  it('normalizes CRLF line endings, strips a UTF-8 BOM, and handles empty frontmatter before a horizontal rule', async () => {
+    await expect(
+      load({
+        'windows.md':
+          '\uFEFF---\r\nname: windows_prompt\r\ndescription: Authored on Windows.\r\n---\r\n\r\nFirst line.\r\n\r\nSecond line.\r\n',
+        'empty-frontmatter.md': '---\n---\n\nFirst section.\n\n---\n\nSecond section.\n',
+      }),
+    ).resolves.toEqual([
+      {
+        name: 'empty-frontmatter',
+        title: 'Empty Frontmatter',
+        file: 'prompts/empty-frontmatter.md',
+        text: 'First section.\n\n---\n\nSecond section.',
+      },
+      {
+        name: 'windows_prompt',
+        title: 'Windows',
+        description: 'Authored on Windows.',
+        file: 'prompts/windows.md',
+        text: 'First line.\n\nSecond line.',
+      },
+    ])
+  })
+
+  it('uses the first directory holding a matching Markdown prompt across overlays', async () => {
+    const app = await mkdtemp(join(root, 'overlay-app-'))
+    const base = await mkdtemp(join(root, 'overlay-base-'))
+    await mkdir(join(app, 'prompts'), { recursive: true })
+    await mkdir(join(base, 'prompts'), { recursive: true })
+    await writeFile(join(app, 'prompts/shared.md'), 'From app.\n')
+    await writeFile(join(base, 'prompts/shared.md'), 'From base.\n')
+    await writeFile(join(base, 'prompts/inherited.md'), 'Only in base.\n')
+
+    await expect(
+      loadMarkdownPrompts([app, base], await discoverDefinitions([app, base])),
+    ).resolves.toEqual([
+      {
+        name: 'inherited',
+        title: 'Inherited',
+        file: 'prompts/inherited.md',
+        text: 'Only in base.',
+      },
+      {
+        name: 'shared',
+        title: 'Shared',
+        file: 'prompts/shared.md',
+        text: 'From app.',
+      },
+    ])
+  })
+
   it.each([
     ['invalid YAML', { 'x.md': '---\nname: [\n---\nBody' }, 'its frontmatter is not valid YAML'],
+    [
+      'unclosed frontmatter',
+      { 'x.md': '---\nname: x\nBody' },
+      'its frontmatter is missing a closing `---` line',
+    ],
     [
       'an unknown key',
       { 'x.md': '---\narguments: []\n---\nBody' },
       '`arguments` is not a prompt field',
     ],
     ['a non-string value', { 'x.md': '---\ntitle: 3\n---\nBody' }, '`title` must be a string'],
+    ['a blank name', { 'x.md': '---\nname: "   "\n---\nBody' }, '`name` must not be empty'],
+    [
+      'an empty description',
+      { 'x.md': '---\ndescription: ""\n---\nBody' },
+      '`description` must not be empty',
+    ],
     ['an empty body', { 'x.md': '---\ntitle: X\n---\n\n  \n' }, 'its body is empty'],
     [
       'a name another Markdown prompt has',

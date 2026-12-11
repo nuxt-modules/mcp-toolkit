@@ -13,6 +13,21 @@ export default defineMcpPrompt({
 
 There is no empty schema or schema-library import. The handler may receive the current MCP event as its first argument when it needs verified request context.
 
+## Create a static prompt in Markdown
+
+When a prompt has no arguments and no server logic, write it as `server/mcp/prompts/<name>.md` instead of a TypeScript file:
+
+```md [server/mcp/prompts/design-system.md]
+---
+name: design_system
+description: Style UI with the design system
+---
+
+Read https://example.com/design.md before you build any UI.
+```
+
+Optional YAML frontmatter accepts only non-empty string `name`, `title`, and `description` fields. Name and title default to the filename as they do for `.ts` prompts. The body after the frontmatter is read at build time, bundled into the server, and returned verbatim as one `user` message. Invalid frontmatter, an unknown key, an empty body, or a duplicate prompt name fails the build with `mcp.INVALID_PROMPT`. Use a `.ts` prompt for arguments, multiple messages, scopes, or request context.
+
 ## Validate prompt arguments
 
 ```ts [server/mcp/prompts/review-code.ts]

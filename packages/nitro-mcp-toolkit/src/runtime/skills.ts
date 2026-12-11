@@ -124,10 +124,12 @@ function uriOf(parts: readonly string[]): string {
 export async function parseFrontmatter(
   markdown: string,
 ): Promise<{ frontmatter: unknown; body: string }> {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)
-  if (!match) return { frontmatter: undefined, body: markdown }
+  const source = markdown.startsWith('\uFEFF') ? markdown.slice(1) : markdown
+  const match = /^---\r?\n(?:([\s\S]*?)\r?\n)??---(?:\r?\n|$)/.exec(source)
+  if (!match) return { frontmatter: undefined, body: source }
+  if (match[1] === undefined) return { frontmatter: null, body: source.slice(match[0].length) }
   const { parse } = await import('yaml')
-  return { frontmatter: parse(match[1]!), body: markdown.slice(match[0].length) }
+  return { frontmatter: parse(match[1]), body: source.slice(match[0].length) }
 }
 
 /**
