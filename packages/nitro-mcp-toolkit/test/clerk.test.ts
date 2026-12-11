@@ -7,7 +7,7 @@ import {
   defineMcpResource,
   defineMcpTool,
 } from '../src/runtime/index.ts'
-import { clerkAnalytics } from '../src/runtime/clerk.ts'
+import { clerkAnalytics, clerkFeedback } from '../src/runtime/clerk.ts'
 import { feedback } from '../src/runtime/feedback.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 import { mcpRequest } from './helpers/request.ts'
@@ -304,6 +304,51 @@ describe('clerkAnalytics()', () => {
       source: { type: 'mcp', name: 'orders' },
       reporter: { type: 'agent', name: 'nitro-mcp-toolkit-test-client' },
     })
+  })
+
+  it('sends the events of requests that end together in one batch', async () => {
+    const { sent, events } = stubClerk()
+    const handler = serve()
+
+    await Promise.all(
+      ['o_1', 'o_2', 'o_3'].map((id) =>
+        handler.fetch(mcpRequest('tools/call', { name: 'lookup', arguments: { id } })),
+      ),
+    )
+
+    await vi.waitFor(() => expect(events()).toHaveLength(3))
+    expect(sent).toHaveLength(1)
+  })
+
+  it('sends feedback to Clerk on its own with clerkFeedback(), and once beside clerkAnalytics()', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const report = {
+      kind: 'broken',
+      summary: 'lookup returns stale orders.',
+      task: 'Check an order',
+    }
+    const feedbackPosts = (sent: Sent[]) =>
+      sent.filter((entry) => entry.url.endsWith('/v1/feedback'))
+
+    const alone = stubClerk()
+    const send = clerkFeedback({ secretKey: SECRET })
+    await using onlyFeedback = await createMcpTestClient(
+      createMcpHandler({ name: 'orders', tools, feedback: feedback({ send }) }),
+    )
+    await onlyFeedback.callTool({ name: 'send-feedback', arguments: report })
+    expect(feedbackPosts(alone.sent)).toHaveLength(1)
+    expect(alone.events()).toEqual([])
+    expect(feedbackPosts(alone.sent)[0]!.body).toMatchObject({
+      kind: 'broken',
+      task: 'Check an order',
+    })
+
+    const both = stubClerk()
+    await using client = await createMcpTestClient(serve({ feedback: feedback({ send }) }))
+    await client.callTool({ name: 'send-feedback', arguments: report })
+    await vi.waitFor(() => expect(feedbackPosts(both.sent)).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(feedbackPosts(both.sent)).toHaveLength(1)
   })
 
   it('warns once when Clerk skips events', async () => {

@@ -97,7 +97,10 @@ describe('public exports', () => {
   })
 
   it('exposes Clerk MCP analytics on its own entry', async () => {
-    expect(Object.keys(await import('../src/runtime/clerk.ts')).sort()).toEqual(['clerkAnalytics'])
+    expect(Object.keys(await import('../src/runtime/clerk.ts')).sort()).toEqual([
+      'clerkAnalytics',
+      'clerkFeedback',
+    ])
   })
 
   it('exposes the SDK engine on its own entry', async () => {

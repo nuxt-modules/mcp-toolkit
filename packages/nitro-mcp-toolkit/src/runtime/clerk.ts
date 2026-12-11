@@ -2,6 +2,7 @@ import { configError, isRecord } from './errors.ts'
 import { callerOf } from './caller.ts'
 import { envValue } from './oauth/env.ts'
 import { traceparent } from './tracing.ts'
+import type { McpFeedbackDestination } from './feedback.ts'
 import type { H3Event } from 'h3'
 import type {
   McpAuthDecision,
@@ -14,14 +15,17 @@ import type {
 
 type Fields = Record<string, string | number>
 
-export interface McpClerkAnalyticsOptions {
+export interface McpClerkOptions {
   /**
-   * The secret key of the Clerk instance the events belong to. Defaults to
+   * The secret key of the Clerk instance the data belongs to. Defaults to
    * `CLERK_SECRET_KEY`; pass it explicitly on a runtime that has no `process.env`.
    */
   secretKey?: string
   /** The Clerk Backend API origin. Defaults to `CLERK_API_URL`, then `https://api.clerk.com`. */
   apiUrl?: string
+}
+
+export interface McpClerkAnalyticsOptions extends McpClerkOptions {
   /**
    * Send the Clerk user, OAuth client, access token and organization IDs of
    * a caller the endpoint identified as a Clerk user.
@@ -31,7 +35,7 @@ export interface McpClerkAnalyticsOptions {
   identity?: boolean
   /**
    * Store reports from the [feedback tool](https://mcp-toolkit.nuxt.dev/observability/feedback)
-   * on the Clerk instance, where Clerk's MCP server and webhooks read them.
+   * on the Clerk instance, as `clerkFeedback()` does.
    *
    * @default true
    */
@@ -43,6 +47,9 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 const SDK = { name: 'nitro-mcp-toolkit' }
 const MAX_BATCH = 100
 const TIMEOUT_MS = 10_000
+// Events wait this long for others to share their batch, unless the endpoint goes idle first.
+const FLUSH_DELAY_MS = 1000
+const MAX_QUEUED = 1000
 // Clerk answers 403 or 404 while MCP analytics is off for the instance.
 const PAUSES: Record<number, number> = { 403: 300_000, 404: 300_000, 429: 60_000 }
 const HINTS: Record<number, string> = {
@@ -95,7 +102,7 @@ function randomTraceId(): string {
   ).join('')
 }
 
-function apiOrigin(value: string): URL {
+function apiOrigin(caller: string, value: string): URL {
   let url: URL | undefined
   try {
     url = new URL(value)
@@ -108,7 +115,7 @@ function apiOrigin(value: string): URL {
     return url
   throw configError(
     'mcp.INVALID_CLERK_CONFIG',
-    '`clerkAnalytics` `apiUrl` must use HTTPS, or HTTP on a loopback host.',
+    `\`${caller}\` \`apiUrl\` must use HTTPS, or HTTP on a loopback host.`,
   )
 }
 
@@ -226,45 +233,19 @@ function feedbackBody(report: McpFeedbackReport, identity: Fields) {
   }
 }
 
-interface Pending {
-  server: string
-  traceId: string
-  /** Events waiting for the request to end; `undefined` once they were sent. */
-  events?: Fields[]
-}
+// Reports `clerkAnalytics()` already sent, so a `clerkFeedback()` destination on the same endpoint skips them.
+const sentReports = new WeakSet<McpFeedbackReport>()
 
-/**
- * Send MCP activity to Clerk's MCP analytics, where the Clerk Dashboard shows
- * tool calls by day and by tool, each tool's error rate and latency, and the
- * agents that connect. Reports from the feedback tool are stored on the Clerk
- * instance too.
- *
- * Sends tool calls, resource reads, prompt gets, client connections, list
- * requests and refused requests, with their Clerk user and OAuth client when
- * the endpoint verified a Clerk token. Never sends arguments, results, URIs or
- * error messages. Each request's events go in one batch once it ends, through
- * `event.waitUntil`.
- *
- * @example
- * ```ts
- * import { clerk } from 'nitro-mcp-toolkit/oauth/clerk'
- * import { clerkAnalytics } from 'nitro-mcp-toolkit/clerk'
- *
- * createMcpHandler({ tools, oauth: clerk({ resource: '/mcp', client }), observers: [clerkAnalytics()] })
- * ```
- */
-export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObserver {
+/** A client for the Clerk Backend API that never throws and warns once per failure. */
+function clerkBackend(caller: string, options: McpClerkOptions) {
   const secretKey = options.secretKey ?? envValue(['CLERK_SECRET_KEY'])
   if (!secretKey?.trim().startsWith('sk_'))
     throw configError(
       'mcp.INVALID_CLERK_CONFIG',
-      '`clerkAnalytics` needs `secretKey`, or `CLERK_SECRET_KEY`.',
+      `\`${caller}\` needs \`secretKey\`, or \`CLERK_SECRET_KEY\`.`,
     )
-  const api = apiOrigin(options.apiUrl ?? envValue(['CLERK_API_URL']) ?? DEFAULT_API_URL)
-  const { identity = true, feedback = true } = options
-  const pending = new WeakMap<H3Event, Pending>()
+  const api = apiOrigin(caller, options.apiUrl ?? envValue(['CLERK_API_URL']) ?? DEFAULT_API_URL)
   const warned = new Set<string>()
-  let pausedUntil = 0
 
   function warnOnce(key: string, message: string): void {
     if (warned.has(key)) return
@@ -272,6 +253,7 @@ export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObser
     console.warn(`[nitro-mcp-toolkit] ${message}`)
   }
 
+  /** POST `body` to `path`, and return the response status, or `undefined` when it was not sent. */
   async function post(path: string, body: unknown): Promise<number | undefined> {
     try {
       const response = await fetch(new URL(path, api), {
@@ -303,6 +285,74 @@ export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObser
     }
   }
 
+  async function postFeedback(report: McpFeedbackReport, identity: Fields): Promise<void> {
+    // Clerk has no kind for praise.
+    if (report.kind === 'praise' || sentReports.has(report)) return
+    sentReports.add(report)
+    await post('/v1/feedback', feedbackBody(report, identity))
+  }
+
+  return { post, postFeedback }
+}
+
+/**
+ * Store reports from the [feedback tool](https://mcp-toolkit.nuxt.dev/observability/feedback)
+ * on the Clerk instance, where Clerk's Dashboard, MCP server and webhooks
+ * read them, with the Clerk user and OAuth client the agent worked for.
+ * `clerkAnalytics()` does the same by default; use this destination to send
+ * feedback without analytics.
+ *
+ * @example
+ * ```ts
+ * import { feedback } from 'nitro-mcp-toolkit/feedback'
+ * import { clerkFeedback } from 'nitro-mcp-toolkit/clerk'
+ *
+ * createMcpHandler({ tools, feedback: feedback({ send: clerkFeedback() }) })
+ * ```
+ */
+export function clerkFeedback(options: McpClerkOptions = {}): McpFeedbackDestination {
+  const { postFeedback } = clerkBackend('clerkFeedback', options)
+  return (report, event) => postFeedback(report, identityOf(event))
+}
+
+interface Pending {
+  server: string
+  traceId: string
+  /** Events waiting for the request to end; `undefined` once they were sent. */
+  events?: Fields[]
+}
+
+/**
+ * Send MCP activity to Clerk's MCP analytics, where the Clerk Dashboard shows
+ * tool calls by day and by tool, each tool's error rate and latency, and the
+ * agents that connect. Reports from the feedback tool are stored on the Clerk
+ * instance too.
+ *
+ * Sends tool calls, resource reads, prompt gets, client connections, list
+ * requests and refused requests, with their Clerk user and OAuth client when
+ * the endpoint verified a Clerk token. Never sends arguments, results, URIs or
+ * error messages. Events from requests that end together share one batch, sent once the
+ * endpoint is idle, the batch holds 100 events, or a second passed, and
+ * `event.waitUntil` keeps serverless runtimes alive until it is sent.
+ *
+ * @example
+ * ```ts
+ * import { clerk } from 'nitro-mcp-toolkit/oauth/clerk'
+ * import { clerkAnalytics } from 'nitro-mcp-toolkit/clerk'
+ *
+ * createMcpHandler({ tools, oauth: clerk({ resource: '/mcp', client }), observers: [clerkAnalytics()] })
+ * ```
+ */
+export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObserver {
+  const { post, postFeedback } = clerkBackend('clerkAnalytics', options)
+  const { identity = true, feedback = true } = options
+  const pending = new WeakMap<H3Event, Pending>()
+  let pausedUntil = 0
+  let active = 0
+  let queue: Fields[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let flushed: { promise: Promise<void>; resolve: () => void } | undefined
+
   async function sendEvents(events: Fields[]): Promise<void> {
     for (let index = 0; index < events.length; index += MAX_BATCH) {
       if (Date.now() < pausedUntil) return
@@ -315,8 +365,29 @@ export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObser
     }
   }
 
+  function flush(): void {
+    clearTimeout(timer)
+    timer = undefined
+    const batch = queue
+    const done = flushed
+    queue = []
+    flushed = undefined
+    void sendEvents(batch).finally(() => done?.resolve())
+  }
+
+  // Requests that end together share a batch: it goes when the endpoint is idle, holds 100 events, or waited a second.
   function send(event: H3Event, events: Fields[]): void {
-    if (events.length && Date.now() >= pausedUntil) event.waitUntil(sendEvents(events))
+    if (!events.length || Date.now() < pausedUntil) return
+    queue.push(...events)
+    if (queue.length > MAX_QUEUED) queue.splice(0, queue.length - MAX_QUEUED)
+    if (!flushed) {
+      let resolve!: () => void
+      flushed = { promise: new Promise<void>((done) => (resolve = done)), resolve }
+    }
+    // Serverless and edge runtimes stay alive until the batch holding these events is sent.
+    event.waitUntil(flushed.promise)
+    if (active === 0 || queue.length >= MAX_BATCH) flush()
+    else timer ??= setTimeout(flush, FLUSH_DELAY_MS)
   }
 
   function enqueue(
@@ -347,8 +418,10 @@ export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObser
     request(info) {
       const state: Pending = { server: info.server, traceId: randomTraceId(), events: [] }
       pending.set(info.event, state)
+      active++
       return {
         end() {
+          active--
           const events = state.events ?? []
           state.events = undefined
           send(info.event, events)
@@ -426,9 +499,7 @@ export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObser
       enqueue(event, 'auth_failure', Date.now(), traceId, fields)
     },
     feedback(report, event) {
-      // Clerk has no kind for praise.
-      if (!feedback || report.kind === 'praise') return
-      event.waitUntil(post('/v1/feedback', feedbackBody(report, who(event))))
+      if (feedback) event.waitUntil(postFeedback(report, who(event)))
     },
   }
 }
