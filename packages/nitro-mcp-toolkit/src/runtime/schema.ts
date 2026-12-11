@@ -1,15 +1,99 @@
 import { toStandardJsonSchema } from '@valibot/to-json-schema'
-import { configError } from './errors.ts'
+import { configError, isRecord } from './errors.ts'
 import type { StandardJSONSchemaV1, StandardTypedV1 } from './spec.ts'
 import type { GenericSchema } from 'valibot'
+
+const SCHEMA_VALUES = new Set([
+  'items',
+  'additionalItems',
+  'contains',
+  'additionalProperties',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+  'propertyNames',
+  'not',
+  'if',
+  'then',
+  'else',
+  'contentSchema',
+])
+
+const SCHEMA_ARRAYS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems', 'items'])
+
+const SCHEMA_MAPS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies',
+])
+
+function isTrivialPropertyNames(value: Record<string, unknown>): boolean {
+  const keys = Object.keys(value)
+  return keys.length === 1 && value.type === 'string'
+}
+
+// Drop `$schema` (MCP defaults to Draft 2020-12) and `propertyNames: { type: 'string' }`
+// (JSON object keys are always strings), recursing only into schema-bearing keywords so
+// user property names and literal data (`default`, `examples`, `const`) stay intact.
+function compactJsonSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  let changed = false
+  const out: Record<string, unknown> = {}
+
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === '$schema' && typeof value === 'string') {
+      changed = true
+      continue
+    }
+
+    let next: unknown = value
+
+    if (Array.isArray(value) && SCHEMA_ARRAYS.has(key)) {
+      let arrChanged = false
+      const items = value.map((item) => {
+        if (!isRecord(item)) return item
+        const compacted = compactJsonSchema(item)
+        if (compacted !== item) arrChanged = true
+        return compacted
+      })
+      if (arrChanged) next = items
+    } else if (isRecord(value)) {
+      if (SCHEMA_MAPS.has(key)) {
+        let mapChanged = false
+        const entries: Record<string, unknown> = {}
+        for (const [entryKey, entryValue] of Object.entries(value)) {
+          if (isRecord(entryValue)) {
+            const compacted = compactJsonSchema(entryValue)
+            if (compacted !== entryValue) mapChanged = true
+            entries[entryKey] = compacted
+          } else {
+            entries[entryKey] = entryValue
+          }
+        }
+        if (mapChanged) next = entries
+      } else if (SCHEMA_VALUES.has(key)) {
+        const compacted = compactJsonSchema(value)
+        if (key === 'propertyNames' && isTrivialPropertyNames(compacted)) {
+          changed = true
+          continue
+        }
+        if (compacted !== value) next = compacted
+      }
+    }
+
+    if (next !== value) changed = true
+    out[key] = next
+  }
+
+  return changed ? out : schema
+}
 
 function isValibotSchema(schema: StandardTypedV1): schema is GenericSchema {
   return schema['~standard'].vendor === 'valibot' && 'async' in schema && schema.async === false
 }
 
-export function resolveSchema(schema: StandardTypedV1 | undefined): StandardTypedV1 | undefined {
-  if (!schema || !isValibotSchema(schema)) return schema
-
+function wrapValibot(schema: GenericSchema): StandardJSONSchemaV1 {
   const standard = toStandardJsonSchema(schema)['~standard']
   const convert = (method: 'input' | 'output') => (options: StandardJSONSchemaV1.Options) =>
     standard.jsonSchema[method]({
@@ -20,7 +104,7 @@ export function resolveSchema(schema: StandardTypedV1 | undefined): StandardType
       },
     })
 
-  const converted: StandardJSONSchemaV1 = {
+  return {
     '~standard': {
       ...standard,
       jsonSchema: {
@@ -29,7 +113,26 @@ export function resolveSchema(schema: StandardTypedV1 | undefined): StandardType
       },
     },
   }
-  return converted
+}
+
+export function resolveSchema(schema: StandardTypedV1 | undefined): StandardTypedV1 | undefined {
+  if (!schema) return schema
+  const resolved: StandardTypedV1 = isValibotSchema(schema) ? wrapValibot(schema) : schema
+  const converter = converterOf(resolved)
+  if (!converter) return resolved
+
+  const compacted: StandardJSONSchemaV1 = {
+    '~standard': {
+      ...resolved['~standard'],
+      jsonSchema: {
+        input: (options: StandardJSONSchemaV1.Options) =>
+          compactJsonSchema(converter.input(options)),
+        output: (options: StandardJSONSchemaV1.Options) =>
+          compactJsonSchema(converter.output(options)),
+      },
+    },
+  }
+  return compacted
 }
 
 /** A schema's JSON Schema converter, when its library has one. @internal */
@@ -55,7 +158,7 @@ export function jsonSchema(
       'mcp.INVALID_SCHEMA',
       'This schema needs a Standard JSON Schema library (Zod 4, ArkType, Valibot).',
     )
-  return converter[side]({ target: 'draft-2020-12' })
+  return compactJsonSchema(converter[side]({ target: 'draft-2020-12' }))
 }
 
 type StandardResult = {
