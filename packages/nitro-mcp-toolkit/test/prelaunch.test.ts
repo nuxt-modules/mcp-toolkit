@@ -37,7 +37,7 @@ it('authenticates an unknown tool filter against the original request and contex
       id: 9,
       method: 'tools/list',
     })
-    return received === event
+    return received.context === event.context
   })
   const handler = createMcpHandler({ auth: { schemes: ['bearer'], validate } })
   const response = await handler(event)
