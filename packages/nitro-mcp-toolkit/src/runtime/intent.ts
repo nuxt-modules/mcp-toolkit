@@ -143,7 +143,7 @@ function analyticsSchema(
  * Advertise the optional `context` (with `intent`) and `llm_model` (with
  * `model`) arguments on every tool that can take them. The arguments never
  * reach the handler; observers read them as `intent` and `model`. The
- * feedback tool is skipped.
+ * feedback tool gets only `llm_model`: its summary already says why.
  *
  * @internal
  */
@@ -155,9 +155,8 @@ export function addAnalyticsArguments(
   const skipped: string[] = []
   for (let index = 0; index < tools.length; index++) {
     const tool = tools[index]!
-    if (tool.name === feedbackTool) continue
     const wanted: Argument[] = [
-      ...(options.intent
+      ...(options.intent && tool.name !== feedbackTool
         ? [{ name: INTENT, description: options.intent.description ?? INTENT_DESCRIPTION }]
         : []),
       ...(options.model
