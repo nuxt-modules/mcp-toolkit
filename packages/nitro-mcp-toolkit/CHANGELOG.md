@@ -1,5 +1,13 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.8
+
+### Patch Changes
+
+- [#626](https://github.com/nuxt-modules/mcp-toolkit/pull/626) [`2e5a3cb`](https://github.com/nuxt-modules/mcp-toolkit/commit/2e5a3cbac6c27a69c1fc3acbf30347e9e3d6399c) Thanks [@HugoRCD](https://github.com/HugoRCD)! - With `model` on, the feedback tool now advertises the optional `llm_model` argument too, so feedback reports and PostHog's `$mcp_feedback` carry the agent's self-reported model. It still gets no `context` argument, and a model the client sends in `_meta` still wins.
+
+- [#628](https://github.com/nuxt-modules/mcp-toolkit/pull/628) [`8ca3b51`](https://github.com/nuxt-modules/mcp-toolkit/commit/8ca3b512f2244bf7c6339fabe8e3ad4d3c2f018d) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Serve MCP requests on Nuxt 4.7 with Nitro 3 behind a web entry, such as the Vercel preset. Nuxt gives every event an `event.node` there, whose response is a stand-in without `once`, so every POST failed with a 500; MCP endpoints and `accounts()` routes now serve those events from `event.req`. The request body also stays readable when a `nuxt/server` middleware ran first, instead of every call answering with a JSON-RPC parse error.
+
 ## 1.0.0-beta.7
 
 ### Minor Changes
