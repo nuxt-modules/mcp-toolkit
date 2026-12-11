@@ -115,16 +115,19 @@ function uriOf(parts: readonly string[]): string {
 }
 
 /**
- * The YAML frontmatter of a `SKILL.md`, as JSON. Parsed with YAML 1.2's core
- * schema, so a value such as `2026-01-01` stays the string it is in the file.
+ * The YAML frontmatter of a `SKILL.md` or Markdown prompt, as JSON, and the text
+ * after it. Parsed with YAML 1.2's core schema, so a value such as `2026-01-01`
+ * stays the string it is in the file.
  *
  * @internal Shared with the build.
  */
-export async function parseSkillFrontmatter(markdown: string): Promise<unknown> {
+export async function parseFrontmatter(
+  markdown: string,
+): Promise<{ frontmatter: unknown; body: string }> {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)
-  if (!match) return undefined
+  if (!match) return { frontmatter: undefined, body: markdown }
   const { parse } = await import('yaml')
-  return parse(match[1]!)
+  return { frontmatter: parse(match[1]!), body: markdown.slice(match[0].length) }
 }
 
 /**
@@ -159,7 +162,7 @@ async function prepare(skill: McpSkill): Promise<PreparedSkill> {
   const frontmatter =
     SKILL_FRONTMATTER in skill
       ? (skill[SKILL_FRONTMATTER] as Frontmatter)
-      : await parseSkillFrontmatter(markdown)
+      : (await parseFrontmatter(markdown)).frontmatter
   const problem = frontmatterProblem(frontmatter, skill.path)
   if (problem) throw invalidSkill(skill.path, problem)
 

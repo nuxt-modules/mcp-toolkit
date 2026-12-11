@@ -34,6 +34,7 @@ import {
   renderServerCard,
   renderVercelTracing,
 } from './template.ts'
+import { loadMarkdownPrompts } from './prompts.ts'
 import { loadSkills } from './skills.ts'
 import { watchDefinitions } from './watch.ts'
 import type { McpModuleOptions } from './options.ts'
@@ -238,11 +239,14 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       const extraSkills = skills.map((folder) => resolve(nitro.options.rootDir, folder))
       const skillsFolders = skillFolders(definitionsDir, extraSkills)
 
-      nitro.options.virtual[registryId] = async () =>
-        renderRegistry(
-          await discoverDefinitions(definitionsDir, include),
+      nitro.options.virtual[registryId] = async () => {
+        const definitions = await discoverDefinitions(definitionsDir, include)
+        return renderRegistry(
+          definitions,
           await loadSkills(skillsFolders),
+          await loadMarkdownPrompts(definitionsDir, definitions),
         )
+      }
       // Async like the registry: an extensions file written after setup is picked
       // up by the rebuild the watcher triggers, rather than needing a restart.
       nitro.options.virtual[handlerId] = async () => {

@@ -4,6 +4,7 @@ import {
   DEFINITION_DIRS,
   discoverDefinitions,
   discoverExtensions,
+  discoverMarkdownPrompts,
   discoverServerConfig,
   discoverSkills,
 } from './discover.ts'
@@ -69,8 +70,9 @@ export function reportDefinitions(
   let reported: string | undefined
 
   nitro.hooks.hook('compiled', async () => {
-    const [definitions, plugins, config, skills, misnamed] = await Promise.all([
+    const [modules, prompts, plugins, config, skills, misnamed] = await Promise.all([
       discoverDefinitions(dir, include),
+      discoverMarkdownPrompts(dir),
       discoverExtensions(dir),
       discoverServerConfig(dir),
       discoverSkills(skillsFolders),
@@ -78,6 +80,7 @@ export function reportDefinitions(
         dir.map(async (root) => (await nearMisses(root)).map((found) => ({ ...found, root }))),
       ).then((layers) => layers.flat()),
     ])
+    const definitions = [...modules, ...prompts]
     const current = [
       ...definitions.map((definition) => definition.file),
       ...plugins.map((path) => basename(path)),

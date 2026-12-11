@@ -79,6 +79,30 @@ async function discoverDirectory(dir: string): Promise<DiscoveredDefinition[]> {
   return perDir.flat()
 }
 
+/**
+ * Every Markdown prompt under `<dir>/prompts/`, subdirectories included. The
+ * first root holding a file wins, as it does for module definitions.
+ */
+export async function discoverMarkdownPrompts(
+  dir: string | readonly string[],
+): Promise<DiscoveredDefinition[]> {
+  const prompts = new Map<string, DiscoveredDefinition>()
+  for (const root of typeof dir === 'string' ? [dir] : dir) {
+    const base = join(root, 'prompts')
+    const paths = await glob('**/*.md', {
+      cwd: base,
+      absolute: true,
+      onlyFiles: true,
+      expandDirectories: false,
+    })
+    for (const path of paths) {
+      const prompt = describe('prompts', base, path)
+      if (!prompts.has(prompt.file)) prompts.set(prompt.file, prompt)
+    }
+  }
+  return [...prompts.values()].sort((a, b) => a.file.localeCompare(b.file))
+}
+
 /** A skill under `<dir>/skills/`: the directory of a `SKILL.md`, and every file it owns. */
 export interface DiscoveredSkill {
   /** Path under `skills/`, such as `acme/billing/refunds`. */

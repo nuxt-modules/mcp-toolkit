@@ -157,6 +157,8 @@ export const mcpConfigErrorCatalog = {
     'Fix each definition the message lists: give every tool, resource and prompt a name, keep names and resource URIs unique per endpoint, and pass complete Standard Schemas, such as `z.object({ ... })` rather than a raw Zod shape.',
   'mcp.INVALID_SKILL':
     'Start each `SKILL.md` with YAML frontmatter whose `name` matches its directory and whose `description` says when to use it, and keep a skill within 512 files and 16 MiB.',
+  'mcp.INVALID_PROMPT':
+    'Give each Markdown prompt a non-empty body, frontmatter with only string `name`, `title` and `description` fields, and a name no other prompt on the endpoint uses.',
   'mcp.NO_MCP_REQUEST':
     'Call definitions through the handler `createMcpHandler` returns, or through `createMcpTestClient` in tests.',
   'mcp.INVALID_ENGINE': "Set `engine` to `'h3-mcp'` (the default) or `'sdk'`.",
