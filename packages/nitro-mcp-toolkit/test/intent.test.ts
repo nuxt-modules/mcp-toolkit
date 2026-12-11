@@ -276,4 +276,50 @@ describe('scrub', () => {
       'The password reset page is broken; log in with the password reset link',
     )
   })
+
+  it('masks complete structured values before single-token credential rules', () => {
+    expect(scrub('The token is 4111 1111 1111 1111')).toBe('The token is [REDACTED]')
+    expect(scrub('The token is "4111 1111 1111 1111"')).toBe('The token is "[REDACTED]"')
+    expect(scrub('The token for billing is 4111 1111 1111 1111')).toBe(
+      'The token for billing is [REDACTED]',
+    )
+    expect(scrub('The token was 3782 822463 10005')).toBe('The token was [REDACTED]')
+    expect(scrub('token=4111 1111 1111 1111, {"token": "4111 1111 1111 1111"}')).toBe(
+      'token=[REDACTED], {"token": "[REDACTED]"}',
+    )
+    expect(scrub('Pay with token 4111 1111 1111 1111')).toBe('Pay with token [REDACTED]')
+    expect(scrub('Authorization: Bearer 4111 1111 1111 1111')).toBe('Authorization: [REDACTED]')
+    expect(scrub('https://example.com/?token=4111 1111 1111 1111')).toBe(
+      'https://example.com/?token=[REDACTED]',
+    )
+    expect(scrub('The passcode is (555) 123-4567 and backup passcode is 555 123 4567')).toBe(
+      'The passcode is [REDACTED] and backup passcode is [REDACTED]',
+    )
+    expect(scrub('passcode: (555) 123-4567; verify with passcode (555) 123-4567')).toBe(
+      'passcode: [REDACTED]; verify with passcode [REDACTED]',
+    )
+    expect(scrub('Bearer 4111 1111 1111 1111, Bearer 555 123 4567')).toBe(
+      'Bearer [REDACTED], Bearer [REDACTED]',
+    )
+    expect(
+      scrub('Bearer abc.10.0.0.1.secret, Bearer 4111111111111111.secret, [Bearer abc.def]'),
+    ).toBe('Bearer [REDACTED], Bearer [REDACTED], [Bearer [REDACTED]]')
+    expect(scrub('https://token:hunter2@api.example.com/v1')).toBe(
+      'https://[REDACTED]@api.example.com/v1',
+    )
+    expect(scrub('The secret is https://ada:hunter2@api.example.com/v1?token=abc&sig=xyz')).toBe(
+      'The secret is [REDACTED]&sig=[REDACTED]',
+    )
+    expect(
+      scrub(
+        'The password for 10.0.0.12 is hunter2 and the token for 4111 1111 1111 1111 is s3cr3t',
+      ),
+    ).toBe(
+      'The password for [REDACTED_IP] is [REDACTED] and the token for [REDACTED_CARD] is [REDACTED]',
+    )
+    expect(scrub('The password for ada@example.com is hunter2')).toBe(
+      'The password for [REDACTED_EMAIL] is [REDACTED]',
+    )
+    expect(scrub('The cookie is ?sig="abc123"')).toBe('The cookie is [REDACTED]')
+  })
 })
