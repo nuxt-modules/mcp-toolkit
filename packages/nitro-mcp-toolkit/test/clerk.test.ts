@@ -306,6 +306,25 @@ describe('clerkAnalytics()', () => {
     })
   })
 
+  it('warns once when Clerk skips events', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<() => Promise<Response>>(
+        async () => new Response(JSON.stringify({ accepted: 0, skipped: 1 }), { status: 202 }),
+      ),
+    )
+    const handler = serve()
+
+    for (let call = 0; call < 2; call++)
+      await handler.fetch(mcpRequest('tools/call', { name: 'lookup', arguments: { id: 'o_1' } }))
+
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]![0])).toMatch(/skipped 1 MCP events/)
+  })
+
   it('pauses after Clerk refuses events, and warns once', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { fetch } = stubClerk(403)

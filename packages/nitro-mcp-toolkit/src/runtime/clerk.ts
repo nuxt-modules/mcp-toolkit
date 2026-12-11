@@ -281,7 +281,14 @@ export function clerkAnalytics(options: McpClerkAnalyticsOptions = {}): McpObser
         redirect: 'error',
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
-      await response.body?.cancel()
+      const answer: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
+      if (!response.ok) await response.body?.cancel()
+      // Clerk skips events whose fields or timestamps it does not accept.
+      if (isRecord(answer) && typeof answer.skipped === 'number' && answer.skipped > 0)
+        warnOnce(
+          `${path}:skipped`,
+          `Clerk skipped ${answer.skipped} MCP events. Check the server clock, and update nitro-mcp-toolkit.`,
+        )
       if (!response.ok)
         warnOnce(
           `${path}:${response.status}`,
