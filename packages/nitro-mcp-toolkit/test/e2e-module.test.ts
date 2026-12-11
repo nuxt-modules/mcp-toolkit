@@ -221,6 +221,29 @@ describe('a built Nitro app using the module', () => {
     })
   })
 
+  it('serves a Markdown prompt beside a module prompt, with its body verbatim', async () => {
+    const { prompts } = await client.listPrompts()
+    expect(prompts.map(({ name, title, description }) => ({ name, title, description }))).toEqual([
+      { name: 'review', title: 'Review', description: undefined },
+      {
+        name: 'design_system',
+        title: 'Design System',
+        description: 'Apply the design system to a screen.',
+      },
+    ])
+    expect(await client.getPrompt({ name: 'design_system' })).toMatchObject({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: 'Use the tokens in `app/assets/tokens.css`.\n\n- Spacing: multiples of 4px\n- Colors: only from the palette',
+          },
+        },
+      ],
+    })
+  })
+
   it('serves the skills folder, verified by the official skills client', async () => {
     const skills = new SkillsClient(client)
     const { skills: entries } = await skills.list()

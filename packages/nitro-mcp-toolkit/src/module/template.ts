@@ -1,7 +1,9 @@
 import { configError } from '../runtime/errors.ts'
 import { DEFINITION_DIRS } from './discover.ts'
+import { renderMarkdownPrompt } from './prompts.ts'
 import { renderSkills } from './skills.ts'
 import type { DefinitionDir, DiscoveredDefinition } from './discover.ts'
+import type { LoadedPrompt } from './prompts.ts'
 import type { LoadedSkill } from './skills.ts'
 import type {
   McpModuleEvlogOptions,
@@ -36,10 +38,17 @@ function entry(definition: DiscoveredDefinition, index: number): string {
   return `  fromFile(_${index}, ${JSON.stringify(source)}),`
 }
 
-function list(dir: DefinitionDir, definitions: DiscoveredDefinition[]): string {
-  const entries = definitions
-    .map((definition, index) => (definition.dir === dir ? entry(definition, index) : undefined))
-    .filter((line) => line !== undefined)
+function list(
+  dir: DefinitionDir,
+  definitions: DiscoveredDefinition[],
+  prompts: readonly LoadedPrompt[],
+): string {
+  const entries = [
+    ...definitions
+      .map((definition, index) => (definition.dir === dir ? entry(definition, index) : undefined))
+      .filter((line) => line !== undefined),
+    ...(dir === 'prompts' ? prompts.map(renderMarkdownPrompt) : []),
+  ]
 
   return entries.length === 0
     ? `export const ${dir} = []`
@@ -53,17 +62,20 @@ function list(dir: DefinitionDir, definitions: DiscoveredDefinition[]): string {
 export function renderRegistry(
   definitions: DiscoveredDefinition[],
   skills: readonly LoadedSkill[],
+  prompts: readonly LoadedPrompt[],
 ): string {
   const blocks = [BANNER]
+  const imports = [
+    ...(prompts.length ? ["import { defineMcpPrompt } from 'nitro-mcp-toolkit'"] : []),
+    ...definitions.map((d, index) => `import _${index} from ${JSON.stringify(d.path)}`),
+  ]
 
-  if (definitions.length > 0) {
-    blocks.push(
-      definitions.map((d, index) => `import _${index} from ${JSON.stringify(d.path)}`).join('\n'),
-      FROM_FILE,
-    )
-  }
+  if (imports.length > 0) blocks.push(imports.join('\n'), FROM_FILE)
 
-  blocks.push(...DEFINITION_DIRS.map((dir) => list(dir, definitions)), renderSkills(skills))
+  blocks.push(
+    ...DEFINITION_DIRS.map((dir) => list(dir, definitions, prompts)),
+    renderSkills(skills),
+  )
 
   return `${blocks.join('\n\n')}\n`
 }

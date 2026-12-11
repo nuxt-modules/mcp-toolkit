@@ -11,6 +11,7 @@ import {
   DEFINITION_DIRS,
   discoverDefinitions,
   discoverExtensions,
+  discoverMarkdownPrompts,
   discoverServerConfig,
   discoverSkills,
   isExtensionsFile,
@@ -45,7 +46,7 @@ function watchableRoot(dir: string): string {
  * to a new subdirectory too late to report what was written into it.
  */
 function couldChangeServed(dir: string, path: string, scope: WatchScope): boolean {
-  if (isUnder(skillsOf(dir, scope), path)) return true
+  if (isInlined(dir, path, scope)) return true
   if (scope === 'skills') return false
 
   if (extname(path) && !MODULE_FILE_RE.test(path)) return false
@@ -62,6 +63,14 @@ function skillsOf(dir: string, scope: WatchScope): string {
   return scope === 'skills' ? dir : join(dir, 'skills')
 }
 
+/** Skill files and Markdown prompts are inlined rather than imported, so an edit needs a rebuild too. */
+function isInlined(dir: string, path: string, scope: WatchScope): boolean {
+  return (
+    isUnder(skillsOf(dir, scope), path) ||
+    (scope === 'definitions' && extname(path) === '.md' && isUnder(join(dir, 'prompts'), path))
+  )
+}
+
 /** Whether `path` is `scanned`, inside it, or a directory on the way to it. */
 function isUnder(scanned: string, path: string): boolean {
   return (
@@ -71,32 +80,34 @@ function isUnder(scanned: string, path: string): boolean {
 
 /**
  * What the generated modules would import, as one string to compare against.
- * Skill files are inlined rather than imported, so their edit times count too.
+ * Skill files and Markdown prompts are inlined rather than imported, so their
+ * edit times count too.
  */
 async function served(dir: string, scope: WatchScope): Promise<string> {
   const definitionsOnly = <T>(scan: () => Promise<T[]>) =>
     scope === 'skills' ? Promise.resolve([]) : scan()
-  const [definitions, plugins, config, skills] = await Promise.all([
+  const [definitions, plugins, config, skills, prompts] = await Promise.all([
     definitionsOnly(() => discoverDefinitions(dir)),
     definitionsOnly(() => discoverExtensions(dir)),
     definitionsOnly(() => discoverServerConfig(dir)),
     discoverSkills([skillsOf(dir, scope)]),
+    definitionsOnly(() => discoverMarkdownPrompts(dir)),
   ])
-  const skillFiles = await Promise.all(
-    skills.flatMap((skill) =>
-      skill.files.map(async (file) => {
-        const path = join(skill.dir, file)
-        const stats = await stat(path).catch(() => undefined)
-        return `${path}@${stats?.mtimeMs}:${stats?.size}`
-      }),
-    ),
+  const inlinedFiles = await Promise.all(
+    [
+      ...skills.flatMap((skill) => skill.files.map((file) => join(skill.dir, file))),
+      ...prompts.map((prompt) => prompt.path),
+    ].map(async (path) => {
+      const stats = await stat(path).catch(() => undefined)
+      return `${path}@${stats?.mtimeMs}:${stats?.size}`
+    }),
   )
 
   return [
     ...definitions.map((definition) => definition.file),
     ...plugins.map((path) => basename(path)),
     ...config.map((path) => basename(path)),
-    ...skillFiles,
+    ...inlinedFiles,
   ].join('|')
 }
 
@@ -165,12 +176,12 @@ export function watchDefinitions(
           if (done) break
 
           // `rename` is what an added or removed file reports; `change` is an edit,
-          // which only matters for skill files, since nothing imports them.
+          // which only matters for inlined files, since nothing imports them.
           const changed = value.filename ? resolve(root, value.filename) : undefined
           if (
             inside &&
             changed &&
-            (value.eventType === 'rename' || isUnder(skillsOf(dir, scope), changed)) &&
+            (value.eventType === 'rename' || isInlined(dir, changed, scope)) &&
             couldChangeServed(dir, changed, scope)
           ) {
             await reloadIfChanged()

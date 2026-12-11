@@ -65,7 +65,7 @@ Tool values are normalized automatically. `outputSchema` narrows and validates t
 
 Resources use `uri` or `uriTemplate`, top-level `mimeType`, and a handler returning text or a contents result. Template callbacks receive `(uri, variables, event)`. `list` returns descriptors directly. See [resources](references/resources.md).
 
-Prompts return a string for one user message, or an explicit `messages` result. Use `arguments` with completion callbacks when dynamic suggestions are needed. See [prompts](references/prompts.md).
+Prompts return a string for one user message, or an explicit `messages` result. A static prompt with no arguments can be `server/mcp/prompts/<name>.md` instead: optional frontmatter with only `name`, `title` and `description`, and a body served verbatim as one user message; it is inlined at build time and a broken file fails with `mcp.INVALID_PROMPT`. Use `arguments` with completion callbacks when dynamic suggestions are needed. See [prompts](references/prompts.md).
 
 ## Caching and input examples
 

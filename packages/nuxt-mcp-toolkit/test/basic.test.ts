@@ -33,6 +33,9 @@ describe('ssr', async () => {
     expect(await client.getPrompt({ name: 'string_prompt' })).toMatchObject({
       messages: [{ role: 'user', content: { type: 'text', text: 'You are a helpful assistant that helps with code review.' } }],
     })
+    expect(await client.getPrompt({ name: 'design_system' })).toMatchObject({
+      messages: [{ role: 'user', content: { type: 'text', text: 'Use the shared tokens before building UI.' } }],
+    })
   })
 
   it('auto-imports every core runtime export into server code', async () => {

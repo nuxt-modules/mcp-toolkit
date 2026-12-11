@@ -2,6 +2,7 @@ const EXTENSIONS = ['ts', 'js', 'mts', 'mjs']
 /** The module files the conventions pick up, as a glob and as a test. */
 export const MODULE_GLOB = `{${EXTENSIONS.join(',')}}`
 export const MODULE_FILE_RE = new RegExp(`\\.(?:${EXTENSIONS.join('|')})$`)
+const DEFINITION_FILE_RE = new RegExp(`\\.(?:${[...EXTENSIONS, 'md'].join('|')})$`)
 
 function kebabCase(value: string): string {
   return value
@@ -19,10 +20,10 @@ function titleCase(value: string): string {
 
 /**
  * The name and title a filename implies: `list-documentation.ts` becomes
- * `list-documentation` and `List Documentation`.
+ * `list-documentation` and `List Documentation`, as does `list-documentation.md`.
  */
 export function identityFromFilename(filename: string): { name: string; title: string } {
-  const stem = filename.replace(MODULE_FILE_RE, '')
+  const stem = filename.replace(DEFINITION_FILE_RE, '')
 
   return { name: kebabCase(stem), title: titleCase(stem) }
 }

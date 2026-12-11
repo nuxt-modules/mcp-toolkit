@@ -54,6 +54,7 @@ export default defineMcpResource({ uri: 'docs://readme', handler: () => 'Nitro 2
 import { defineMcpPrompt } from ${JSON.stringify(toolkit)}
 export default defineMcpPrompt({ handler: () => 'Review this app.' })
 `,
+      'server/mcp/prompts/plan.md': '---\ntitle: Plan a change\n---\nPlan the smallest change.\n',
       'server/mcp/extensions.ts': `
 import { defineMcpExtensions } from ${JSON.stringify(toolkit)}
 export default defineMcpExtensions([{ id: 'fixture/nitro2', settings: () => ({ enabled: true }) }])
@@ -208,6 +209,7 @@ export default defineNitroPlugin(app => {
       expect(textOf(await client.callTool({ name: 'who' }))).toBe('demo-user')
       expect(textOf(await client.readResource({ uri: 'docs://readme' }))).toBe('Nitro 2 resource')
       expect(textOf(await client.getPrompt({ name: 'review' }))).toBe('Review this app.')
+      expect(textOf(await client.getPrompt({ name: 'plan' }))).toBe('Plan the smallest change.')
       expect(client.getServerCapabilities()?.extensions).toEqual(
         era === 'modern' ? { 'fixture/nitro2': { enabled: true } } : undefined,
       )

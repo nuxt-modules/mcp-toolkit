@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'pathe'
 import { configError } from '../runtime/errors.ts'
-import { frontmatterProblem, parseSkillFrontmatter } from '../runtime/skills.ts'
+import { frontmatterProblem, parseFrontmatter } from '../runtime/skills.ts'
 import { discoverSkills } from './discover.ts'
 
 const MAX_FILES = 512
@@ -49,7 +49,7 @@ export async function loadSkills(folders: readonly string[]): Promise<LoadedSkil
       if (markdown === undefined) throw fail('SKILL.md is not UTF-8 text')
       let frontmatter: unknown
       try {
-        frontmatter = await parseSkillFrontmatter(markdown)
+        frontmatter = (await parseFrontmatter(markdown)).frontmatter
       } catch (error) {
         throw fail(`its frontmatter is not valid YAML: ${(error as Error).message}`)
       }

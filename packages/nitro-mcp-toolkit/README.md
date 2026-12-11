@@ -502,6 +502,17 @@ export default defineMcpPrompt({
 })
 ```
 
+A static prompt with no arguments or logic can be a Markdown file under `server/mcp/prompts/<name>.md`. Optional YAML frontmatter accepts only `name`, `title`, and `description`; the body is inlined at build time and returned verbatim as one `user` message:
+
+```md
+---
+name: design_system
+description: Style UI with the design system
+---
+
+Read https://example.com/design.md before you build any UI.
+```
+
 ## The event
 
 Every handler receives the `H3Event` serving the request as its last argument — the only argument when there is no input schema. It is the same event driving the rest of Nitro: headers, cookies, `waitUntil`, `event.context` as populated by your own middleware.
