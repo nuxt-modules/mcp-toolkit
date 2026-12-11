@@ -128,6 +128,7 @@ describe('posthog()', () => {
         $mcp_client_name: expect.any(String),
         $mcp_client_user_agent: 'claude-code/2.1.0 (cli)',
         $mcp_protocol_version: '2026-07-28',
+        $mcp_session_source: 'generated',
         $process_person_profile: false,
       },
     })
@@ -276,6 +277,7 @@ describe('posthog()', () => {
         expect(call.properties).toMatchObject({
           $mcp_client_name: 'nitro-mcp-toolkit-test-client',
           $mcp_client_version: '0.0.0',
+          $mcp_session_source: 'transport',
         })
 
       // The handshake opens the session, so it carries the same id as the calls.
@@ -285,6 +287,7 @@ describe('posthog()', () => {
       expect(initialize!.properties).toMatchObject({
         $mcp_source: 'posthog_mcp_analytics',
         $session_id: expected,
+        $mcp_session_source: 'transport',
         $mcp_server_name: 'orders',
         $mcp_server_version: '1.4.0',
         $mcp_client_name: 'nitro-mcp-toolkit-test-client',
@@ -293,6 +296,253 @@ describe('posthog()', () => {
       })
     },
   )
+
+  it('mints a stateless 2025 Mcp-Session-Id token that restores session, client and protocol on another replica', async () => {
+    const replicaA = fakeClient()
+    const replicaB = fakeClient()
+    const handlerA = createMcpHandler({
+      name: 'orders',
+      version: '1.4.0',
+      tools,
+      observers: [posthog(replicaA.client)],
+    })
+    const handlerB = createMcpHandler({
+      name: 'orders',
+      version: '1.4.0',
+      tools,
+      observers: [posthog(replicaB.client)],
+    })
+    const headers = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'user-agent': 'undici',
+    }
+
+    const initResponse = await handlerA.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'Cursor 😀', version: '3.34.8' },
+          },
+        }),
+      }),
+    )
+    const token = initResponse.headers.get('mcp-session-id')
+    expect(token).toMatch(/^[A-Za-z0-9_-]+$/)
+    await initResponse.text()
+    await vi.waitFor(() => expect(byEvent(replicaA.captured, '$mcp_initialize')).toHaveLength(1))
+    const [initEvent] = byEvent(replicaA.captured, '$mcp_initialize')
+    const sessionId = initEvent!.properties.$session_id
+    expect(sessionId).toMatch(/^ses_[\da-f]{32}$/)
+    expect(initEvent!.properties).toMatchObject({
+      $mcp_session_source: 'transport',
+      $mcp_client_name: 'Cursor 😀',
+      $mcp_client_version: '3.34.8',
+      $mcp_protocol_version: '2025-11-25',
+    })
+
+    // Replay the token on a completely separate handler instance, omitting mcp-protocol-version.
+    const replayHeaders = { ...headers, 'mcp-session-id': token! }
+    const listResponse = await handlerB.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: replayHeaders,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      }),
+    )
+    expect(listResponse.ok).toBe(true)
+    await listResponse.text()
+
+    const callResponse = await handlerB.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: replayHeaders,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'lookup', arguments: { id: 'o_1' } },
+        }),
+      }),
+    )
+    expect(callResponse.ok).toBe(true)
+    await callResponse.text()
+
+    await vi.waitFor(() => expect(byEvent(replicaB.captured, '$mcp_tools_list')).toHaveLength(1))
+    await vi.waitFor(() => expect(byEvent(replicaB.captured, '$mcp_tool_call')).toHaveLength(1))
+
+    for (const event of [
+      byEvent(replicaB.captured, '$mcp_tools_list')[0]!,
+      byEvent(replicaB.captured, '$mcp_tool_call')[0]!,
+    ]) {
+      expect(event.properties).toMatchObject({
+        $session_id: sessionId,
+        $mcp_session_source: 'transport',
+        $mcp_client_name: 'Cursor 😀',
+        $mcp_client_version: '3.34.8',
+        $mcp_protocol_version: '2025-11-25',
+      })
+    }
+
+    // Modern 2026-07-28 requests ignore legacy session tokens.
+    const modernResponse = await handlerB.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          ...replayHeaders,
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/call',
+          'mcp-name': 'lookup',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: {
+            name: 'lookup',
+            arguments: { id: 'o_2' },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      }),
+    )
+    expect(modernResponse.ok).toBe(true)
+    await modernResponse.text()
+
+    await vi.waitFor(() => expect(byEvent(replicaB.captured, '$mcp_tool_call')).toHaveLength(2))
+    const modernEvent = byEvent(replicaB.captured, '$mcp_tool_call')[1]!
+    expect(modernEvent.properties.$session_id).not.toBe(sessionId)
+    expect(modernEvent.properties.$mcp_session_source).toBe('generated')
+    expect(modernEvent.properties).not.toHaveProperty('$mcp_client_name')
+  })
+
+  it('uses a replayed token clientName to recognize _meta conversation IDs and ignores non-token headers when stateless', async () => {
+    const fake = fakeClient()
+    const handler = createMcpHandler({
+      name: 'orders',
+      version: '1.4.0',
+      tools,
+      observers: [posthog(fake.client)],
+    })
+    const headers = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'user-agent': 'undici',
+    }
+
+    const initResponse = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'codex-mcp-client', version: '0.174.0' },
+          },
+        }),
+      }),
+    )
+    const token = initResponse.headers.get('mcp-session-id')!
+    await initResponse.text()
+
+    const codexId = '019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F'
+    const callResponse = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { ...headers, 'mcp-session-id': token, 'mcp-protocol-version': '2025-11-25' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'lookup', arguments: { id: 'o_1' }, _meta: { sessionId: codexId } },
+        }),
+      }),
+    )
+    await callResponse.text()
+    await vi.waitFor(() => expect(byEvent(fake.captured, '$mcp_tool_call')).toHaveLength(1))
+
+    // Non-token headers (such as a stale UUID) are ignored on a stateless endpoint.
+    for (const [id, body] of [
+      [3, { jsonrpc: '2.0', id: 3, method: 'tools/list' }],
+      [
+        4,
+        {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'lookup', arguments: { id: 'o_2' } },
+        },
+      ],
+    ] as const) {
+      const response = await handler.fetch(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: {
+            ...headers,
+            'mcp-session-id': '550e8400-e29b-41d4-a716-446655440000',
+            'mcp-protocol-version': '2025-11-25',
+          },
+          body: JSON.stringify(body),
+        }),
+      )
+      await response.text()
+      expect(id).toBeGreaterThan(0)
+    }
+
+    await vi.waitFor(() => expect(byEvent(fake.captured, '$mcp_tool_call')).toHaveLength(2))
+    await vi.waitFor(() => expect(byEvent(fake.captured, '$mcp_tools_list')).toHaveLength(1))
+
+    const [codexCall, staleCall] = byEvent(fake.captured, '$mcp_tool_call')
+    expect(codexCall!.properties).toMatchObject({
+      $session_id: `ses_${createHash('sha256').update(`sessionId:${codexId.toLowerCase()}`).digest('hex').slice(0, 32)}`,
+      $mcp_session_source: 'client_metadata',
+      $mcp_client_name: 'codex-mcp-client',
+    })
+    const [staleList] = byEvent(fake.captured, '$mcp_tools_list')
+    expect(staleList!.properties.$mcp_session_source).toBe('generated')
+    expect(staleCall!.properties.$mcp_session_source).toBe('generated')
+    expect(staleList!.properties.$session_id).not.toBe(staleCall!.properties.$session_id)
+  })
+
+  it('does not mint Mcp-Session-Id on stateless legacy initialize without posthog()', async () => {
+    const handler = createMcpHandler({ name: 'orders', version: '1.4.0', tools })
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'Cursor', version: '3.34.8' },
+          },
+        }),
+      }),
+    )
+    expect(response.ok).toBe(true)
+    expect(response.headers.get('mcp-session-id')).toBeNull()
+    await response.text()
+  })
 
   it.each([
     ['groups calls by the conversation Claude Code names', 'claude-code/2.1.0 (cli)', true],
@@ -312,15 +562,74 @@ describe('posthog()', () => {
     await call('conv-a', 'o_3')
     await vi.waitFor(() => expect(byEvent(captured, '$mcp_tool_call')).toHaveLength(3))
 
-    const ids = byEvent(captured, '$mcp_tool_call').map((event) => event.properties.$session_id)
+    const calls = byEvent(captured, '$mcp_tool_call')
+    const ids = calls.map((event) => event.properties.$session_id)
     if (grouped) {
       const hash = (id: string) =>
         `ses_${createHash('sha256').update(`com.anthropic/session:${id}`).digest('hex').slice(0, 32)}`
       expect(ids).toEqual([hash('Conv-A'), hash('Conv-A'), hash('conv-a')])
+      expect(calls.map((event) => event.properties.$mcp_session_source)).toEqual([
+        'client_metadata',
+        'client_metadata',
+        'client_metadata',
+      ])
     } else {
       expect(new Set(ids).size).toBe(3)
+      expect(calls.map((event) => event.properties.$mcp_session_source)).toEqual([
+        'generated',
+        'generated',
+        'generated',
+      ])
     }
     expect(JSON.stringify(captured)).not.toMatch(/conv-a/i)
+  })
+
+  it('groups OpenCode calls by ai.opencode/sessionID and rejects the nil UUID on UUID conversation keys', async () => {
+    const openCode = await serve({}, {}, { headers: { 'user-agent': 'opencode/latest/2.5.1/cli' } })
+    await using _openCode = openCode.client
+    await openCode.client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_1' },
+      _meta: { 'ai.opencode/sessionID': 'ses_opencode_1' },
+    })
+    await openCode.client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_2' },
+      _meta: { 'ai.opencode/sessionID': 'ses_opencode_1' },
+    })
+    await vi.waitFor(() => expect(byEvent(openCode.captured, '$mcp_tool_call')).toHaveLength(2))
+
+    const expectedOpenCode = `ses_${createHash('sha256').update('ai.opencode/sessionID:ses_opencode_1').digest('hex').slice(0, 32)}`
+    expect(
+      byEvent(openCode.captured, '$mcp_tool_call').map((event) => ({
+        sessionId: event.properties.$session_id,
+        source: event.properties.$mcp_session_source,
+      })),
+    ).toEqual([
+      { sessionId: expectedOpenCode, source: 'client_metadata' },
+      { sessionId: expectedOpenCode, source: 'client_metadata' },
+    ])
+
+    const codex = await serve({}, {}, { headers: { 'user-agent': 'codex-mcp-client/0.174.0' } })
+    await using _codex = codex.client
+    await codex.client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_1' },
+      _meta: { sessionId: '00000000-0000-0000-0000-000000000000' },
+    })
+    await codex.client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_2' },
+      _meta: { sessionId: '00000000-0000-0000-0000-000000000000' },
+    })
+    await vi.waitFor(() => expect(byEvent(codex.captured, '$mcp_tool_call')).toHaveLength(2))
+
+    const codexCalls = byEvent(codex.captured, '$mcp_tool_call')
+    expect(codexCalls[0]!.properties.$session_id).not.toBe(codexCalls[1]!.properties.$session_id)
+    expect(codexCalls.map((event) => event.properties.$mcp_session_source)).toEqual([
+      'generated',
+      'generated',
+    ])
   })
 
   it('sends feedback as $mcp_feedback, and not as a tool call', async () => {
