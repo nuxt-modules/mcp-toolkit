@@ -1,14 +1,15 @@
+const REDACTED_TOKEN = '\\[REDACTED(?:_[A-Z_]+)?\\]'
 const CREDENTIAL_NAME =
   '(?:authorization|set-cookie|cookie|x-api-key|password|passwd|pwd|passphrase|passcode|secret|token|(?:api|access|refresh)[ _-]?(?:key|token)|client[ _-]?secret|private[ _-]?key)'
 const CREDENTIAL_VALUE = '(?:Bearer\\s+)?[^\\s",;&]+'
+const BEARER = new RegExp(`\\bBearer\\s+(?:[\\w\\-.~+/]|${REDACTED_TOKEN})+=*`, 'gi')
 const CREDENTIAL_KEY = new RegExp(
   `\\b(${CREDENTIAL_NAME}"?\\s*[:=]\\s*"?)${CREDENTIAL_VALUE}`,
   'gi',
 )
 // "password for this app is …", "token on staging was …": up to two short qualifiers before the verb.
-const QUALIFIER =
-  '(?:\\s+(?:for|of|on|in|at|to|from)(?:\\s+(?:the|this|that|my|our|your|a|an))?\\s+[\\w.-]+){0,2}'
-// Runs after CREDENTIAL_KEY, so "cookie is token=\"…\"" has its assignment redacted first.
+const QUALIFIER = `(?:\\s+(?:for|of|on|in|at|to|from)(?:\\s+(?:the|this|that|my|our|your|a|an))?\\s+(?:[\\w.-]|${REDACTED_TOKEN})+){0,2}`
+// Runs after CREDENTIAL_KEY and URL params, so "cookie is token=\"…\"" has its assignment redacted first.
 const CREDENTIAL_PROSE = new RegExp(
   `\\b(${CREDENTIAL_NAME}${QUALIFIER}\\s+(?:is|was|are|equals|set to)\\s+"?)${CREDENTIAL_VALUE}`,
   'gi',
@@ -50,10 +51,10 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0
 }
 
-// Credentials before personal data: a URL's `user:password@host` would
-// otherwise read as an email address.
+// Prefixed tokens, URL userinfo and multi-token structured values run before single-token
+// credential rules so leading digits of a grouped card or phone number are never stripped first.
+// URL userinfo runs before email so `user:password@host` does not read as an email address.
 const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)][] = [
-  [/\bBearer\s+[\w\-.~+/]+=*/gi, 'Bearer [REDACTED]'],
   [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bgithub_pat_\w{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bsk-[\w-]{20,}\b/g, '[REDACTED_KEY]'],
@@ -64,10 +65,18 @@ const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)]
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
     '[REDACTED_KEY]',
   ],
-  [CREDENTIAL_KEY, '$1[REDACTED]'],
-  [CREDENTIAL_PROSE, '$1[REDACTED]'],
-  [CREDENTIAL_USED, '$1[REDACTED]'],
   [/(\b[a-z][\w+.-]*:\/\/)[^\s/?#@:]+:[^\s/?#@]+@/gi, '$1[REDACTED]@'],
+  [
+    /\b(?:\d[ -]?){12,18}\d\b/g,
+    (match) => (luhn(match.replace(/\D/g, '')) ? '[REDACTED_CARD]' : match),
+  ],
+  [/(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g, '[REDACTED_PHONE]'],
+  [/\+\d{8,15}\b/g, '[REDACTED_PHONE]'],
+  [/\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
+  [/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]'],
+  [/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, '[REDACTED_IP]'],
+  [BEARER, 'Bearer [REDACTED]'],
+  [CREDENTIAL_KEY, '$1[REDACTED]'],
   [
     /([?&#;])([^\s=&#;?]+)=([^\s&#;]*)/g,
     (match, separator, name) =>
@@ -78,15 +87,8 @@ const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)]
         ? `${separator}${name}=[REDACTED]`
         : match,
   ],
-  [/\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
-  [/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]'],
-  [
-    /\b(?:\d[ -]?){12,18}\d\b/g,
-    (match) => (luhn(match.replace(/\D/g, '')) ? '[REDACTED_CARD]' : match),
-  ],
-  [/(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g, '[REDACTED_PHONE]'],
-  [/\+\d{8,15}\b/g, '[REDACTED_PHONE]'],
-  [/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, '[REDACTED_IP]'],
+  [CREDENTIAL_PROSE, '$1[REDACTED]'],
+  [CREDENTIAL_USED, '$1[REDACTED]'],
 ]
 
 /**
