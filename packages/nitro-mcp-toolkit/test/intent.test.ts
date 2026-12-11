@@ -321,5 +321,12 @@ describe('scrub', () => {
       'The password for [REDACTED_EMAIL] is [REDACTED]',
     )
     expect(scrub('The cookie is ?sig="abc123"')).toBe('The cookie is [REDACTED]')
+    expect(
+      scrub(
+        'Email alice+12345678@example.com, bob+123456789012345@example.com, carol+1-555-123-4567@example.com, dave.4111-1111-1111-1111@example.com, eve.123-45-6789@example.com',
+      ),
+    ).toBe(
+      'Email [REDACTED_EMAIL], [REDACTED_EMAIL], [REDACTED_EMAIL], [REDACTED_EMAIL], [REDACTED_EMAIL]',
+    )
   })
 })

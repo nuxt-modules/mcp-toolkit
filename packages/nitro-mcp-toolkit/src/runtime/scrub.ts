@@ -51,9 +51,9 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0
 }
 
-// Prefixed tokens, URL userinfo and multi-token structured values run before single-token
-// credential rules so leading digits of a grouped card or phone number are never stripped first.
-// URL userinfo runs before email so `user:password@host` does not read as an email address.
+// Prefixed tokens, URL userinfo and structured PII run before single-token credential rules so
+// leading digits of a grouped card or phone number are never stripped first. URL userinfo runs
+// before email, and email runs before numeric matchers so plus-tagged addresses stay whole.
 const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)][] = [
   [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bgithub_pat_\w{20,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
@@ -66,14 +66,14 @@ const SCRUB: [RegExp, string | ((match: string, ...groups: string[]) => string)]
     '[REDACTED_KEY]',
   ],
   [/(\b[a-z][\w+.-]*:\/\/)[^\s/?#@:]+:[^\s/?#@]+@/gi, '$1[REDACTED]@'],
+  [/\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
+  [/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]'],
   [
     /\b(?:\d[ -]?){12,18}\d\b/g,
     (match) => (luhn(match.replace(/\D/g, '')) ? '[REDACTED_CARD]' : match),
   ],
   [/(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g, '[REDACTED_PHONE]'],
   [/\+\d{8,15}\b/g, '[REDACTED_PHONE]'],
-  [/\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
-  [/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_SSN]'],
   [/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, '[REDACTED_IP]'],
   [BEARER, 'Bearer [REDACTED]'],
   [CREDENTIAL_KEY, '$1[REDACTED]'],
