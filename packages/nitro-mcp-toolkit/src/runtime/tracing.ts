@@ -127,6 +127,7 @@ const REQUEST_ERRORS = new Map([
   [-32002, 'not_found'],
   [-32003, 'forbidden'],
   [-32004, 'not_found'],
+  [-32020, 'invalid_request'],
   [-32021, 'invalid_request'],
   // MCP Events (SEP-3415): NotFound and Forbidden.
   [-32023, 'not_found'],
@@ -205,7 +206,7 @@ const CLIENT_HOSTS: [RegExp, string][] = [
 const RUNTIMES: [RegExp, string][] = [
   [/^ai-sdk\b/i, 'ai-sdk'],
   [/^(node|undici|node-fetch|axios)\b/i, 'node'],
-  [/^(python-httpx2?|python-requests|python-urllib|aiohttp)\b/i, 'python'],
+  [/^(python(?:\/|-(?:httpx2?|requests|urllib))|aiohttp)\b/i, 'python'],
   [/^Go-http-client\b/i, 'go'],
   [/^Bun\b/i, 'bun'],
   [/^Deno\b/i, 'deno'],

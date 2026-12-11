@@ -7,6 +7,8 @@ const CANCELLATION_METHODS = new Set(['notifications/cancelled', 'notifications/
 export const ENGINE_MAX_BODY_SIZE = 4 * 1024 * 1024
 /** Legacy sessions an endpoint keeps when `maxSessions` is unset; h3-mcp 0.2.0 has no cap. @internal */
 export const ENGINE_MAX_SESSIONS = 1000
+/** Concurrent `subscriptions/listen` streams an endpoint allows; h3-mcp 0.2.0 defaults to 100. @internal */
+export const ENGINE_MAX_SUBSCRIPTIONS = 1024
 
 /**
  * h3-mcp 0.2.0 keys in-flight requests by legacy session and JSON-RPC id only.

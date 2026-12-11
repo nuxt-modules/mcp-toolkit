@@ -9,7 +9,12 @@ import {
   createMcpHandler as createSdkHandler,
   isLegacyRequest,
 } from '@modelcontextprotocol/server'
-import { engineBatchLimit, peekBody, sessionsEnabled } from '../cancellation.ts'
+import {
+  ENGINE_MAX_SUBSCRIPTIONS,
+  engineBatchLimit,
+  peekBody,
+  sessionsEnabled,
+} from '../cancellation.ts'
 import { sdkSupport } from './sdk-support.ts'
 import { isExtensionResult } from '../extension.ts'
 import { createSdkSessions } from './sdk-sessions.ts'
@@ -29,9 +34,6 @@ import type { McpOAuth, McpOAuthOptions } from '../oauth.ts'
 import type { McpCatalogPrompt, McpCatalogResourceTemplate } from '../definition.ts'
 
 type JsonObject = Record<string, unknown>
-
-// The SDK's own per-handler default.
-const MAX_SUBSCRIPTIONS = 1024
 
 /** Extension methods validate their own params. */
 const anyParams: StandardSchemaV1<Record<string, unknown> | undefined> = {
@@ -216,11 +218,15 @@ export const sdkEngine: McpEngine<never> = {
         },
         {
           capabilities: {
-            ...(catalog.tools.length ? { tools: { listChanged: true } } : {}),
-            ...(catalog.resources.length || templates.length
-              ? { resources: { listChanged: true, subscribe: true } }
+            ...(catalog.tools.length
+              ? { tools: info.notifications ? { listChanged: true } : {} }
               : {}),
-            ...(catalog.prompts.length ? { prompts: { listChanged: true } } : {}),
+            ...(catalog.resources.length || templates.length
+              ? { resources: info.notifications ? { listChanged: true, subscribe: true } : {} }
+              : {}),
+            ...(catalog.prompts.length
+              ? { prompts: info.notifications ? { listChanged: true } : {} }
+              : {}),
             ...(completes ? { completions: {} } : {}),
             ...(info.logging ? { logging: {} } : {}),
             // Advertised where the methods are served: 2026-07-28 only, as on h3-mcp.
@@ -430,8 +436,10 @@ export const sdkEngine: McpEngine<never> = {
           if (!legacy && era === 'legacy') return jsonError(400, 'Unsupported MCP protocol version')
         }
         // The SDK rejects a modern request whose `Mcp-Method` header disagrees with its body.
-        const listen = event.req.headers.get('mcp-method') === 'subscriptions/listen'
-        const admitted = listen && listening < MAX_SUBSCRIPTIONS
+        const listen =
+          Boolean(info.notifications) &&
+          event.req.headers.get('mcp-method') === 'subscriptions/listen'
+        const admitted = listen && listening < ENGINE_MAX_SUBSCRIPTIONS
         if (admitted) listening++
         const release = () => {
           if (admitted) listening--

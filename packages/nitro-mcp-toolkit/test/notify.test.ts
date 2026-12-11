@@ -10,8 +10,9 @@ import type { McpHandler } from '../src/runtime/index.ts'
 import { onSdk } from './helpers/engine.ts'
 import { mcpRequest } from './helpers/request.ts'
 
-function serve() {
+function serve(options?: { notifications?: boolean }) {
   return createMcpHandler({
+    ...options,
     tools: [defineMcpTool({ name: 'ping', handler: () => 'pong' })],
     resources: [defineMcpResource({ name: 'readme', uri: 'docs://readme', handler: () => 'hi' })],
     prompts: [defineMcpPrompt({ name: 'standup', handler: () => 'Summarize yesterday.' })],
@@ -24,9 +25,33 @@ function listen(handler: McpHandler, id: number) {
   )
 }
 
+describe('notifications opt-in', () => {
+  it('omits listChanged and subscribe capabilities by default and closes listen streams immediately', async () => {
+    const handler = serve()
+    const discover = await handler.fetch(mcpRequest('server/discover'))
+    const discovered = (await discover.json()) as {
+      result: {
+        capabilities: {
+          tools?: { listChanged?: boolean }
+          resources?: { listChanged?: boolean; subscribe?: boolean }
+          prompts?: { listChanged?: boolean }
+        }
+      }
+    }
+    expect(discovered.result.capabilities.tools).toEqual({})
+    expect(discovered.result.capabilities.resources).toEqual({})
+    expect(discovered.result.capabilities.prompts).toEqual({})
+
+    const response = await listen(handler, 1)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    expect(await response.text()).toContain('"resultType":"complete"')
+  })
+})
+
 describe('handler.notify', () => {
   it('pushes list-changed events to a client listening for them', async () => {
-    const handler = serve()
+    const handler = serve({ notifications: true })
     await using client = await createMcpTestClient(handler)
 
     const seen: string[] = []
@@ -61,15 +86,15 @@ describe('handler.notify', () => {
   })
 })
 
-describe.skipIf(!onSdk)('subscriptions/listen capacity', () => {
-  it('counts open subscriptions across requests to one endpoint', async () => {
-    const handler = serve()
+describe('subscriptions/listen capacity', () => {
+  it('counts open subscriptions across requests to one endpoint up to 1024', async () => {
+    const handler = serve({ notifications: true })
     const open = await Promise.all(Array.from({ length: 1024 }, (_, id) => listen(handler, id)))
     expect(open.every((response) => response.status === 200)).toBe(true)
 
     const refused = await listen(handler, 1024)
     expect(refused.headers.get('content-type')).toContain('application/json')
-    expect(await refused.text()).toContain('Subscription limit reached')
+    expect(await refused.text()).toMatch(/Subscription limit reached|Too many active subscriptions/)
 
     // Closing one stream frees its place.
     await open[0]!.body!.cancel()
@@ -91,6 +116,7 @@ describe('event.context.mcp.notifier', () => {
       },
     })
     const handler = createMcpHandler({
+      notifications: true,
       tools: [purge],
       resources: [defineMcpResource({ name: 'readme', uri: 'docs://readme', handler: () => 'hi' })],
     })
@@ -115,7 +141,7 @@ describe.skipIf(onSdk)('subscriptions/listen on Vercel', () => {
     const deadline = Date.now() + 5100
     Reflect.set(globalThis, VERCEL, { get: () => ({ deadline }) })
     try {
-      const response = await listen(serve(), 1)
+      const response = await listen(serve({ notifications: true }), 1)
       expect(response.headers.get('content-type')).toContain('text/event-stream')
       const body = await response.text()
       expect(Date.now()).toBeLessThan(deadline)

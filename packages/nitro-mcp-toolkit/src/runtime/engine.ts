@@ -24,6 +24,7 @@ export interface McpEngineSpec {
     websiteUrl?: string
     instructions?: string
     logging?: boolean
+    notifications?: boolean
   }
   era?: McpEra
   session?: boolean | McpSessionOptions

@@ -164,7 +164,7 @@ export default defineNitroPlugin(app => {
       ],
       plugins: [join(root, 'plugin.ts')],
       modules: [
-        mcp(),
+        mcp({ notifications: true }),
         mcp(composedOptions),
         mcp({ route: '/admin/mcp', dir: 'server/mcp-admin' }),
         mcp({

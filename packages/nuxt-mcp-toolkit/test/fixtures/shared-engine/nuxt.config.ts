@@ -7,7 +7,7 @@ export default defineNuxtConfig({
     install: true,
     discovery: true,
     servers: {
-      default: { route: '/mcp' },
+      default: { route: '/mcp', notifications: true },
       admin: { route: '/admin/mcp', dir: 'mcp-admin', discovery: false, install: true },
       runtime: { route: '/runtime/mcp', dir: 'mcp-runtime' },
     },

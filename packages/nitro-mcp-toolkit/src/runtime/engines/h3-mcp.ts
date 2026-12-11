@@ -2,6 +2,7 @@ import { toResponse } from 'h3'
 import { McpJsonRpcError, defineMcpHandler, defineResourceTemplate, mcpMethod } from 'h3-mcp'
 import {
   ENGINE_MAX_SESSIONS,
+  ENGINE_MAX_SUBSCRIPTIONS,
   engineBodyLimit,
   exposesCancellation,
   findCancellation,
@@ -398,6 +399,13 @@ function withSessionLimit(session: McpEngineSpec['session']): McpEngineSpec['ses
 /** Time left before the deadline to close a listen stream and send its spans. */
 const LISTEN_DEADLINE_MARGIN_MS = 5000
 
+const noopNotifier: McpNotifier = {
+  toolsChanged() {},
+  promptsChanged() {},
+  resourcesChanged() {},
+  resourceUpdated() {},
+}
+
 function createNotifier() {
   const listeners = new Set<Subscription>()
   const each = (send: (subscription: Subscription) => Promise<void>) => () => {
@@ -454,7 +462,8 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
       selectTools,
       prepare,
     } = spec
-    const fillServerInfo = serverInfoStamp(server)
+    const { notifications, ...serverInfo } = server
+    const fillServerInfo = serverInfoStamp(serverInfo)
     // Results the toolkit stamped need no rewrite; h3-mcp keeps their `serverInfo`.
     const stamped = new WeakSet<H3Event>()
     const stamp: Stamp = (result, event) => {
@@ -475,7 +484,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
         }
       : plugins
     const shared = {
-      ...server,
+      ...serverInfo,
       ...(auth !== undefined ? { auth } : {}),
       origin,
     }
@@ -484,7 +493,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
     defineMcpHandler(shared)
 
     const engine = toEngine(catalog, stamp)
-    const { notify, onListen } = createNotifier()
+    const notifier = notifications ? createNotifier() : undefined
     let lastSelection: readonly McpCatalogTool[] | undefined
     let lastTools: EngineTool[] = []
     const forEra = (tool: EngineTool, event: H3Event) => engine.perEra.get(tool)?.(event) ?? tool
@@ -508,7 +517,7 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
     // The guard reads the body, and `prepare` needs the caller, so origin and
     // auth must refuse a caller first, and only once: h3-mcp resolves its
     // options before it authenticates, then serves the admitted request without them.
-    const admitted = { ...server, origin: false as const }
+    const admitted = { ...serverInfo, origin: false as const }
     const guard =
       guardCancellation || prepare
         ? {
@@ -543,13 +552,15 @@ export const h3McpEngine: McpEngine<PluginOptions> = {
         resources: engine.resources,
         resourceTemplates: engine.resourceTemplates,
         prompts: engine.prompts,
-        onListen,
+        ...(notifier
+          ? { onListen: notifier.onListen, subscriptions: { max: ENGINE_MAX_SUBSCRIPTIONS } }
+          : {}),
       }),
       installed,
     )
 
     return {
-      notify,
+      notify: notifier?.notify ?? noopNotifier,
       async handle(event) {
         if (guard) {
           const refused = (await guard.admit(event)) ?? (await prepare?.(event))

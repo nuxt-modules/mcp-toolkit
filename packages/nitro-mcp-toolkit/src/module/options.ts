@@ -38,6 +38,13 @@ export interface McpServerOptions {
   session?: boolean | { enabled?: boolean; maxSessions?: number }
   /** Advertise client logging support. */
   logging?: boolean
+  /**
+   * Advertise list-changed and resource-updated notifications, and keep
+   * `subscriptions/listen` streams open for `handler.notify` and
+   * `event.context.mcp.notifier`. Off by default so endpoints that never push
+   * changes do not hold idle streams open.
+   */
+  notifications?: boolean
   /** Request body, batch, and header limits, enforced by the engine. */
   limits?: false | McpLimitsOptions
   /**

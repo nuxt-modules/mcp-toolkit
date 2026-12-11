@@ -184,6 +184,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'era'
     | 'session'
     | 'logging'
+    | 'notifications'
     | 'limits'
     | 'origin'
     | 'auth'
