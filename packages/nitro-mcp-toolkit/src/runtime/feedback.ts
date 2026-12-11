@@ -59,45 +59,38 @@ const properties = {
   kind: {
     type: 'string',
     enum: KINDS,
-    description:
-      'missing: no tool does what you needed, even if you worked around it; broken: a tool failed or returned wrong data; confusing: a tool description, input schema, output or error message misled you; idea: a suggestion; praise: something worked notably well.',
+    description: 'Report category',
   },
   summary: {
     type: 'string',
     minLength: 1,
     maxLength: 300,
-    description:
-      "One self-contained sentence naming the tool and the problem, or the capability you needed, e.g. 'No tool to cancel several orders in one call.'",
+    description: 'One-sentence summary',
   },
   toolName: {
     type: 'string',
     maxLength: 100,
-    description:
-      'The existing tool this is about. Omit for missing: the point is that no tool fits.',
+    description: 'Affected tool; omit for missing',
   },
   impact: {
     type: 'string',
     enum: IMPACTS,
-    description:
-      'blocked: you could not finish the task; worked_around: you finished another way; friction: you finished, but it was harder than it should be. Omit for praise.',
+    description: 'Task impact; omit for praise',
   },
   details: {
     type: 'string',
     maxLength: 4000,
-    description:
-      'What you tried, quoting exact tool names, arguments and error text, and the workaround you used, if any.',
+    description: 'Calls, errors, workaround',
   },
   suggestion: {
     type: 'string',
     maxLength: 1000,
-    description:
-      'The single concrete change that would have helped, such as a tool to add or a description to reword.',
+    description: 'Suggested change',
   },
   task: {
     type: 'string',
     maxLength: 300,
-    description:
-      'A short, anonymised paraphrase of what the user asked you to do. No names, customer data or query contents.',
+    description: 'Anonymous user goal',
   },
 } as const
 
@@ -204,7 +197,7 @@ const acknowledgementSchema: StandardSchemaV1<Acknowledgement> &
 }
 
 const DESCRIPTION =
-  'Send feedback about this MCP server to its maintainers. Report a capability you needed that no tool provides, even if you worked around it; a tool that failed, returned wrong data or misled you; or something that worked notably well. Call it once per task, when you finish or get stuck, and never to log progress or to test it. It records the report and does not add or change tools. Leave out secrets, personal data and data returned by tools.'
+  'Report a missing capability, broken or confusing tool, or praise to maintainers. Records a report only; does not change tools. Call once per task when stuck or done, never to test. Omit secrets and personal data.'
 
 const ACKNOWLEDGEMENT =
   "Feedback recorded for this server's maintainers. It does not change the available tools: continue the user's task with them."
