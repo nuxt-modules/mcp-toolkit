@@ -136,4 +136,115 @@ describe('nuxt-agent-discovery', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('contributes AI catalog and Server Card links via agent-discovery:extend for discoverable servers', async () => {
+    const links: Record<string, unknown>[] = []
+    const caller = defineNuxtModule({
+      meta: { name: 'agent-discovery-caller' },
+      setup(_, nuxt) {
+        nuxt.hook('modules:done', async () => {
+          const callHook = nuxt.callHook as (name: string, registry: unknown) => Promise<void>
+          await callHook('agent-discovery:extend', { links, userAgents: [] })
+        })
+      },
+    })
+
+    await load({
+      modules: [
+        [Mcp, {
+          discovery: true,
+          servers: {
+            default: { websiteUrl: 'https://docs.example.com/mcp' },
+            admin: { discovery: false },
+            partner: { route: 'api/v1/mcp/' },
+          },
+        }],
+        caller,
+      ],
+    })
+
+    expect(links).toEqual([
+      {
+        href: '/.well-known/ai-catalog.json',
+        rel: 'index',
+        type: 'application/ai-catalog+json',
+        title: 'AI catalog: MCP servers published by this site',
+      },
+      {
+        href: '/mcp/server-card',
+        rel: 'service-desc',
+        type: 'application/mcp-server-card+json',
+        title: 'MCP server card: MCP endpoint at /mcp',
+        anchor: '/mcp',
+      },
+      {
+        href: '/mcp',
+        rel: 'service',
+        title: 'MCP endpoint (streamable HTTP)',
+        header: false,
+      },
+      {
+        href: 'https://docs.example.com/mcp',
+        rel: 'service-doc',
+        type: 'text/html',
+        anchor: '/mcp',
+        header: false,
+      },
+      {
+        href: '/api/v1/mcp/server-card',
+        rel: 'service-desc',
+        type: 'application/mcp-server-card+json',
+        title: 'MCP server card: MCP endpoint at /api/v1/mcp',
+        anchor: '/api/v1/mcp',
+      },
+      {
+        href: '/api/v1/mcp',
+        rel: 'service',
+        title: 'MCP endpoint (streamable HTTP)',
+        header: false,
+      },
+    ])
+  })
+
+  it('contributes links even when agent-discovery:extend fires before modules:done', async () => {
+    const links: Record<string, unknown>[] = []
+    const earlyCaller = defineNuxtModule({
+      meta: { name: 'early-agent-discovery-caller' },
+      async setup(_, nuxt) {
+        const callHook = nuxt.callHook as (name: string, registry: unknown) => Promise<void>
+        await callHook('agent-discovery:extend', { links, userAgents: [] })
+      },
+    })
+
+    await load({
+      modules: [[Mcp, { discovery: true }], earlyCaller],
+    })
+
+    expect(links.map(link => link.href)).toEqual([
+      '/.well-known/ai-catalog.json',
+      '/mcp/server-card',
+      '/mcp',
+    ])
+  })
+
+  it('omits agent-discovery:extend links when discovery is off or the build is static', async () => {
+    for (const overrides of [
+      { modules: [Mcp] },
+      { modules: [[Mcp, { discovery: true }]], nitro: { static: true } },
+      { modules: [[Mcp, { discovery: true }]], nitro: { preset: 'static' } },
+    ] satisfies NuxtConfig[]) {
+      const links: Record<string, unknown>[] = []
+      const caller = defineNuxtModule({
+        meta: { name: 'agent-discovery-caller' },
+        setup(_, nuxt) {
+          nuxt.hook('modules:done', async () => {
+            const callHook = nuxt.callHook as (name: string, registry: unknown) => Promise<void>
+            await callHook('agent-discovery:extend', { links, userAgents: [] })
+          })
+        },
+      })
+      await load({ ...overrides, modules: [...(overrides.modules ?? []), caller] })
+      expect(links).toEqual([])
+    }
+  })
 })
