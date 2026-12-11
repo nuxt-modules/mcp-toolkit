@@ -219,6 +219,9 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
             mcp: {
               method: { name: operation.method },
               ...(operation.sessionId ? { session: { id: operation.sessionId } } : {}),
+              ...(operation.conversationId
+                ? { conversation: { id: operation.conversationId } }
+                : {}),
               ...(operation.protocolVersion
                 ? { protocol: { version: operation.protocolVersion } }
                 : {}),

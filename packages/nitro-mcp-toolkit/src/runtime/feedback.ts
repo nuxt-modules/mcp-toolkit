@@ -1,6 +1,6 @@
 import { asProtocolError, configError } from './errors.ts'
 import { envValue } from './oauth/env.ts'
-import { modelOf } from './intent.ts'
+import { conversationOf, modelOf } from './intent.ts'
 import { scrub } from './scrub.ts'
 import { operationTraceId } from './tracing.ts'
 import { defineMcpTool } from './tool.ts'
@@ -366,6 +366,7 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
         }
         const trace = operationTraceId(event)
         const model = modelOf(feedback, mcp.meta)
+        const conversation = conversationOf(feedback)
         const report: McpFeedbackReport = {
           ...scrubbed,
           id: crypto.randomUUID(),
@@ -376,6 +377,7 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
             : {}),
           ...(subject ? { subject } : {}),
           ...(mcp.sessionId ? { sessionId: mcp.sessionId } : {}),
+          ...(conversation ? { conversationId: conversation.id } : {}),
           ...(trace ? { traceId: trace } : {}),
           ...(model ? { model } : {}),
           ...(feedback.toolName ? { tool: { exists: server.hasTool(feedback.toolName) } } : {}),

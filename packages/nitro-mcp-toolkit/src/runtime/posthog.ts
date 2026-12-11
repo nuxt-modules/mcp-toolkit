@@ -1,5 +1,6 @@
 import { asProtocolError, isRecord } from './errors.ts'
 import { sha256 } from './encoding.ts'
+import { clientConversation } from './intent.ts'
 import { scrub } from './scrub.ts'
 import { callerOf } from './caller.ts'
 import type { H3Event } from 'h3'
@@ -19,6 +20,7 @@ type ClientInfo = { name: string; version?: string }
 type Source = {
   client?: ClientInfo
   sessionId?: string
+  conversationId?: string
   protocolVersion?: string
   traceId?: string
 }
@@ -321,62 +323,6 @@ async function hashed(sessionId: string): Promise<string> {
   return `ses_${(await sha256(sessionId)).slice(0, 32)}`
 }
 
-const PRINTABLE = /^[\x20-\x7e]{1,128}$/
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const VSCODE = ['visual studio code', 'visual studio code - insiders']
-
-/**
- * The `_meta` key each client names its conversation with, as PostHog's own
- * MCP SDK reads them. A key is trusted only from the client that defines it,
- * recognized by its user agent or client name, both lowercased.
- */
-const CONVERSATION_KEYS: {
-  key: string
-  shape: RegExp
-  is: (agent: string, name: string) => boolean
-}[] = [
-  { key: 'openai/session', shape: PRINTABLE, is: (agent) => agent.startsWith('openai-mcp/') },
-  {
-    key: 'sessionId',
-    shape: UUID,
-    is: (agent, name) => agent.startsWith('codex-mcp-client/') || name === 'codex-mcp-client',
-  },
-  {
-    key: 'vscode.conversationId',
-    shape: UUID,
-    is: (agent, name) =>
-      VSCODE.some((product) => agent.startsWith(`${product}/`) || name === product),
-  },
-  {
-    key: 'com.anthropic/session',
-    shape: PRINTABLE,
-    is: (agent, name) =>
-      agent === 'claude-user' ||
-      agent.startsWith('claude-code/') ||
-      name === 'anthropic/claudeai' ||
-      name === 'claude-code',
-  },
-  {
-    key: 'gen_ai.conversation.id',
-    shape: PRINTABLE,
-    is: (agent, name) =>
-      agent.startsWith('cursor/') || name === 'cursor' || name === 'cursor-vscode',
-  },
-]
-
-/** The conversation the client named in `_meta`, as `key:id`, so stateless calls share a session. */
-function clientConversation(event: H3Event): string | undefined {
-  const mcp = event.context.mcp
-  if (!mcp?.meta) return undefined
-  const agent = event.req.headers.get('user-agent')?.toLowerCase() ?? ''
-  const name = mcp.clientInfo?.name.toLowerCase() ?? ''
-  const row = CONVERSATION_KEYS.find((candidate) => candidate.is(agent, name))
-  if (!row) return undefined
-  const id = mcp.meta[row.key]
-  if (typeof id !== 'string' || !row.shape.test(id)) return undefined
-  return `${row.key}:${row.shape === UUID ? id.toLowerCase() : id}`
-}
-
 /**
  * Send MCP tool calls, failures and agent feedback to PostHog MCP Analytics,
  * through the `posthog-node` client your app already created. Events follow
@@ -414,10 +360,16 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     return work
   }
 
-  async function session(event: H3Event, sessionId: string | undefined): Promise<string> {
-    // The client's conversation outlives a legacy session, and is all a 2026-07-28 call carries.
-    const conversation = clientConversation(event)
-    if (conversation) return hashed(conversation)
+  async function session(
+    event: H3Event,
+    sessionId: string | undefined,
+    conversationId?: string,
+  ): Promise<string> {
+    // The client's conversation outlives a legacy session, and a server-minted
+    // conversation handle bridges stateless 2026-07-28 clients that send neither.
+    const client = clientConversation(event)
+    if (client) return hashed(client)
+    if (conversationId) return hashed(conversationId)
     if (sessionId) return hashed(sessionId)
     let id = sessions.get(event)
     if (!id) {
@@ -427,8 +379,12 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     return id
   }
 
-  async function attribution(event: H3Event, sessionId: string | undefined) {
-    const id = await session(event, sessionId)
+  async function attribution(
+    event: H3Event,
+    sessionId: string | undefined,
+    conversationId?: string,
+  ) {
+    const id = await session(event, sessionId, conversationId)
     const identity = identify ? await identify(event) : callerIdentity(event)
     return {
       sessionId: id,
@@ -473,6 +429,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
       ...clientProperties(source.client, source.sessionId),
       ...present('$mcp_protocol_version', source.protocolVersion),
       $session_id: who.sessionId,
+      ...present('$mcp_conversation_id', source.conversationId),
       ...present('$trace_id', source.traceId),
       ...who.person,
     }
@@ -488,7 +445,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
 
   async function toolCall(operation: McpOperationInfo, end: McpOperationEnd, startedAt: Date) {
     const { event, name } = operation
-    const who = await attribution(event, operation.sessionId)
+    const who = await attribution(event, operation.sessionId, operation.conversationId)
     const failed = end.outcome !== 'success'
     const message = failed ? errorMessage(end) : undefined
     const status = failed ? statusOf(end.error) : undefined
@@ -595,7 +552,7 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
   }
 
   async function feedback(report: McpFeedbackReport, event: H3Event) {
-    const who = await attribution(event, report.sessionId)
+    const who = await attribution(event, report.sessionId, report.conversationId)
     const intent = [report.summary, report.details].filter(Boolean).join('\n\n')
     const source = { ...report, protocolVersion: event.context.mcp?.protocolVersion }
     capture(who, {

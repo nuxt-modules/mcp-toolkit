@@ -204,6 +204,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'feedback'
     | 'intent'
     | 'model'
+    | 'conversationId'
   >()
 })
 

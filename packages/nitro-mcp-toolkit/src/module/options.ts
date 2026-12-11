@@ -83,6 +83,16 @@ export interface McpServerOptions {
    */
   model?: boolean | { description?: string }
   /**
+   * Group stateless tool calls into one conversation through an optional
+   * `conversation_id` argument observers read as `conversationId`.
+   *
+   * @example
+   * ```ts
+   * mcp({ conversationId: true })
+   * ```
+   */
+  conversationId?: boolean | { description?: string }
+  /**
    * With `oauth`, serve requests without a token: they may list everything
    * and call the definitions marked `public`.
    *

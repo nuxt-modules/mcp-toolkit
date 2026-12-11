@@ -39,7 +39,7 @@ import { createEventsBinding, withSketchCapability } from './events.ts'
 import type { McpEventsOptions } from './events.ts'
 import { feedback as createFeedback } from './feedback.ts'
 import { addAnalyticsArguments } from './intent.ts'
-import type { McpIntentOptions, McpModelOptions } from './intent.ts'
+import type { McpConversationIdOptions, McpIntentOptions, McpModelOptions } from './intent.ts'
 import type { McpTracingOptions } from './tracing.ts'
 import type { ExtensionPlugin, PluginOptions } from 'h3-mcp'
 import type { Icon } from './spec.ts'
@@ -326,6 +326,20 @@ export interface McpHandlerOptions {
    * ```
    */
   model?: boolean | McpModelOptions
+  /**
+   * Group stateless tool calls into one conversation: every tool advertises an
+   * optional `conversation_id` argument, removed before validation and the
+   * handler, and hands observers `conversationId`. When a stateless request
+   * carries neither a client `_meta` conversation ID nor an echoed handle, the
+   * server mints a UUIDv7 and appends `{"conversation_id":"..."}` to the tool
+   * result so the agent echoes it on later calls. Off by default.
+   *
+   * @example
+   * ```ts
+   * createMcpHandler({ tools, conversationId: true, observers: [posthog(client)] })
+   * ```
+   */
+  conversationId?: boolean | McpConversationIdOptions
 }
 
 /**
@@ -603,6 +617,7 @@ export function serveWithEngine<Plugins>(
     feedback,
     intent,
     model,
+    conversationId,
   } = options
   if (configuredOAuth !== undefined) assertMcpOAuth(configuredOAuth)
   const declaring = [...tools, ...resources, ...prompts]
@@ -800,33 +815,37 @@ export function serveWithEngine<Plugins>(
     }
   }
 
-  if (intent || model)
+  if (feedbackFeature?.hint) addFeedbackHints(feedbackFeature.tool.name, feedbackFeature.hint)
+  if (intent || model || conversationId)
     addAnalyticsArguments(
       catalog.tools,
       {
         ...(intent ? { intent: intent === true ? {} : intent } : {}),
         ...(model ? { model: model === true ? {} : model } : {}),
+        ...(conversationId
+          ? { conversationId: conversationId === true ? {} : conversationId }
+          : {}),
       },
       feedbackFeature?.tool.name,
     )
-  if (feedbackFeature?.hint) addFeedbackHints(feedbackFeature.tool.name, feedbackFeature.hint)
 
-  // Wrapped after observers, so they record the result the tool itself returned.
+  // Wrapped after observers (and before conversation prompt-back), so observers record the
+  // tool's own result and `thrownErrors` still matches it by reference.
   function addFeedbackHints(
     toolName: string | undefined,
     hint: (failure: unknown) => string | undefined,
   ) {
-    const target = catalog.tools.find((tool) => tool.name === toolName)
     for (let index = 0; index < catalog.tools.length; index++) {
       const tool = catalog.tools[index]!
-      if (tool === target) continue
+      if (tool.name === toolName) continue
       const { call } = tool
       catalog.tools[index] = {
         ...tool,
         call: async (args, event) => {
           const result = await call(args, event)
           if (isInputRequired(result) || isExtensionResult(result) || !result.isError) return result
-          if (!target || !visibleTools(event).includes(target)) return result
+          if (!toolName || !visibleTools(event).some((entry) => entry.name === toolName))
+            return result
           const text = hint(thrownErrors.get(result))
           return text ? { ...result, content: [...result.content, { type: 'text', text }] } : result
         },

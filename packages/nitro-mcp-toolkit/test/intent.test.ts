@@ -4,6 +4,7 @@ import { createMcpHandler, defineMcpObserver, defineMcpTool } from '../src/runti
 import { feedback } from '../src/runtime/feedback.ts'
 import { scrub } from '../src/runtime/scrub.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import { onSdk } from './helpers/engine.ts'
 import type { McpHandlerOptions, McpOperationInfo } from '../src/runtime/index.ts'
 
 afterEach(() => vi.restoreAllMocks())
@@ -230,6 +231,223 @@ describe('model', () => {
     expect(reports).toEqual([
       expect.objectContaining({ model: { name: 'gpt-5.3-codex', source: 'client_metadata' } }),
     ])
+  })
+})
+
+const UUIDV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+function promptBackId(result: { content?: { type: string; text?: string }[] }): string | undefined {
+  const blocks = result.content ?? []
+  const last = blocks.at(-1)
+  if (last?.type !== 'text' || !last.text) return undefined
+  try {
+    const parsed = JSON.parse(last.text) as { conversation_id?: unknown }
+    return typeof parsed.conversation_id === 'string' ? parsed.conversation_id : undefined
+  } catch {
+    return undefined
+  }
+}
+
+describe('conversationId', () => {
+  it('mints a UUIDv7 on the first stateless call, echoes it without re-prompting, and rejects invented values', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const operations: McpOperationInfo[] = []
+    const received: unknown[] = []
+    const handler = createMcpHandler({
+      conversationId: true,
+      tools: [
+        defineMcpTool({
+          name: 'lookup',
+          inputSchema: z.strictObject({ id: z.string() }),
+          outputSchema: z.object({ id: z.string() }),
+          handler: (args) => {
+            received.push(args)
+            return { id: args.id }
+          },
+        }),
+        defineMcpTool({
+          name: 'ping',
+          handler: () => {
+            received.push('ping')
+            return 'pong'
+          },
+        }),
+        defineMcpTool({
+          name: 'thread',
+          inputSchema: z.object({ conversation_id: z.string().describe('Own thread id') }),
+          handler: (args) => {
+            received.push(args)
+            return 'ok'
+          },
+        }),
+      ],
+      observers: [
+        defineMcpObserver({
+          name: 'recorder',
+          operation: (info) => ({ end: () => void operations.push({ ...info }) }),
+        }),
+      ],
+    })
+    await using client = await createMcpTestClient(handler, {
+      headers: { 'user-agent': 'Raycast/1.0' },
+    })
+
+    const { tools } = await client.listTools()
+    expect(
+      Object.keys(tools.find((tool) => tool.name === 'lookup')!.inputSchema.properties ?? {}),
+    ).toEqual(['id', 'conversation_id'])
+    expect(tools.find((tool) => tool.name === 'ping')!.inputSchema.properties).toHaveProperty(
+      'conversation_id',
+    )
+    expect(tools.find((tool) => tool.name === 'thread')!.inputSchema.properties).toMatchObject({
+      conversation_id: { description: 'Own thread id' },
+    })
+
+    // First call mints a UUIDv7 and appends it as a JSON text block while leaving structuredContent intact.
+    const first = await client.callTool({ name: 'lookup', arguments: { id: 'o_1' } })
+    const minted = promptBackId(first)
+    expect(minted).toMatch(UUIDV7)
+    expect(first.structuredContent).toEqual({ id: 'o_1' })
+    expect(received[0]).toEqual({ id: 'o_1' })
+    expect(operations[0]?.conversationId).toBe(minted)
+
+    // Uppercased echo normalizes to lowercase and adds no duplicate prompt-back block.
+    const second = await client.callTool({
+      name: 'ping',
+      arguments: { conversation_id: minted!.toUpperCase() },
+    })
+    expect(promptBackId(second)).toBeUndefined()
+    expect(operations[1]?.conversationId).toBe(minted)
+
+    // Invented or UUIDv4 values are ignored and replaced with a fresh UUIDv7.
+    const invented = await client.callTool({
+      name: 'ping',
+      arguments: { conversation_id: '550e8400-e29b-41d4-a716-446655440000' },
+    })
+    const fresh = promptBackId(invented)
+    expect(fresh).toMatch(UUIDV7)
+    expect(fresh).not.toBe(minted)
+    expect(operations[2]?.conversationId).toBe(fresh)
+
+    // Tool declaring its own conversation_id keeps it untouched with no prompt-back.
+    const own = await client.callTool({
+      name: 'thread',
+      arguments: { conversation_id: 'custom-thread' },
+    })
+    expect(promptBackId(own)).toBeUndefined()
+    expect(received[3]).toEqual({ conversation_id: 'custom-thread' })
+    expect(operations[3]).not.toHaveProperty('conversationId')
+  })
+
+  it('mints no handle when the client names its conversation in _meta or carries a legacy session', async () => {
+    const operations: McpOperationInfo[] = []
+    const handler = createMcpHandler({
+      conversationId: true,
+      session: true,
+      tools: [defineMcpTool({ name: 'ping', handler: () => 'pong' })],
+      observers: [
+        defineMcpObserver({
+          name: 'recorder',
+          operation: (info) => ({ end: () => void operations.push({ ...info }) }),
+        }),
+      ],
+    })
+
+    // Recognized client _meta wins over an echoed handle and mints nothing.
+    await using codex = await createMcpTestClient(handler, {
+      headers: { 'user-agent': 'codex-mcp-client/1.0' },
+    })
+    const fromCodex = await codex.callTool({
+      name: 'ping',
+      arguments: { conversation_id: '019fedce-e447-7000-8000-000000000001' },
+      _meta: { sessionId: '12345678-1234-4123-8123-123456789abc' },
+    })
+    expect(promptBackId(fromCodex)).toBeUndefined()
+    expect(operations[0]).not.toHaveProperty('conversationId')
+
+    if (onSdk) return
+    // Legacy session with no echoed handle mints nothing; an echoed handle still spans reconnects.
+    await using legacy = await createMcpTestClient(handler, { era: 'legacy' })
+    const withoutEcho = await legacy.callTool({ name: 'ping', arguments: {} })
+    expect(promptBackId(withoutEcho)).toBeUndefined()
+    expect(operations[1]).not.toHaveProperty('conversationId')
+
+    const echoed = '019fedce-e447-7000-8000-000000000002'
+    const withEcho = await legacy.callTool({ name: 'ping', arguments: { conversation_id: echoed } })
+    expect(promptBackId(withEcho)).toBeUndefined()
+    expect(operations[2]?.conversationId).toBe(echoed)
+  })
+
+  it('delivers the handle on errored calls beside feedback hints, passes it to send-feedback, and drops it when refused', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const operations: McpOperationInfo[] = []
+    const reports: unknown[] = []
+    const handler = createMcpHandler({
+      conversationId: true,
+      feedback: feedback(),
+      auth: {
+        validate: (_token, event) => {
+          event.context.oauth = { sub: 'u_1', scope: 'read' }
+          return true
+        },
+      },
+      tools: [
+        defineMcpTool({
+          name: 'boom',
+          handler: () => {
+            throw new Error('upstream 500')
+          },
+        }),
+        defineMcpTool({
+          name: 'secret',
+          scopes: ['admin'],
+          handler: () => 'classified',
+        }),
+      ],
+      observers: [
+        defineMcpObserver({
+          name: 'recorder',
+          operation: (info) => ({ end: () => void operations.push({ ...info }) }),
+          feedback: (report) => void reports.push(report),
+        }),
+      ],
+    })
+    await using client = await createMcpTestClient(handler, {
+      headers: { authorization: 'Bearer tok', 'user-agent': 'Raycast/1.0' },
+    })
+
+    const { tools } = await client.listTools()
+    expect(
+      tools.find((tool) => tool.name === 'send-feedback')!.inputSchema.properties,
+    ).toHaveProperty('conversation_id')
+
+    // Thrown tool error gets BOTH the feedback hint AND the minted conversation_id.
+    const failed = await client.callTool({ name: 'boom', arguments: {} })
+    expect(failed.isError).toBe(true)
+    const texts = (failed.content ?? []).map((block) => ('text' in block ? block.text : ''))
+    expect(texts.some((text) => text.includes('send-feedback'))).toBe(true)
+    const minted = promptBackId(failed)
+    expect(minted).toMatch(UUIDV7)
+    expect(operations[0]?.conversationId).toBe(minted)
+
+    // send-feedback echoes the handle and records it on the report.
+    const sent = await client.callTool({
+      name: 'send-feedback',
+      arguments: {
+        kind: 'broken',
+        summary: 'boom threw 500',
+        conversation_id: minted!,
+      },
+    })
+    expect(promptBackId(sent)).toBeUndefined()
+    expect(reports).toEqual([expect.objectContaining({ conversationId: minted })])
+
+    // Scope refusal inside observe() never returns a tool result, so the undelivered minted handle is dropped.
+    await expect(client.callTool({ name: 'secret', arguments: {} })).rejects.toThrow(/scope|admin/i)
+    const refused = operations.find((op) => op.name === 'secret')
+    expect(refused).toBeDefined()
+    expect(refused).not.toHaveProperty('conversationId')
   })
 })
 

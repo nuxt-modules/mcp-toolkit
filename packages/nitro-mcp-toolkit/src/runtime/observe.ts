@@ -1,5 +1,5 @@
 import { asProtocolError } from './errors.ts'
-import { intentOf, modelOf } from './intent.ts'
+import { canDeliverConversationId, conversationOf, intentOf, modelOf } from './intent.ts'
 import { isInputRequired, thrownErrors } from './results.ts'
 import { insufficientScope } from './scopes.ts'
 import { operationTraceId } from './tracing.ts'
@@ -100,6 +100,14 @@ export interface McpOperationInfo {
    * comparing tools by model, not for billing or security.
    */
   model?: McpModel
+  /**
+   * The server-minted UUIDv7 conversation handle from the `conversationId`
+   * option, echoed by the agent across stateless tool calls. Absent when a
+   * client already names its conversation in `_meta`, when a legacy protocol
+   * session is active without an echoed handle, or when a minted handle could
+   * not be returned to the agent.
+   */
+  conversationId?: string
   requestId?: string | number
   sessionId?: string
   protocolVersion?: string
@@ -194,6 +202,8 @@ export interface McpFeedbackReport extends McpFeedback {
   /** The verified OAuth `sub` claim. Never sent by the webhook destination. */
   subject?: string
   sessionId?: string
+  /** The server-minted UUIDv7 conversation handle echoed on the feedback call, if any. */
+  conversationId?: string
   /** The trace of the feedback tool's call, as `McpOperationInfo.traceId` reads it. */
   traceId?: string
   /** The model the agent runs as, when the client or the agent reported it. */
@@ -378,7 +388,7 @@ function settledError(error: unknown): Settled {
 
 type Operation = Omit<
   McpOperationInfo,
-  'event' | 'arguments' | 'uri' | 'intent' | 'model' | keyof ContextFields
+  'event' | 'arguments' | 'uri' | 'intent' | 'model' | 'conversationId' | keyof ContextFields
 >
 type ContextFields = Pick<
   McpOperationInfo,
@@ -403,6 +413,7 @@ async function observe<R>(
   const mcp = event.context.mcp
   const intent = operation.kind === 'tool' ? intentOf(details.arguments) : undefined
   const model = operation.kind === 'tool' ? modelOf(details.arguments, mcp?.meta) : undefined
+  const conversation = operation.kind === 'tool' ? conversationOf(details.arguments) : undefined
   const traceId = operationTraceId(event)
   const caller = callerOf(event)
   const info: McpOperationInfo = {
@@ -410,6 +421,7 @@ async function observe<R>(
     ...details,
     ...(intent ? { intent } : {}),
     ...(model ? { model } : {}),
+    ...(conversation ? { conversationId: conversation.id } : {}),
     requestId: mcp?.requestId,
     sessionId: mcp?.sessionId,
     protocolVersion: mcp?.protocolVersion,
@@ -442,6 +454,9 @@ async function observe<R>(
     }
     throw error
   } finally {
+    // A handle minted for this call is dropped if the client never received a result carrying it.
+    if (conversation?.minted && !canDeliverConversationId(settled!.result))
+      delete info.conversationId
     // Sizing serializes the whole result, so only an operation someone observes pays for it.
     if (scopes.some(({ scope }) => scope.end)) {
       if (info.signal?.aborted) settled = { ...settled!, outcome: 'cancelled' }

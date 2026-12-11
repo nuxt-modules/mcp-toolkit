@@ -323,6 +323,69 @@ describe('posthog()', () => {
     expect(JSON.stringify(captured)).not.toMatch(/conv-a/i)
   })
 
+  it('groups stateless calls and feedback by conversation_id, and prefers client _meta when present', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { client, captured } = await serve(
+      { conversationId: true, feedback: feedback() },
+      { payloads: true },
+      { headers: { 'user-agent': 'Raycast/1.0' } },
+    )
+    await using _client = client
+
+    const first = await client.callTool({ name: 'lookup', arguments: { id: 'o_1' } })
+    const last = (first.content ?? []).at(-1)
+    const conversationId = JSON.parse(last && 'text' in last ? last.text : '{}').conversation_id as
+      | string
+      | undefined
+    expect(conversationId).toBeTruthy()
+
+    await client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_2', conversation_id: conversationId! },
+    })
+    await client.callTool({
+      name: 'send-feedback',
+      arguments: {
+        kind: 'missing',
+        summary: 'No batch lookup.',
+        conversation_id: conversationId!,
+      },
+    })
+    await vi.waitFor(() => expect(captured).toHaveLength(3))
+
+    const expectedSession = `ses_${createHash('sha256').update(conversationId!).digest('hex').slice(0, 32)}`
+    for (const event of captured) {
+      expect(event.properties.$session_id).toBe(expectedSession)
+      expect(event.properties.$mcp_conversation_id).toBe(conversationId)
+    }
+    const [call1, call2] = byEvent(captured, '$mcp_tool_call')
+    expect(call2!.properties.$mcp_parameters).toEqual({
+      request: { method: 'tools/call', params: { name: 'lookup', arguments: { id: 'o_2' } } },
+    })
+    expect(JSON.stringify(call1!.properties.$mcp_response)).not.toContain(conversationId!)
+
+    // A recognized client naming its own conversation in _meta wins without setting $mcp_conversation_id.
+    const codex = await serve(
+      { conversationId: true },
+      {},
+      { headers: { 'user-agent': 'codex-mcp-client/1.0' } },
+    )
+    await using _codex = codex.client
+    const metaSession = '12345678-1234-4123-8123-123456789abc'
+    const fromCodex = await codex.client.callTool({
+      name: 'lookup',
+      arguments: { id: 'o_3', conversation_id: conversationId! },
+      _meta: { sessionId: metaSession },
+    })
+    await vi.waitFor(() => expect(byEvent(codex.captured, '$mcp_tool_call')).toHaveLength(1))
+    expect(JSON.stringify(fromCodex.content)).not.toContain('conversation_id')
+    const [codexEvent] = byEvent(codex.captured, '$mcp_tool_call')
+    expect(codexEvent!.properties.$session_id).toBe(
+      `ses_${createHash('sha256').update(`sessionId:${metaSession}`).digest('hex').slice(0, 32)}`,
+    )
+    expect(codexEvent!.properties).not.toHaveProperty('$mcp_conversation_id')
+  })
+
   it('sends feedback as $mcp_feedback, and not as a tool call', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
     const { client, captured } = await serve({ feedback: feedback() })

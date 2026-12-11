@@ -99,14 +99,16 @@ describe('evlog()', () => {
     expect(event).not.toHaveProperty('gen_ai.tool.call.arguments')
   })
 
-  it('records the agent intent and model on the wide event', async () => {
+  it('records the agent intent, model and conversation on the wide event', async () => {
     const { client, operationEvent } = await standalone({
       tools: [lookup],
       intent: true,
       model: true,
+      conversationId: true,
     })
     await using _client = client
 
+    const conversationId = '019fedce-e447-7000-8000-000000000010'
     await client.callTool({
       name: 'lookup',
       arguments: {
@@ -115,12 +117,14 @@ describe('evlog()', () => {
         note: 'n',
         context: 'Checking an account',
         llm_model: 'gpt-5.2',
+        conversation_id: conversationId,
       },
     })
 
     await expect.poll(operationEvent).toBeDefined()
     expect(operationEvent()).toMatchObject({
       mcp: {
+        conversation: { id: conversationId },
         tool: { intent: 'Checking an account' },
         client: { name: 'nitro-mcp-toolkit-test-client', model: 'gpt-5.2' },
       },

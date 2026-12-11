@@ -532,6 +532,7 @@ export function createTracing(
       return {
         ...(active && manager ? { run: <T>(next: () => T) => manager.with(active, next) } : {}),
         end(end) {
+          if (info.conversationId) span.setAttribute('mcp.conversation.id', info.conversationId)
           // A list call may run several template callbacks; keep the worst.
           if (message.settled === undefined || message.settled === 'success')
             message.settled = end.outcome

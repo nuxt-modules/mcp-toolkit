@@ -391,17 +391,30 @@ describe('built-in tracing', () => {
     expect(await spans()).toEqual([])
   })
 
-  it('records the agent intent and model without capturing arguments', async () => {
-    await using client = await serve({ tools: [add], intent: true, model: true })
+  it('records the agent intent, model and conversation without capturing arguments', async () => {
+    await using client = await serve({
+      tools: [add],
+      intent: true,
+      model: true,
+      conversationId: true,
+    })
 
+    const conversationId = '019fedce-e447-7000-8000-000000000011'
     await client.callTool({
       name: 'add',
-      arguments: { a: 1, b: 2, context: 'Adding totals', llm_model: 'claude-opus-4-8' },
+      arguments: {
+        a: 1,
+        b: 2,
+        context: 'Adding totals',
+        llm_model: 'claude-opus-4-8',
+        conversation_id: conversationId,
+      },
     })
 
     const call = await span('tools/call add')
     expect(call.attributes['mcp.tool.intent']).toBe('Adding totals')
     expect(call.attributes['mcp.client.model']).toBe('claude-opus-4-8')
+    expect(call.attributes['mcp.conversation.id']).toBe(conversationId)
     expect(call.attributes).not.toHaveProperty('gen_ai.tool.call.arguments')
   })
 

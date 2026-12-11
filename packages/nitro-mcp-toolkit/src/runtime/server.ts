@@ -27,6 +27,7 @@ export type McpServerConfig = Pick<
   | 'feedback'
   | 'intent'
   | 'model'
+  | 'conversationId'
   | 'eventsOptions'
   | 'skills'
 > & { oauth?: McpOAuthOptions | McpOAuth }
