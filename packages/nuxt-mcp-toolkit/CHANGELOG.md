@@ -1,5 +1,31 @@
 # @nuxtjs/mcp-toolkit
 
+## 1.0.0-beta.7
+
+### Minor Changes
+
+- [#623](https://github.com/nuxt-modules/mcp-toolkit/pull/623) [`60287fa`](https://github.com/nuxt-modules/mcp-toolkit/commit/60287fa399fe71a958ba7f2aa732edfe951899f1) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Automatically contribute `/.well-known/ai-catalog.json`, `<route>/server-card`, `<route>`, and optional `websiteUrl` discovery links to `nuxt-agent-discovery` via its `agent-discovery:extend` hook for servers with `discovery: true` on non-static builds. Also fix `<route>/deeplink` under a non-root `app.baseURL` so server name lookup and generated Cursor/VS Code install URLs work on both Nitro 2 and Nitro 3.
+
+- [#622](https://github.com/nuxt-modules/mcp-toolkit/pull/622) [`5e50739`](https://github.com/nuxt-modules/mcp-toolkit/commit/5e50739cae9a781343b43ffc4b723217eb1381e8) Thanks [@onmax](https://github.com/onmax)! - Define a static prompt as a Markdown file: `server/mcp/prompts/<name>.md`.
+
+  The body after the frontmatter, without its surrounding blank lines, is returned by `prompts/get` as one `user` text message. Optional YAML frontmatter accepts only `name`, `title` and `description`; name and title default to the filename as they do for `.ts` prompts. The file is read at build time and bundled into the server, so it needs no filesystem at runtime, and dev servers pick up new, edited and deleted files. A file with invalid frontmatter, another field, an empty body, or the name of another prompt on the endpoint fails the build with `mcp.INVALID_PROMPT`.
+
+- [#619](https://github.com/nuxt-modules/mcp-toolkit/pull/619) [`8db46e2`](https://github.com/nuxt-modules/mcp-toolkit/commit/8db46e21fd384f4ec39c72c857278132fcae35fe) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Make list-changed and resource-updated notifications opt-in via `notifications: true` (default `false`), raise the default engine's `subscriptions/listen` limit from 100 to 1024 to match the SDK engine, classify modern header-mismatch JSON-RPC errors (`-32020`) as `request_error` (`invalid_request`) instead of `execution_failure`, and recognize `Python/<version> aiohttp/<version>` user agents as `python` in tracing.
+
+  Endpoints that never push catalog or resource updates no longer advertise `listChanged`/`subscribe` or hold idle `subscriptions/listen` streams open. Set `notifications: true` on any server that calls `handler.notify` or `event.context.mcp.notifier`.
+
+### Patch Changes
+
+- [#616](https://github.com/nuxt-modules/mcp-toolkit/pull/616) [`8259647`](https://github.com/nuxt-modules/mcp-toolkit/commit/825964732e36aacd6763cf1001d57b20435aac24) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Scrubbing of agent intent, feedback text and error messages now masks complete structured values (card numbers, phone numbers, URL credentials, emails, SSNs and IPv4 addresses) before single-token key, query-parameter and prose credential rules run. Space-grouped card and phone numbers that follow a credential label are now fully redacted instead of losing only their first group.
+
+- [#625](https://github.com/nuxt-modules/mcp-toolkit/pull/625) [`386bd8d`](https://github.com/nuxt-modules/mcp-toolkit/commit/386bd8ddc4c00fc1df5ccf016ef27d3772f1e1a2) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `posthog()` now issues a stateless base64url `Mcp-Session-Id` token on 2025-revision `initialize` responses when server-side sessions are disabled, restoring `$session_id`, `$mcp_client_name`, `$mcp_client_version`, and `$mcp_protocol_version` on follow-up requests across replicas without server state. It also reads OpenCode's `ai.opencode/sessionID` `_meta` key, ignores nil UUIDs in UUID conversation keys, and records `$mcp_session_source` (`client_metadata`, `transport`, or `generated`) on every event.
+
+- [#621](https://github.com/nuxt-modules/mcp-toolkit/pull/621) [`7c5575e`](https://github.com/nuxt-modules/mcp-toolkit/commit/7c5575e01106f389aff3987eee1ea27b8588599b) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Strip redundant `$schema` dialect URIs and trivial `propertyNames: { type: "string" }` entries from advertised MCP JSON Schemas across both engines while preserving constrained `propertyNames` rules (such as `pattern` or `enum`) and user-defined fields or example values with those names.
+
+- [#620](https://github.com/nuxt-modules/mcp-toolkit/pull/620) [`1d505fe`](https://github.com/nuxt-modules/mcp-toolkit/commit/1d505fe4af406ab359ca70a12fcc95483125d3e7) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Shorten the built-in `send-feedback` tool description (212 characters) and parameter descriptions so servers with `feedback: true` pass `auditMcpHandler({ strict: true })` without warnings and cut `send-feedback`'s `inputSchema` token footprint in half while keeping every field and validation bound intact. Update the `toAiSdkTools` JSDoc example to use `stepCountIs` from `ai`.
+- Updated dependencies [[`5e50739`](https://github.com/nuxt-modules/mcp-toolkit/commit/5e50739cae9a781343b43ffc4b723217eb1381e8), [`8db46e2`](https://github.com/nuxt-modules/mcp-toolkit/commit/8db46e21fd384f4ec39c72c857278132fcae35fe), [`8259647`](https://github.com/nuxt-modules/mcp-toolkit/commit/825964732e36aacd6763cf1001d57b20435aac24), [`386bd8d`](https://github.com/nuxt-modules/mcp-toolkit/commit/386bd8ddc4c00fc1df5ccf016ef27d3772f1e1a2), [`7c5575e`](https://github.com/nuxt-modules/mcp-toolkit/commit/7c5575e01106f389aff3987eee1ea27b8588599b), [`1d505fe`](https://github.com/nuxt-modules/mcp-toolkit/commit/1d505fe4af406ab359ca70a12fcc95483125d3e7)]:
+  - nitro-mcp-toolkit@1.0.0-beta.7
+
 ## 1.0.0-beta.6
 
 ### Patch Changes
