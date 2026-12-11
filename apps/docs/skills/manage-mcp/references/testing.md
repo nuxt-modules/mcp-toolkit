@@ -69,7 +69,7 @@ Model evals answer a different question: does a chosen model understand the adve
 Use `toAiSdkTools(handler, { era?, headers?, url? })` to bridge an in-memory handler directly into Vercel AI SDK's `generateText` and Evalite without starting a dev server or installing `@ai-sdk/mcp`:
 
 ```ts [test/mcp.eval.ts]
-import { generateText, isStepCount } from 'ai'
+import { generateText, stepCountIs } from 'ai'
 import { evalite } from 'evalite'
 import { toolCallAccuracy } from 'evalite/scorers'
 import { toAiSdkTools } from '@nuxtjs/mcp-toolkit/testing'
@@ -89,7 +89,7 @@ evalite('Greeting tool selection', {
       model,
       prompt: input,
       tools,
-      stopWhen: isStepCount(3),
+      stopWhen: stepCountIs(3),
     })
     return result.steps.flatMap(step => step.toolCalls)
   },

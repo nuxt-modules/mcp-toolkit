@@ -78,7 +78,7 @@ function wrapInputSchema(rawSchema: Record<string, unknown> | undefined): JsonOb
  *
  * @example
  * ```ts
- * import { generateText, isStepCount } from 'ai'
+ * import { generateText, stepCountIs } from 'ai'
  * import { toAiSdkTools } from '@nuxtjs/mcp-toolkit/testing'
  *
  * const tools = await toAiSdkTools(handler)
@@ -86,7 +86,7 @@ function wrapInputSchema(rawSchema: Record<string, unknown> | undefined): JsonOb
  *   model,
  *   prompt: 'Greet Ada.',
  *   tools,
- *   stopWhen: isStepCount(3),
+ *   stopWhen: stepCountIs(3),
  * })
  * ```
  */

@@ -10,7 +10,7 @@ import {
 import * as Sentry from '@sentry/core'
 import { ServerRuntimeClient } from '@sentry/core/server'
 import { feedback, sentry } from '../src/runtime/feedback.ts'
-import { createMcpTestClient, textOf } from '../src/testing/index.ts'
+import { auditMcpHandler, createMcpTestClient, textOf } from '../src/testing/index.ts'
 import type { McpFeedbackReport, McpHooks } from '../src/runtime/index.ts'
 import type { McpFeedbackOptions } from '../src/runtime/feedback.ts'
 
@@ -356,4 +356,22 @@ describe('feedback', () => {
     )
     expect(() => feedback(options)).toThrow(/never written into the build/)
   })
+
+  it.each(['modern', 'legacy'] as const)(
+    'passes auditMcpHandler in strict mode with a compact schema on %s',
+    async (era) => {
+      const handler = createMcpHandler({ name: 'orders', feedback: true })
+      const report = await auditMcpHandler(handler, { era, strict: true })
+      expect(report.ok).toBe(true)
+      expect(report.issues).toEqual([])
+
+      await using client = await createMcpTestClient(handler, { era })
+      const { tools: listed } = await client.listTools()
+      const tool = listed.find((entry) => entry.name === 'send-feedback')
+      expect(tool?.description?.length).toBeLessThanOrEqual(220)
+      expect(
+        new TextEncoder().encode(JSON.stringify(tool?.inputSchema)).byteLength,
+      ).toBeLessThanOrEqual(800)
+    },
+  )
 })
