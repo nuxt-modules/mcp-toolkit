@@ -101,7 +101,7 @@ A route name does not grant authorization. Configure authentication independentl
 
 With `mcp: { install: true }`, the module mounts `<route>/deeplink` and `<route>/badge.svg` for every server in `mcp.servers` except those with `discovery: false`; `install` on a server overrides both. 0.x mounted them always, so a migrated app needs `install: true` for its install buttons and badges. A manually composed route does not gain them; build links with `mcpInstallLink` and `mcpInstallBadge` from `@nuxtjs/mcp-toolkit/install`, or publish a client configuration for it.
 
-`mcp: { discovery: true }` publishes every server in `mcp.servers` at `<route>/server-card` and lists it in `/.well-known/ai-catalog.json`; set `discovery: false` on a server whose URL must not be advertised, which also leaves it out of `/llms.txt` (`llms`) and the install routes (`install`) unless the server sets those itself. The card holds the server's identity and URL, never its tools.
+`mcp: { discovery: true }` publishes every server in `mcp.servers` at `<route>/server-card`, lists it in `/.well-known/ai-catalog.json`, and contributes those links automatically to `nuxt-agent-discovery` via `agent-discovery:extend` when installed; set `discovery: false` on a server whose URL must not be advertised, which also leaves it out of `/llms.txt` (`llms`) and the install routes (`install`) unless the server sets those itself. The card holds the server's identity and URL, never its tools.
 
 See [sharing definitions](https://mcp-toolkit.nuxt.dev/1.x/servers/composition), [OAuth metadata](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth), and [connection options](https://mcp-toolkit.nuxt.dev/1.x/getting-started/connection).
 

@@ -5,8 +5,30 @@ import mcp from 'nitro-mcp-toolkit/module/nitro2'
 import mcp3 from 'nitro-mcp-toolkit/module'
 import { resolve as resolvePath } from 'pathe'
 import { setupAutoImports } from './setup/auto-imports'
+import type { Nuxt } from '@nuxt/schema'
 import type { McpModuleOptions } from 'nitro-mcp-toolkit/module/nitro2'
 import { name, version } from '../package.json'
+
+interface AgentDiscoveryLink {
+  href: string
+  rel: string
+  type?: string
+  title?: string
+  anchor?: string
+  header?: boolean
+}
+
+function isAgentDiscoveryRegistry(value: unknown): value is { links: AgentDiscoveryLink[] } {
+  return typeof value === 'object' && value !== null && 'links' in value && Array.isArray(value.links)
+}
+
+function isStaticBuild(nuxt: Nuxt): boolean {
+  return Boolean(
+    nuxt.options.nitro?.static
+    || nuxt.options.nitro?.preset === 'static'
+    || ('_generate' in nuxt.options && nuxt.options._generate),
+  )
+}
 
 const LIST_MCP_DEFINITIONS = /\b(?:import|export)\s*\{[^}]*\blistMcpDefinitions\b[^}]*\}\s*from\s*['"]@nuxtjs\/mcp-toolkit\/server['"]/
 
@@ -81,20 +103,65 @@ export default defineNuxtModule<ModuleOptions>({
       },
     })
 
+    const resolved = [...configured].map(([key, server]) => {
+      const { dir = key === 'default' ? 'mcp' : `mcp-${key}`, llms: _llms, install: _install, ...config } = { ...defaults, ...server }
+      // An explicit `discovery: false` keeps the route out of every advertisement, not only the AI Catalog.
+      const advertise = config.discovery !== false
+      const llms = server.llms ?? (advertise && defaults.llms !== false)
+      const install = server.install ?? (advertise && defaults.install === true)
+      // Nitro normalizes the same way, so links name the route it actually mounts.
+      const trimmed = (server.route ?? (key === 'default' ? baseRoute : `${baseRoute}/${key}`)).trim().replace(/\/+$/, '')
+      const route = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+      return { key, dir, config, llms, install, route }
+    })
+
+    const discoverable = resolved.filter(entry => entry.config.discovery === true)
+    if (discoverable.length > 0) {
+      // Registered in `setup()`, since `@nuxtjs/robots` can fire `agent-discovery:extend` before `modules:done`.
+      const registerHook = nuxt.hook as (name: string, callback: (registry: unknown) => void) => void
+      registerHook('agent-discovery:extend', (registry) => {
+        if (isStaticBuild(nuxt) || !isAgentDiscoveryRegistry(registry)) return
+        registry.links.push({
+          href: '/.well-known/ai-catalog.json',
+          rel: 'index',
+          type: 'application/ai-catalog+json',
+          title: 'AI catalog: MCP servers published by this site',
+        })
+        for (const { route, config } of discoverable) {
+          registry.links.push(
+            {
+              href: `${route}/server-card`,
+              rel: 'service-desc',
+              type: 'application/mcp-server-card+json',
+              title: `MCP server card: MCP endpoint at ${route}`,
+              anchor: route,
+            },
+            {
+              href: route,
+              rel: 'service',
+              title: 'MCP endpoint (streamable HTTP)',
+              header: false,
+            },
+          )
+          if (config.websiteUrl) {
+            registry.links.push({
+              href: config.websiteUrl,
+              rel: 'service-doc',
+              type: 'text/html',
+              anchor: route,
+              header: false,
+            })
+          }
+        }
+      })
+    }
+
     nuxt.hook('modules:done', () => {
-      for (const [key, server] of configured) {
-        const { dir = key === 'default' ? 'mcp' : `mcp-${key}`, llms: _llms, install: _install, ...config } = { ...defaults, ...server }
-        // An explicit `discovery: false` keeps the route out of every advertisement, not only the AI Catalog.
-        const advertise = config.discovery !== false
-        const llms = server.llms ?? (advertise && defaults.llms !== false)
-        const install = server.install ?? (advertise && defaults.install === true)
+      for (const { key, dir, config, llms, install, route } of resolved) {
         if ('oauth' in config) {
           throw new Error(`[@nuxtjs/mcp-toolkit] \`oauth\` is no longer a module option (server \`${key}\`). Move it to that server's \`index.ts\`: \`export default defineMcpServer({ oauth })\`. See https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth`)
         }
         const dirs = typeof dir === 'string' ? [dir] : dir
-        // Nitro normalizes the same way, so links name the route it actually mounts.
-        const trimmed = (server.route ?? (key === 'default' ? baseRoute : `${baseRoute}/${key}`)).trim().replace(/\/+$/, '')
-        const route = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
         const instance = createModule({
           ...config,
           ...(typeof config.auth === 'string' ? { auth: resolvePath(nuxt.options.rootDir, resolveAlias(config.auth, nuxt.options.alias)) } : {}),
