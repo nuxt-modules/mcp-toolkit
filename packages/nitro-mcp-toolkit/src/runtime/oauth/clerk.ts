@@ -46,6 +46,9 @@ export interface ClerkOAuthClient {
       userId?: string | null
       clientId?: string | null
       scopes?: string[] | null
+      /** The access token's ID, sent to Clerk's MCP analytics. */
+      id?: string | null
+      orgId?: string | null
     } | null
   }>
 }
@@ -170,6 +173,8 @@ export function clerk(options: ClerkOAuthOptions | ClerkRuntimeOAuthOptions): Mc
           aud: resource,
           client_id: auth.clientId,
           scope: auth.scopes.join(' '),
+          ...(auth.id ? { jti: auth.id } : {}),
+          ...(auth.orgId ? { org_id: auth.orgId } : {}),
         }
         return true
       },

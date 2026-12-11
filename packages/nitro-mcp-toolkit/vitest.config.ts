@@ -7,6 +7,7 @@ const engineTests = [
   'anonymous',
   'auth',
   'cancellation',
+  'clerk',
   'composition',
   'context',
   'eras',

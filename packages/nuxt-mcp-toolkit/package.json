@@ -54,6 +54,10 @@
       "types": "./dist/runtime/posthog.d.ts",
       "import": "./dist/runtime/posthog.js"
     },
+    "./clerk": {
+      "types": "./dist/runtime/clerk.d.ts",
+      "import": "./dist/runtime/clerk.js"
+    },
     "./servers": {
       "types": "./dist/runtime/servers.d.ts",
       "import": "./dist/runtime/servers.js"
