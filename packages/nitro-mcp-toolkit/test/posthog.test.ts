@@ -339,8 +339,13 @@ describe('posthog()', () => {
     await initResponse.text()
     await vi.waitFor(() => expect(byEvent(replicaA.captured, '$mcp_initialize')).toHaveLength(1))
     const [initEvent] = byEvent(replicaA.captured, '$mcp_initialize')
+    const decoded = JSON.parse(Buffer.from(token!, 'base64url').toString('utf8'))
     const sessionId = initEvent!.properties.$session_id
-    expect(sessionId).toMatch(/^ses_[\da-f]{32}$/)
+    expect(decoded.sid).toMatch(/^ses_[\da-f]{32}$/)
+    expect(sessionId).toBe(
+      `ses_${createHash('sha256').update(`token:${decoded.sid}`).digest('hex').slice(0, 32)}`,
+    )
+    expect(sessionId).not.toBe(decoded.sid)
     expect(initEvent!.properties).toMatchObject({
       $mcp_session_source: 'transport',
       $mcp_client_name: 'Cursor 😀',
@@ -516,6 +521,34 @@ describe('posthog()', () => {
     expect(staleList!.properties.$mcp_session_source).toBe('generated')
     expect(staleCall!.properties.$mcp_session_source).toBe('generated')
     expect(staleList!.properties.$session_id).not.toBe(staleCall!.properties.$session_id)
+
+    // Crafted tokens with arbitrary non-session IDs (such as an app user ID) are rejected.
+    const forgedToken = Buffer.from(JSON.stringify({ sid: 'u_42', cn: 'Cursor' })).toString(
+      'base64url',
+    )
+    const forgedResponse = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'mcp-session-id': forgedToken,
+          'mcp-protocol-version': '2025-11-25',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: { name: 'lookup', arguments: { id: 'o_3' } },
+        }),
+      }),
+    )
+    await forgedResponse.text()
+    await vi.waitFor(() => expect(byEvent(fake.captured, '$mcp_tool_call')).toHaveLength(3))
+    const forgedCall = byEvent(fake.captured, '$mcp_tool_call')[2]!
+    expect(forgedCall.distinctId).toMatch(/^ses_[\da-f]{32}$/)
+    expect(forgedCall.distinctId).not.toBe('u_42')
+    expect(forgedCall.properties.$mcp_session_source).toBe('generated')
+    expect(forgedCall.properties).not.toHaveProperty('$mcp_client_name')
   })
 
   it('does not mint Mcp-Session-Id on stateless legacy initialize without posthog()', async () => {

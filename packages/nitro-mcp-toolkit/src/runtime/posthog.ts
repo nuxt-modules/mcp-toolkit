@@ -335,6 +335,7 @@ async function hashed(sessionId: string): Promise<string> {
 }
 
 const PRINTABLE = /^[\x20-\x7e]{1,128}$/
+const SESSION_ID = /^ses_[0-9a-f]{32}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NIL_UUID = '00000000-0000-0000-0000-000000000000'
 const VSCODE = ['visual studio code', 'visual studio code - insiders']
@@ -362,7 +363,7 @@ function decodeSessionToken(value: string | null | undefined): SessionToken | un
   } catch {
     return undefined
   }
-  if (!isRecord(parsed) || typeof parsed.sid !== 'string' || !PRINTABLE.test(parsed.sid))
+  if (!isRecord(parsed) || typeof parsed.sid !== 'string' || !SESSION_ID.test(parsed.sid))
     return undefined
   const clientName = text(parsed.cn)
   const clientVersion = text(parsed.cv)
@@ -502,7 +503,8 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
     )
     if (conversation)
       return { sessionId: await hashed(conversation), source: 'client_metadata', token }
-    if (token) return { sessionId: token.sessionId, source: 'transport', token }
+    if (token)
+      return { sessionId: await hashed(`token:${token.sessionId}`), source: 'transport', token }
     if (sessionId) return { sessionId: await hashed(sessionId), source: 'transport' }
     let id = sessions.get(event)
     if (!id) {
