@@ -154,6 +154,18 @@ describe('Nuxt with the shared Nitro engine', async () => {
     expect(config).toEqual({ name: 'indexed-nuxt-admin', type: 'http', url: url('/admin/mcp') })
   })
 
+  it('uses https in installation links when x-forwarded-proto is https', async () => {
+    const html = await (await fetch(url('/admin/mcp/deeplink?ide=vscode'), {
+      headers: { 'x-forwarded-proto': 'https' },
+    })).text()
+    const config = JSON.parse(decodeURIComponent(html.match(/href="vscode:mcp\/install\?([^"]+)"/)![1]!))
+    expect(config).toEqual({
+      name: 'indexed-nuxt-admin',
+      type: 'http',
+      url: url('/admin/mcp').replace(/^http:/, 'https:'),
+    })
+  })
+
   it('keeps Unicode server names in installation links', async () => {
     const html = await (await fetch(url(`/mcp/deeplink?name=${encodeURIComponent('Démo ✓')}`))).text()
     expect(html).toContain('cursor://anysphere.cursor-deeplink/mcp/install')

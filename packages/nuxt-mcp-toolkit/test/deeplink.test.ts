@@ -6,6 +6,14 @@ let currentServers: { key: string, route: string, llms: boolean, load: () => Pro
 vi.mock('nuxt/server', () => ({
   defineEventHandler: (handler: unknown) => handler,
   getQuery: (event: { url: URL }) => Object.fromEntries(event.url.searchParams.entries()),
+  getRequestURL: (event: { url: URL, req: { headers: Headers } }, options?: { xForwardedProto?: boolean }) => {
+    const url = new URL(event.url)
+    if (options?.xForwardedProto) {
+      const forwarded = event.req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim()
+      if (forwarded === 'https' || forwarded === 'http') url.protocol = `${forwarded}:`
+    }
+    return url
+  },
   useRuntimeConfig: () => ({ app: { baseURL: currentBaseURL } }),
 }))
 
@@ -19,11 +27,12 @@ const { default: handler } = await import('../src/runtime/server/mcp/deeplink')
 
 interface TestEvent {
   url: URL
+  req: { headers: Headers }
   res: { headers: Headers }
 }
 
-function makeEvent(url: string): TestEvent {
-  return { url: new URL(url), res: { headers: new Headers() } }
+function makeEvent(url: string, headers?: HeadersInit): TestEvent {
+  return { url: new URL(url), req: { headers: new Headers(headers) }, res: { headers: new Headers() } }
 }
 
 function parseVscodeConfig(html: string): { name: string, type: string, url: string } {
@@ -116,5 +125,16 @@ describe('deeplink handler app.baseURL handling', () => {
     expect(response).toBeInstanceOf(Response)
     expect((response as Response).status).toBe(302)
     expect((response as Response).headers.get('location')).toBe('/docs/')
+  })
+
+  it('uses x-forwarded-proto when building the install URL behind a proxy', async () => {
+    const html = await handler(makeEvent('http://example.com/mcp/deeplink?ide=vscode', {
+      'x-forwarded-proto': 'https, http',
+    }) as never)
+    expect(parseVscodeConfig(String(html))).toEqual({
+      name: 'Docs MCP',
+      type: 'http',
+      url: 'https://example.com/mcp',
+    })
   })
 })
