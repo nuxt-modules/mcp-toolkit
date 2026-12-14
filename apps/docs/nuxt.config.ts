@@ -290,5 +290,6 @@ export default defineNuxtConfig({
     name: 'Nuxt MCP Toolkit',
     description: 'Search and read the Nuxt MCP Toolkit documentation.',
     discovery: true,
+    install: true,
   },
 })
