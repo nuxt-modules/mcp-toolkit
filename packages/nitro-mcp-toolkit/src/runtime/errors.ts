@@ -9,6 +9,22 @@ const EVLOG_ERROR = Symbol.for('evlog.error.brand')
 const INTERNAL_ERROR = -32603
 const INVALID_PARAMS = -32602
 
+/**
+ * Provisional JSON-RPC codes for MCP Events, as assigned by SEP-3415
+ * (https://modelcontextprotocol.io/seps/3415-events-extension), a Beta
+ * extension MCP 2026-07-28 has not adopted. They sit in the `-32020` to
+ * `-32099` range that specification reserves for itself, so they may change
+ * when the extension is adopted.
+ *
+ * @internal
+ */
+export const SEP_3415_ERROR_CODES = {
+  NotFound: -32023,
+  Forbidden: -32024,
+  Unsupported: -32026,
+  CallbackEndpointError: -32027,
+} as const
+
 /** Where every error the toolkit raises is documented, one heading per id. */
 const MCP_ERRORS_URL = 'https://mcp-toolkit.nuxt.dev/1.x/reference/errors'
 
@@ -76,6 +92,7 @@ export const mcpErrors = defineErrorCatalog(
   {
     INSUFFICIENT_SCOPE: {
       status: 403,
+      // MCP 2026-07-28 marks -32000 to -32019 as legacy and defines no scope error; kept for clients that match on it.
       meta: { jsonrpc: -32003 },
       message: ({ kind, name, missing }: { kind: string; name: string; missing: string[] }) =>
         `The ${kind} ${JSON.stringify(name)} requires ${missing.join(', ')}.`,

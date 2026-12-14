@@ -1,5 +1,5 @@
 import { peekMessages } from './cancellation.ts'
-import { errorGuidance, isRecord } from './errors.ts'
+import { errorGuidance, isRecord, SEP_3415_ERROR_CODES } from './errors.ts'
 import { estimateTokens, rejection } from './observe.ts'
 import { readMessages } from './stream.ts'
 import { vercelTracer } from './vercel-telemetry.ts'
@@ -129,9 +129,8 @@ const REQUEST_ERRORS = new Map([
   [-32004, 'not_found'],
   [-32020, 'invalid_request'],
   [-32021, 'invalid_request'],
-  // MCP Events (SEP-3415): NotFound and Forbidden.
-  [-32023, 'not_found'],
-  [-32024, 'forbidden'],
+  [SEP_3415_ERROR_CODES.NotFound, 'not_found'],
+  [SEP_3415_ERROR_CODES.Forbidden, 'forbidden'],
   [-32022, 'invalid_request'],
   [-32011, 'not_found'],
   [-32012, 'forbidden'],

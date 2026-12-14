@@ -276,6 +276,7 @@ export function defineMcpObserver(observer: McpObserver): McpObserver {
   return observer
 }
 
+// The legacy-range code `mcp.INSUFFICIENT_SCOPE` keeps for compatibility (see `errors.ts`).
 const INSUFFICIENT_SCOPE = -32003
 
 function report(observer: McpObserver, error: unknown): void {

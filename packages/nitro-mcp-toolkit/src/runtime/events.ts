@@ -1,4 +1,4 @@
-import { configError, isRecord, McpError } from './errors.ts'
+import { configError, isRecord, McpError, SEP_3415_ERROR_CODES } from './errors.ts'
 import { defineMcpExtension } from './extension.ts'
 import { describeIssues, jsonSchema, validate } from './schema.ts'
 import { sha256 } from './encoding.ts'
@@ -34,10 +34,12 @@ import type {
 export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events'
 
 const INVALID_PARAMS = -32602
-const NOT_FOUND = -32023
-const FORBIDDEN = -32024
-const UNSUPPORTED = -32026
-const CALLBACK_ENDPOINT_ERROR = -32027
+const {
+  NotFound: NOT_FOUND,
+  Forbidden: FORBIDDEN,
+  Unsupported: UNSUPPORTED,
+  CallbackEndpointError: CALLBACK_ENDPOINT_ERROR,
+} = SEP_3415_ERROR_CODES
 const DEFAULT_TTL_MS = 86_400_000
 const MAX_TTL_MS = 604_800_000
 const DEFAULT_MAX_EVENTS = 100
