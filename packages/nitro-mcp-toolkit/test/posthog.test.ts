@@ -42,6 +42,12 @@ const tools = [
       throw createError({ status: 403, message: 'Not your order' })
     },
   }),
+  defineMcpTool({
+    name: 'ship',
+    handler: () => {
+      throw createError({ status: 502, message: 'Carrier unreachable' })
+    },
+  }),
 ]
 
 function fakeClient() {
@@ -139,13 +145,14 @@ describe('posthog()', () => {
     expect(JSON.stringify(call)).not.toContain('o_1')
   })
 
-  it('labels each kind of failure, and sends a scrubbed $exception only for a thrown error', async () => {
+  it('labels each kind of failure, and sends a scrubbed $exception only for a thrown server error', async () => {
     const { client, captured, exceptions } = await serve()
     await using _client = client
 
     await client.callTool({ name: 'charge' })
     await client.callTool({ name: 'stock' })
     await client.callTool({ name: 'refund' })
+    await client.callTool({ name: 'ship' })
     await settled()
 
     const calls = byEvent(captured, '$mcp_tool_call').map((call) => call.properties)
@@ -168,11 +175,17 @@ describe('posthog()', () => {
         $mcp_error_type: 'permission',
         $mcp_error_status: 403,
       }),
+      expect.objectContaining({
+        $mcp_tool_name: 'ship',
+        $mcp_is_error: true,
+        $mcp_error_status: 502,
+      }),
     ])
 
+    // The 403 is the caller's mistake: it stays a failed call, not an exception.
     expect(exceptions.map(({ error }) => (error as Error).message)).toEqual([
       'Card declined for [REDACTED_EMAIL]',
-      'Not your order',
+      'Carrier unreachable',
     ])
     expect(exceptions[0]!.options).toMatchObject({
       distinctId: calls[0]!.$session_id,
@@ -723,7 +736,7 @@ describe('posthog()', () => {
     expect(list!.properties).toMatchObject({
       $mcp_source: 'posthog_mcp_analytics',
       $mcp_server_name: 'orders',
-      $mcp_listed_tool_names: ['lookup', 'charge', 'stock', 'refund'],
+      $mcp_listed_tool_names: ['lookup', 'charge', 'stock', 'refund', 'ship'],
       $mcp_client_name: 'nitro-mcp-toolkit-test-client',
       $mcp_protocol_version: '2026-07-28',
       $process_person_profile: false,

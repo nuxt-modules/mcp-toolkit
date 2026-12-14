@@ -72,7 +72,7 @@ export interface McpPostHogOptions {
   identify?: (event: H3Event) => Awaitable<McpPostHogIdentity | undefined>
   /** An immutable build id, such as a Git SHA, sent as `$mcp_server_build`. */
   serverBuild?: string
-  /** Send an `$exception` for each tool that throws. @default true */
+  /** Send an `$exception` for each tool that throws, except with a 4xx status. @default true */
   exceptions?: boolean
   /**
    * Flush the client when each request ends, through `event.waitUntil`. Turn
@@ -614,7 +614,9 @@ export function posthog(client: McpPostHogClient, options: McpPostHogOptions = {
         : properties,
     })
 
-    if (exceptions && end.outcome === 'error' && client.captureException)
+    // A 4xx is the caller's mistake, such as an unknown ID: the call event records it, error tracking doesn't need it.
+    const callerError = status !== undefined && status >= 400 && status < 500
+    if (exceptions && end.outcome === 'error' && !callerError && client.captureException)
       client.captureException(redacted(end.error), {
         distinctId: who.distinctId,
         properties: shared,
