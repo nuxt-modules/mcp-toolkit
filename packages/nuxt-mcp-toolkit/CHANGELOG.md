@@ -1,5 +1,13 @@
 # @nuxtjs/mcp-toolkit
 
+## 1.0.0-beta.10
+
+### Patch Changes
+
+- [#631](https://github.com/nuxt-modules/mcp-toolkit/pull/631) [`e8e9c05`](https://github.com/nuxt-modules/mcp-toolkit/commit/e8e9c05fded77236c731f7d7caa458f0a9e659cd) Thanks [@HugoRCD](https://github.com/HugoRCD)! - `posthog()` no longer sends an `$exception` when a tool throws an error with a 4xx status, such as a `404` for an unknown ID. These are the caller's mistakes, not server failures, and they filled PostHog error tracking. The call is still sent as a failed `$mcp_tool_call` with `$mcp_error_status`.
+- Updated dependencies [[`e8e9c05`](https://github.com/nuxt-modules/mcp-toolkit/commit/e8e9c05fded77236c731f7d7caa458f0a9e659cd)]:
+  - nitro-mcp-toolkit@1.0.0-beta.10
+
 ## 1.0.0-beta.9
 
 ### Minor Changes
