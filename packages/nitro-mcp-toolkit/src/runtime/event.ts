@@ -1,6 +1,6 @@
 import { attachNotify } from './context.ts'
 import { buildDefinition, definitionSchemas } from './definition.ts'
-import { McpError } from './errors.ts'
+import { McpError, SEP_3415_ERROR_CODES } from './errors.ts'
 import { describeIssues, resolveSchema, validate } from './schema.ts'
 import { requireAccount, requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
@@ -18,9 +18,6 @@ import type {
 
 type Schema = StandardTypedV1
 type Awaitable<T> = T | Promise<T>
-
-/** JSON-RPC code SEP-3415 assigns to `Forbidden`. */
-const EVENTS_FORBIDDEN = -32024
 
 const DEFAULT_POLL_INTERVAL_MS = 30_000
 
@@ -156,7 +153,7 @@ export function defineMcpEvent<
         const mcpEvent = attachNotify(event, notify)
         if (authorize && !(await authorize(args, mcpEvent)))
           throw new McpError({
-            code: EVENTS_FORBIDDEN,
+            code: SEP_3415_ERROR_CODES.Forbidden,
             status: 403,
             message: `Not permitted to subscribe to ${JSON.stringify(identity.name)} with these arguments.`,
           })

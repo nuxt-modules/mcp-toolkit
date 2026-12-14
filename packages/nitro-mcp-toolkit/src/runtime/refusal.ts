@@ -87,6 +87,8 @@ export function refusalOptions(error: unknown): McpRefusalOptions | undefined {
 }
 
 // JSON-RPC codes the toolkit already reports for these refusals; others use the generic server error.
+// MCP 2026-07-28 marks -32000 to -32019 as legacy but defines no forbidden or rate-limit code,
+// so these stay for clients and observers that already match on them.
 const JSONRPC_CODES: Record<number, number> = { 403: -32003, 429: -32013 }
 
 /** @internal */
