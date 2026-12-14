@@ -1,4 +1,4 @@
-import { defineEventHandler, getQuery, useRuntimeConfig } from 'nuxt/server'
+import { defineEventHandler, getQuery, getRequestURL, useRuntimeConfig } from 'nuxt/server'
 import { mcpInstallLink } from 'nitro-mcp-toolkit/install'
 import servers from '#nuxt-mcp-toolkit/config.mjs'
 
@@ -28,9 +28,11 @@ export default defineEventHandler(async (event) => {
   }
 
   // Mounted once per server, at `<route>/deeplink`. Nitro 3 keeps `app.baseURL`
-  // on `event.url.pathname` while Nitro 2 strips it, so match both and always
-  // include the base path in the client install URL.
-  const pathname = event.url.pathname.replace(/\/deeplink$/, '')
+  // on the request pathname while Nitro 2 strips it, so match both and always
+  // include the base path in the client install URL. Honor `x-forwarded-proto`
+  // so deployments behind a TLS-terminating proxy emit `https://` links.
+  const requestURL = getRequestURL(event, { xForwardedProto: true })
+  const pathname = requestURL.pathname.replace(/\/deeplink$/, '')
   const stripped = base && (pathname === base || pathname.startsWith(`${base}/`))
     ? (pathname.slice(base.length) || '/')
     : undefined
@@ -38,7 +40,7 @@ export default defineEventHandler(async (event) => {
     ?? servers.find(server => server.route === pathname)
   const route = mounted?.route ?? stripped ?? pathname
   const name = (typeof query.name === 'string' && query.name) || (await mounted?.load())?.name || 'mcp-server'
-  const link = mcpInstallLink({ client, name, url: `${event.url.origin}${base}${route}` })
+  const link = mcpInstallLink({ client, name, url: `${requestURL.origin}${base}${route}` })
   const clientName = CLIENT_NAMES[client]
 
   event.res.headers.set('Content-Type', 'text/html; charset=utf-8')
