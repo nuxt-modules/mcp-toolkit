@@ -151,11 +151,11 @@ export interface McpHandlerOptions {
   icons?: Icon[]
   websiteUrl?: string
   /**
-   * Where a browser opening the endpoint's URL is sent with a `302`, instead of
-   * getting `406 Not Acceptable`: a path on this site or an `http(s)` URL.
-   * Defaults to `websiteUrl` when that is one; `false` turns the redirect off.
-   * MCP clients are never redirected.
+   * Where a browser opening the endpoint's URL is sent with a `302`: a path on
+   * this site or an `http(s)` URL. `false` answers browsers `406 Not Acceptable`
+   * instead. MCP clients are never redirected.
    *
+   * @default '/'
    * @example
    * ```ts
    * createMcpHandler({ tools, browserRedirect: '/docs/mcp' })
@@ -431,14 +431,8 @@ function isRedirectTarget(target: string): boolean {
   return URL.canParse(target) && ['http:', 'https:'].includes(new URL(target).protocol)
 }
 
-function resolveBrowserRedirect(
-  browserRedirect: string | false | undefined,
-  websiteUrl: string | undefined,
-): string | undefined {
+function resolveBrowserRedirect(browserRedirect: string | false = '/'): string | undefined {
   if (browserRedirect === false) return undefined
-  // `websiteUrl` is metadata first, so one that is no redirect target only skips the redirect.
-  if (browserRedirect === undefined)
-    return websiteUrl !== undefined && isRedirectTarget(websiteUrl) ? websiteUrl : undefined
   if (!isRedirectTarget(browserRedirect))
     throw configError(
       'mcp.INVALID_BROWSER_REDIRECT',
@@ -659,7 +653,7 @@ export function serveWithEngine<Plugins>(
     model,
   } = options
   if (configuredOAuth !== undefined) assertMcpOAuth(configuredOAuth)
-  const redirect = resolveBrowserRedirect(browserRedirect, websiteUrl)
+  const redirect = resolveBrowserRedirect(browserRedirect)
   const declaring = [...tools, ...resources, ...prompts]
   const oauth =
     configuredOAuth === undefined
