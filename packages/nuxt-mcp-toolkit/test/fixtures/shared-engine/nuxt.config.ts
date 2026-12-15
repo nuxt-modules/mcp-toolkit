@@ -4,6 +4,7 @@ export default defineNuxtConfig({
   extends: ['./layer'],
   modules: [[Mcp, {
     name: 'shared-engine-fixture',
+    browserRedirect: '/docs/mcp',
     install: true,
     discovery: true,
     servers: {

@@ -25,6 +25,17 @@ export interface McpServerOptions {
   icons?: Icon[]
   /** Where a human can read more about this server. */
   websiteUrl?: string
+  /**
+   * Where a browser opening the endpoint's URL is sent with a `302`, instead of
+   * getting `406 Not Acceptable`: a path on this site or an `http(s)` URL.
+   * Defaults to `websiteUrl` when that is one; `false` turns the redirect off.
+   *
+   * @example
+   * ```ts
+   * mcp({ browserRedirect: '/docs/mcp' })
+   * ```
+   */
+  browserRedirect?: string | false
   /** Guidance the client shows to the model about this server as a whole. */
   instructions?: string
   /**

@@ -6,6 +6,7 @@ import { defineConfig } from 'vitest/config'
 const engineTests = [
   'anonymous',
   'auth',
+  'browser-redirect',
   'cancellation',
   'clerk',
   'composition',

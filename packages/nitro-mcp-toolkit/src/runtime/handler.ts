@@ -150,6 +150,18 @@ export interface McpHandlerOptions {
   description?: string
   icons?: Icon[]
   websiteUrl?: string
+  /**
+   * Where a browser opening the endpoint's URL is sent with a `302`, instead of
+   * getting `406 Not Acceptable`: a path on this site or an `http(s)` URL.
+   * Defaults to `websiteUrl` when that is one; `false` turns the redirect off.
+   * MCP clients are never redirected.
+   *
+   * @example
+   * ```ts
+   * createMcpHandler({ tools, browserRedirect: '/docs/mcp' })
+   * ```
+   */
+  browserRedirect?: string | false
   /** Guidance the client shows to the model about this server as a whole. */
   instructions?: string
   /** Advertise client logging support. */
@@ -411,6 +423,39 @@ function resolveOrigin(origin: McpHandlerOptions['origin']): McpEngineSpec['orig
   return { ...origin, validate: origin?.validate ?? sameLoopbackOrigin }
 }
 
+// Browsers drop tabs and newlines and read `/\` as `//`, either of which turns a path into another
+// host, and a header value cannot carry raw non-ASCII, so only printable ASCII passes.
+function isRedirectTarget(target: string): boolean {
+  if (/[^!-~]/.test(target)) return false
+  if (target.startsWith('/')) return !/^\/[/\\]/.test(target)
+  return URL.canParse(target) && ['http:', 'https:'].includes(new URL(target).protocol)
+}
+
+function resolveBrowserRedirect(
+  browserRedirect: string | false | undefined,
+  websiteUrl: string | undefined,
+): string | undefined {
+  if (browserRedirect === false) return undefined
+  // `websiteUrl` is metadata first, so one that is no redirect target only skips the redirect.
+  if (browserRedirect === undefined)
+    return websiteUrl !== undefined && isRedirectTarget(websiteUrl) ? websiteUrl : undefined
+  if (!isRedirectTarget(browserRedirect))
+    throw configError(
+      'mcp.INVALID_BROWSER_REDIRECT',
+      `\`browserRedirect\` ${JSON.stringify(browserRedirect)} is not a path on this site or an http(s) URL.`,
+    )
+  return browserRedirect
+}
+
+/** A page load: MCP clients ask for JSON or an event stream, never HTML alone. */
+function isBrowserVisit(request: Request): boolean {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return false
+  const accept = request.headers.get('accept')?.toLowerCase()
+  return (
+    accept !== undefined && accept.includes('text/html') && !accept.includes('text/event-stream')
+  )
+}
+
 /** Requests whose user reached `authorize`, so a refusal thrown there is reported as that stage. */
 const authorizing = new WeakSet<H3Event>()
 
@@ -586,6 +631,7 @@ export function serveWithEngine<Plugins>(
     description,
     icons,
     websiteUrl,
+    browserRedirect,
     instructions,
     logging,
     notifications,
@@ -613,6 +659,7 @@ export function serveWithEngine<Plugins>(
     model,
   } = options
   if (configuredOAuth !== undefined) assertMcpOAuth(configuredOAuth)
+  const redirect = resolveBrowserRedirect(browserRedirect, websiteUrl)
   const declaring = [...tools, ...resources, ...prompts]
   const oauth =
     configuredOAuth === undefined
@@ -1186,7 +1233,11 @@ export function serveWithEngine<Plugins>(
     : messaged
 
   const fetch = (request: Request, context?: H3EventContext) =>
-    run(explainMissingNode(new H3Event(request, context)))
+    redirect && isBrowserVisit(request)
+      ? Promise.resolve(
+          new Response(null, { status: 302, headers: { location: redirect, vary: 'Accept' } }),
+        )
+      : run(explainMissingNode(new H3Event(request, context)))
   // The engine rewraps `event.req` in place, which breaks a request that reads the app event's `req` back,
   // such as the one a `nuxt/server` handler buffers, so serve every event on one of the toolkit's own.
   const serve = (event: H3Event | McpNodeEvent) =>
