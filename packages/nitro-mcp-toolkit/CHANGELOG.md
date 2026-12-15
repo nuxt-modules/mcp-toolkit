@@ -1,5 +1,11 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.11
+
+### Minor Changes
+
+- [#636](https://github.com/nuxt-modules/mcp-toolkit/pull/636) [`98e9efd`](https://github.com/nuxt-modules/mcp-toolkit/commit/98e9efd692c9541ec4963b668113789be4a8025d) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Restore `browserRedirect`, in module options and `defineMcpServer()`: a browser opening an MCP endpoint is sent to a page with a `302` instead of getting `406 Not Acceptable`. It defaults to `/`, as in 0.x, and `false` turns it off. Only a `GET` or `HEAD` whose `Accept` includes `text/html` but not `text/event-stream` is redirected, with `Vary: Accept`; MCP clients and the routes beside the endpoint (`server-card`, `deeplink`, `badge.svg`, OAuth) are served as before. A target that is neither a site path nor an `http(s)` URL, such as `//other.example`, fails with `mcp.INVALID_BROWSER_REDIRECT`.
+
 ## 1.0.0-beta.10
 
 ### Patch Changes
