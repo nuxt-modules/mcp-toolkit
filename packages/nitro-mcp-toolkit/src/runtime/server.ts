@@ -11,6 +11,7 @@ export type McpServerConfig = Pick<
   | 'description'
   | 'icons'
   | 'websiteUrl'
+  | 'browserRedirect'
   | 'instructions'
   | 'era'
   | 'session'

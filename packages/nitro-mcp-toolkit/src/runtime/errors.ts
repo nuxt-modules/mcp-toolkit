@@ -191,6 +191,8 @@ export const mcpConfigErrorCatalog = {
     'Give `auth` at least one token or a `validate` callback, a header name of letters, digits and dashes, and use `resourceMetadataUrl` only with the bearer scheme.',
   'mcp.INVALID_ORIGIN':
     'List each allowed origin as `scheme://host[:port]`, such as `https://app.example.com`.',
+  'mcp.INVALID_BROWSER_REDIRECT':
+    'Set `browserRedirect` to a path on this site, such as `/docs/mcp`, or an `http://` or `https://` URL, with spaces and non-ASCII characters percent-encoded, or to `false` to turn the redirect off.',
   'mcp.AUTH_CONFLICT':
     'Configure either `auth` or `oauth`, and in one place: the module options or the definitions directory index file. `oauth` already requires a bearer token.',
   'mcp.AUTHORIZE_WITHOUT_AUTH':

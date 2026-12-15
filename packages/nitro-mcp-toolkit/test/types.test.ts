@@ -180,6 +180,7 @@ it('lists the handler options the toolkit owns', () => {
     | 'description'
     | 'icons'
     | 'websiteUrl'
+    | 'browserRedirect'
     | 'instructions'
     | 'era'
     | 'session'

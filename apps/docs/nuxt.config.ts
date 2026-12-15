@@ -289,6 +289,8 @@ export default defineNuxtConfig({
   mcp: {
     name: 'Nuxt MCP Toolkit',
     description: 'Search and read the Nuxt MCP Toolkit documentation.',
+    // A browser opening /mcp lands on the docs instead of a 406.
+    browserRedirect: '/',
     discovery: true,
     install: true,
   },

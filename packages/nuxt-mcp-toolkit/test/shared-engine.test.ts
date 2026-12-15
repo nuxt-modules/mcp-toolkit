@@ -139,6 +139,31 @@ describe('Nuxt with the shared Nitro engine', async () => {
     expect(JSON.parse(textOf(await client.callTool({ name: 'manual' })))).toEqual({ user: 'demo-user', era, sameContext: true })
   })
 
+  it('redirects a browser opening an endpoint, as the module or its index file says', async () => {
+    const accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+    for (const [route, location] of [
+      ['/mcp', '/docs/mcp'],
+      ['/admin/mcp', '/docs/mcp'],
+      ['/runtime/mcp', 'https://docs.example.com/runtime-mcp'],
+    ] as const) {
+      const response = await fetch(url(route), { headers: { accept }, redirect: 'manual' })
+      expect(response.status, route).toBe(302)
+      expect(response.headers.get('location'), route).toBe(location)
+      expect(response.headers.get('vary'), route).toContain('Accept')
+    }
+    // Routes beside the endpoint answer the browser themselves.
+    for (const route of [
+      '/mcp/server-card',
+      '/admin/mcp/deeplink',
+      '/admin/mcp/badge.svg',
+      '/.well-known/oauth-protected-resource/runtime/mcp',
+    ]) {
+      const response = await fetch(url(route), { headers: { accept }, redirect: 'manual' })
+      await response.body?.cancel()
+      expect(response.status, route).toBe(200)
+    }
+  })
+
   it('serves installation badges for each server', async () => {
     const response = await fetch(url('/admin/mcp/badge.svg?label=Demo&color=<x>'))
     expect(response.status).toBe(200)

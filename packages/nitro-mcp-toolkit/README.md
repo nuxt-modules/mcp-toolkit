@@ -192,6 +192,7 @@ mcp({
   description: 'What a human reads in a client’s server list',
   icons: [{ src: 'https://example.com/icon.png', mimeType: 'image/png', sizes: ['64x64'] }],
   websiteUrl: 'https://example.com',
+  browserRedirect: '/docs/mcp', // where a browser opening the endpoint goes; defaults to websiteUrl
   instructions: 'What the model is told about this server as a whole',
   era: 'dual', // or 'modern', for a 2026-07-28-only endpoint
   session: { enabled: true, maxSessions: 100 }, // legacy protocol sessions

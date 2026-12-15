@@ -69,6 +69,7 @@ import { useRuntimeConfig } from 'nitropack/runtime'
 export default defineMcpServer({
   name: 'indexed-nitro2',
   instructions: 'Nitro 2 index instructions',
+  browserRedirect: '/docs/admin',
   auth: { schemes: ['bearer'], validate: ({ token }) => token === useRuntimeConfig().mcpAdminToken },
 })
 `,
@@ -313,6 +314,17 @@ export default defineNitroPlugin(app => {
         .filter((definition) => definition.kind === 'tool')
         .map((definition) => definition.name),
     ).toEqual(['slow', 'who'])
+  })
+
+  it('redirects a browser through the Nitro 2 adapter', async () => {
+    const response = await fetch(`${origin}/admin/mcp`, {
+      method: 'HEAD',
+      headers: { accept: 'text/html' },
+      redirect: 'manual',
+    })
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe('/docs/admin')
+    expect(response.headers.get('vary')).toContain('Accept')
   })
 
   it('mounts OAuth discovery through the Nitro 2 adapter', async () => {
