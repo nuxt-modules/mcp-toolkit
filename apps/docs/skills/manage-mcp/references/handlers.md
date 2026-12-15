@@ -26,7 +26,7 @@ export default defineNuxtConfig({
 })
 ```
 
-A browser opening the endpoint (`GET`/`HEAD` with `Accept: text/html` and no `text/event-stream`) gets a `302` to `browserRedirect`, which defaults to an `http(s)` `websiteUrl`; without either it gets `406`. Set `browserRedirect` to a site path or `http(s)` URL in `nuxt.config.ts` or `defineMcpServer()`, or `false` to keep the `406`. MCP clients and `<route>/server-card`, `/deeplink`, `/badge.svg` and OAuth routes are never redirected.
+A browser opening the endpoint (`GET`/`HEAD` with `Accept: text/html` and no `text/event-stream`) gets a `302` to `browserRedirect`, which defaults to `/` as in 0.x. Set it to a site path or `http(s)` URL in `nuxt.config.ts` or `defineMcpServer()`, or `false` to answer `406` instead. MCP clients and `<route>/server-card`, `/deeplink`, `/badge.svg` and OAuth routes are never redirected.
 
 ## Add named servers
 

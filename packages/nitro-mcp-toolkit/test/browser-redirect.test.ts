@@ -27,8 +27,7 @@ describe('a browser opening the endpoint', () => {
     }
   })
 
-  it('is redirected to `websiteUrl` unless `browserRedirect` says otherwise', async () => {
-    const websiteUrl = 'https://docs.example.com/mcp'
+  it('is redirected to the site root unless `browserRedirect` says otherwise', async () => {
     const location = async (options: McpHandlerOptions) => {
       // Without a redirect the engine refuses the page load: `406` on h3-mcp, `405` on the SDK.
       const response = await visit(serve(options))
@@ -36,12 +35,10 @@ describe('a browser opening the endpoint', () => {
       return response.headers.get('location')
     }
 
-    expect(await location({ websiteUrl })).toBe(websiteUrl)
-    expect(await location({ websiteUrl, browserRedirect: '/start' })).toBe('/start')
-    expect(await location({ websiteUrl, browserRedirect: false })).toBeNull()
-    // `websiteUrl` is metadata first: one that is no redirect target only skips the redirect.
-    expect(await location({ websiteUrl: 'mailto:team@example.com' })).toBeNull()
-    expect(await location({})).toBeNull()
+    expect(await location({})).toBe('/')
+    // `websiteUrl` is metadata only; it does not pick the target.
+    expect(await location({ websiteUrl: 'https://docs.example.com/mcp' })).toBe('/')
+    expect(await location({ browserRedirect: false })).toBeNull()
   })
 
   it.each([
