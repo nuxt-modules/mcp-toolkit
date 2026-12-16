@@ -65,6 +65,13 @@ export interface McpWebhookOptions {
    * `mcp()` module sets the endpoint's route.
    */
   prefix?: string
+  /**
+   * Accept `http://` and loopback callback URLs (`localhost`, `127.0.0.1`,
+   * `[::1]`) for local development and integration testing. Leave `false` in
+   * production.
+   * @default false
+   */
+  allowInsecureCallbacks?: boolean
 }
 
 /** A stored webhook subscription. */
@@ -204,12 +211,21 @@ function isPrivateIPv6(host: string): boolean {
   return /^(fc|fd|fe[89ab])/.test(address)
 }
 
+function isLoopbackHost(host: string): boolean {
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host === '[::1]') return true
+  const parts = host.split('.').map(Number)
+  return parts.length === 4 && parts.every((part) => Number.isInteger(part)) && parts[0] === 127
+}
+
 /**
  * Why a callback URL is refused, or `undefined` when it is acceptable: HTTPS,
  * no credentials or fragment, and not a local or private address literal.
+ * When `allowInsecure` is `true`, `http:` and loopback addresses (`localhost`,
+ * `127.0.0.1`, `[::1]`) are also accepted for local development and testing.
  * Hostnames are not resolved here; a pinning `fetch` covers DNS.
  */
-export function refuseCallbackUrl(value: unknown): string | undefined {
+export function refuseCallbackUrl(value: unknown, allowInsecure = false): string | undefined {
   if (typeof value !== 'string') return 'delivery.url must be a string.'
   let url: URL
   try {
@@ -217,10 +233,15 @@ export function refuseCallbackUrl(value: unknown): string | undefined {
   } catch {
     return 'delivery.url must be an absolute URL.'
   }
-  if (url.protocol !== 'https:') return 'delivery.url must use https.'
+  const allowedProtocol = allowInsecure
+    ? url.protocol === 'https:' || url.protocol === 'http:'
+    : url.protocol === 'https:'
+  if (!allowedProtocol)
+    return allowInsecure ? 'delivery.url must use http or https.' : 'delivery.url must use https.'
   if (url.username || url.password || url.hash)
     return 'delivery.url must not carry credentials or a fragment.'
   const host = url.hostname.toLowerCase()
+  if (allowInsecure && isLoopbackHost(host)) return undefined
   if (
     host === 'localhost' ||
     host.endsWith('.localhost') ||
@@ -249,8 +270,9 @@ async function post(
   subscription: Pick<McpWebhookSubscription, 'id' | 'url' | 'secret'>,
   webhookId: string,
   body: string,
+  allowInsecure = false,
 ): Promise<Post> {
-  if (refuseCallbackUrl(subscription.url)) return { reason: 'forbidden_destination' }
+  if (refuseCallbackUrl(subscription.url, allowInsecure)) return { reason: 'forbidden_destination' }
   const timestamp = String(Math.floor(Date.now() / 1000))
   let response: Response
   try {
@@ -287,6 +309,7 @@ async function post(
 export async function verifyCallback(
   send: typeof globalThis.fetch,
   subscription: Pick<McpWebhookSubscription, 'id' | 'url' | 'secret'>,
+  allowInsecure = false,
 ): Promise<McpEventDeliveryFailure | undefined> {
   const challenge = randomId()
   const { reason, response } = await post(
@@ -294,6 +317,7 @@ export async function verifyCallback(
     subscription,
     `msg_verification_${randomId()}`,
     JSON.stringify({ type: 'verification', challenge }),
+    allowInsecure,
   )
   if (reason) return reason
   const text = await response!.text()
@@ -322,10 +346,17 @@ export async function attemptDelivery(
   subscription: Pick<McpWebhookSubscription, 'id' | 'url' | 'secret'>,
   body: string,
   webhookId: string,
+  allowInsecure = false,
 ): Promise<McpDeliveryAttempt> {
   if (encoder.encode(body).byteLength > MAX_BODY_BYTES)
     return { reason: 'payload_too_large', final: true }
-  const { status, reason, response } = await post(send, subscription, webhookId, body)
+  const { status, reason, response } = await post(
+    send,
+    subscription,
+    webhookId,
+    body,
+    allowInsecure,
+  )
   await response?.body?.cancel()
   return {
     ...(status !== undefined ? { status } : {}),

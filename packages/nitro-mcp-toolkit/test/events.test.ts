@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import {
   EVENTS_EXTENSION,
+  createMcpEventLog,
   createMcpHandler,
   defineMcpEvent,
   defineMcpObserver,
@@ -18,6 +19,7 @@ import type {
   McpWebhookSubscription,
 } from '../src/runtime/index.ts'
 import { refuseCallbackUrl } from '../src/runtime/webhook.ts'
+import { createMockWebhookReceiver, pollMcpEvent, subscribeMcpEvent } from '../src/testing/index.ts'
 import { mcpRequest } from './helpers/request.ts'
 import { memoryStorage } from './helpers/storage.ts'
 
@@ -1020,4 +1022,110 @@ describe('webhook callback URLs', () => {
       expect(refuseCallbackUrl(url)).toBeUndefined()
     },
   )
+
+  it.each([
+    'http://localhost:3000/hook',
+    'http://sub.localhost:4000/hook',
+    'http://127.0.0.1:8787/hook',
+    'http://[::1]:8787/hook',
+    'https://localhost/hook',
+  ])('accepts local dev callback %s when allowInsecureCallbacks is enabled', (url) => {
+    expect(refuseCallbackUrl(url, true)).toBeUndefined()
+  })
+
+  it.each([
+    'http://169.254.169.254/latest/meta-data',
+    'http://10.0.0.1/hook',
+    'http://192.168.1.5/hook',
+    'ftp://localhost/hook',
+    'http://user:pass@localhost/hook',
+  ])('still refuses %s even when allowInsecureCallbacks is enabled', (url) => {
+    expect(refuseCallbackUrl(url, true)).toBeDefined()
+  })
+})
+
+describe('events/subscribe observer method and createMcpEventLog()', () => {
+  it('reports method "events/subscribe" (not "events/poll") when subscribe runs initial check()', async () => {
+    const methods: string[] = []
+    const log = createMcpEventLog<{ project: string }>()
+    const deployed = defineMcpEvent({
+      name: 'deploy.finished',
+      inputSchema: z.object({ project: z.string() }),
+      payloadSchema: z.object({ project: z.string() }),
+      check: (args, position) => log.poll(position, (occ) => occ.data.project === args.project),
+    })
+    const mock = createMockWebhookReceiver({ url: 'http://127.0.0.1:4123/hook' })
+    const handler = createMcpHandler({
+      events: [deployed],
+      eventsOptions: {
+        webhook: {
+          fetch: mock.fetch,
+          principal: () => 'u1',
+          allowInsecureCallbacks: true,
+        },
+      },
+      observers: [
+        {
+          name: 'spy',
+          operation(info) {
+            methods.push(info.method)
+          },
+        },
+      ],
+    })
+
+    const sub = await subscribeMcpEvent(handler, {
+      name: 'deploy.finished',
+      arguments: { project: 'web' },
+      delivery: { url: mock.url, secret: mock.secret },
+    })
+    expect(sub.id).toMatch(/^sub_/)
+    expect(methods).toEqual(['events/subscribe'])
+
+    await pollMcpEvent(handler, {
+      name: 'deploy.finished',
+      arguments: { project: 'web' },
+      cursor: null,
+    })
+    expect(methods).toEqual(['events/subscribe', 'events/poll'])
+  })
+
+  it('appends, deduplicates, filters, paginates, trims, and persists occurrences in createMcpEventLog()', async () => {
+    const store = new Map<string, unknown>()
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: unknown) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+      getKeys: (base: string) => [...store.keys()].filter((k) => k.startsWith(base)),
+    }
+    const log = createMcpEventLog<{ kind: string }>({ storage, prefix: 'rel', maxEntries: 2 })
+
+    expect(await log.poll({ cursor: null })).toEqual({ events: [], cursor: '0' })
+
+    const first = await log.append({ eventId: 'e1', data: { kind: 'minor' } })
+    const dup = await log.append({ eventId: 'e1', data: { kind: 'minor' } })
+    expect(dup).toEqual(first)
+    expect(first.cursor).toBe('1')
+
+    await log.append({ eventId: 'e2', data: { kind: 'major' } })
+    await log.append({ eventId: 'e3', data: { kind: 'major' } })
+
+    // Cursor 0 predates trimmed entry e1 -> truncated: true
+    const page1 = await log.poll({ cursor: '0', maxEvents: 1 }, (occ) => occ.data.kind === 'major')
+    expect(page1.events.map((e) => e.eventId)).toEqual(['e2'])
+    expect(page1.cursor).toBe('2')
+    expect(page1.hasMore).toBe(true)
+    expect(page1.truncated).toBe(true)
+
+    const zero = await log.poll({ cursor: '2', maxEvents: 0 })
+    expect(zero).toEqual({ events: [], cursor: '2', hasMore: true })
+
+    const page2 = await log.poll({ cursor: '2', maxEvents: 10 })
+    expect(page2.events.map((e) => e.eventId)).toEqual(['e3'])
+    expect(page2.cursor).toBe('3')
+    expect(page2.hasMore).toBeUndefined()
+
+    await log.clear()
+    expect(await log.poll({ cursor: null })).toEqual({ events: [], cursor: '0' })
+  })
 })

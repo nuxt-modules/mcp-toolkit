@@ -109,8 +109,9 @@ async function read(
   args: unknown,
   position: McpEventPosition,
   event: H3Event,
+  method: 'events/poll' | 'events/subscribe' = 'events/poll',
 ): Promise<McpEventCheckResult> {
-  const checked = await type.poll!(args, position, event)
+  const checked = await type.poll!(args, position, event, method)
   // A read that starts from now returns only the position to resume from.
   const occurrences = position.cursor === null ? [] : checked.events
   for (const occurrence of occurrences) {
@@ -355,6 +356,7 @@ function webhookMethods(
 ): { methods: Record<string, EventsMethod>; retry: () => Promise<void> } {
   const storage = webhook.storage ?? memoryStorage()
   const send = webhook.fetch ?? globalThis.fetch
+  const allowInsecure = webhook.allowInsecureCallbacks === true
   const maxTtlMs = webhook.maxTtlMs ?? MAX_TTL_MS
   const defaultTtlMs = Math.min(webhook.ttlMs ?? DEFAULT_TTL_MS, maxTtlMs)
   const prefix = webhook.prefix ? `${webhook.prefix}:` : ''
@@ -391,7 +393,7 @@ function webhookMethods(
         message: 'events/subscribe serves webhook delivery only.',
         data: { feature: 'deliveryMode', value: mode },
       })
-    const refused = refuseCallbackUrl(url)
+    const refused = refuseCallbackUrl(url, allowInsecure)
     if (refused) throw invalidParams(refused)
     const who = await principal(event)
     const id = `sub_${(await sha256(canonicalJson([who, url, type.name, args ?? null]))).slice(0, 32)}`
@@ -413,7 +415,13 @@ function webhookMethods(
     const key = at(
       pending.kind === 'terminated' ? `pending:terminated:${id}` : `pending:${target.id}:${id}`,
     )
-    const result = await attemptDelivery(send, target, pending.body, pending.webhookId)
+    const result = await attemptDelivery(
+      send,
+      target,
+      pending.body,
+      pending.webhookId,
+      allowInsecure,
+    )
     const attempts = pending.attempts + 1
     const delay = RETRY_SCHEDULE_MS[attempts - 1]
     const retrying = !result.final && delay !== undefined
@@ -642,7 +650,7 @@ function webhookMethods(
         const verifiedKey = at(`verified:${await sha256(canonicalJson([who, url]))}`)
         const verifiedUntil = (await storage.getItem(verifiedKey)) as number | null
         if (!verifiedUntil || verifiedUntil <= Date.now()) {
-          const failure = await verifyCallback(send, subscription)
+          const failure = await verifyCallback(send, subscription, allowInsecure)
           if (failure)
             throw new McpError({
               code: CALLBACK_ENDPOINT_ERROR,
@@ -657,7 +665,13 @@ function webhookMethods(
         let replay: McpEventOccurrence[] = []
         let truncated = false
         if (!live && type.poll) {
-          const checked = await read(type, args, { ...position, maxEvents: MAX_REPLAY }, event)
+          const checked = await read(
+            type,
+            args,
+            { ...position, maxEvents: MAX_REPLAY },
+            event,
+            'events/subscribe',
+          )
           replay = checked.events
           // Occurrences past the replay ceiling are skipped as well.
           truncated =

@@ -18,6 +18,7 @@ describe('public exports', () => {
         "authorizationServerMetadataUrl",
         "canCreateTask",
         "canRequestInput",
+        "createMcpEventLog",
         "createMcpHandler",
         "createMcpOAuth",
         "defineMcpAuth",
@@ -74,15 +75,21 @@ describe('public exports', () => {
 
   it('exposes the testing entry', () => {
     expect(Object.keys(testing).sort()).toMatchInlineSnapshot(`
-      [
-        "auditMcpHandler",
-        "createMcpTestClient",
-        "invokeMcpTool",
-        "structuredOf",
-        "textOf",
-        "toAiSdkTools",
-      ]
-    `)
+    [
+      "auditMcpHandler",
+      "createMcpTestClient",
+      "createMockWebhookReceiver",
+      "invokeMcpTool",
+      "listMcpEvents",
+      "pollMcpEvent",
+      "structuredOf",
+      "subscribeMcpEvent",
+      "textOf",
+      "toAiSdkTools",
+      "unsubscribeMcpEvent",
+      "verifyMcpWebhookSignature",
+    ]
+  `)
   })
 
   it('does not load nitro-mcp-toolkit/servers outside mcp()', async () => {

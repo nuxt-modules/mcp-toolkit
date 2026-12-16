@@ -86,7 +86,12 @@ export interface McpCatalogEvent extends McpCatalogEntry {
   /** Throw when the caller may not subscribe with these arguments. */
   authorize(args: unknown, event: H3Event): Promise<void>
   /** Absent for an event type that only the application emits. */
-  poll?(args: unknown, position: McpEventPosition, event: H3Event): Promise<McpEventCheckResult>
+  poll?(
+    args: unknown,
+    position: McpEventPosition,
+    event: H3Event,
+    method?: 'events/poll' | 'events/subscribe',
+  ): Promise<McpEventCheckResult>
   /** Whether a subscription with these arguments receives an emitted occurrence. */
   match?(
     args: unknown,

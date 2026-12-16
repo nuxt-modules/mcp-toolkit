@@ -2,9 +2,20 @@ import { createError, useLogger } from 'evlog'
 import { createMiddlewareLogger } from 'evlog/toolkit'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { createMcpHandler, createMcpOAuth, defineMcpTool } from '../src/runtime/index.ts'
+import {
+  createMcpEventLog,
+  createMcpHandler,
+  createMcpOAuth,
+  defineMcpEvent,
+  defineMcpTool,
+} from '../src/runtime/index.ts'
 import { evlog } from '../src/runtime/evlog.ts'
-import { createMcpTestClient } from '../src/testing/index.ts'
+import {
+  createMcpTestClient,
+  createMockWebhookReceiver,
+  pollMcpEvent,
+  subscribeMcpEvent,
+} from '../src/testing/index.ts'
 import type { WideEvent } from 'evlog'
 import type { McpHandlerOptions } from '../src/runtime/index.ts'
 import type { McpEvlogOptions } from '../src/runtime/evlog.ts'
@@ -307,6 +318,91 @@ describe('evlog()', () => {
     expect(events.find(hasOperation)).toMatchObject({
       mcp: { server: { name: 'billing' }, operation: { outcome: 'tool_error' } },
       gen_ai: { tool: { name: 'soft' } },
+    })
+  })
+
+  it('populates method, protocol, era, and client on legacy 2025-* non-operation calls', async () => {
+    const events: WideEvent[] = []
+    const handler = createMcpHandler({
+      name: 'billing',
+      version: '1.0.0',
+      tools: [soft],
+      observers: [evlog({ drain: ({ event }) => void events.push(event) })],
+    })
+    await using client = await createMcpTestClient(handler, { era: 'legacy' })
+
+    await client.listTools()
+
+    await expect
+      .poll(() => events.some((e) => (e.mcp as Record<string, any>)?.method?.name === 'tools/list'))
+      .toBe(true)
+
+    const init = events.find((e) => (e.mcp as Record<string, any>)?.method?.name === 'initialize')
+    expect(init).toMatchObject({
+      mcp: {
+        server: { name: 'billing' },
+        method: { name: 'initialize' },
+        era: 'legacy',
+        protocol: { version: expect.stringMatching(/^2025-/) },
+        client: { name: 'nitro-mcp-toolkit-test-client', version: '0.0.0' },
+      },
+      jsonrpc: { request: { id: expect.any(String) } },
+    })
+
+    const list = events.find((e) => (e.mcp as Record<string, any>)?.method?.name === 'tools/list')
+    expect(list).toMatchObject({
+      mcp: {
+        server: { name: 'billing' },
+        method: { name: 'tools/list' },
+        era: 'legacy',
+        protocol: { version: expect.stringMatching(/^2025-/) },
+      },
+      jsonrpc: { request: { id: expect.any(String) } },
+    })
+  })
+
+  it('records mcp.event.name and distinct poll vs subscribe methods for event operations', async () => {
+    const events: WideEvent[] = []
+    const log = createMcpEventLog<{ id: string }>()
+    const receiver = createMockWebhookReceiver()
+    const released = defineMcpEvent({
+      name: 'release.published',
+      payloadSchema: z.object({ id: z.string() }),
+      check: (_args, position) => log.poll(position),
+    })
+    const handler = createMcpHandler({
+      name: 'billing',
+      version: '1.0.0',
+      events: [released],
+      eventsOptions: {
+        webhook: { fetch: receiver.fetch, principal: () => 'user_1' },
+      },
+      observers: [evlog({ drain: ({ event }) => void events.push(event) })],
+    })
+
+    await subscribeMcpEvent(handler, {
+      name: 'release.published',
+      delivery: { url: receiver.url, secret: receiver.secret },
+    })
+    await pollMcpEvent(handler, { name: 'release.published', cursor: null })
+
+    await expect.poll(() => events.filter(hasOperation).length).toBe(2)
+
+    const ops = events.filter(hasOperation)
+    expect(ops[0]).toMatchObject({
+      mcp: {
+        method: { name: 'events/subscribe' },
+        event: { name: 'release.published' },
+        operation: { kind: 'event', outcome: 'success' },
+      },
+    })
+    expect(ops[0]?.mcp).not.toHaveProperty('resource')
+    expect(ops[1]).toMatchObject({
+      mcp: {
+        method: { name: 'events/poll' },
+        event: { name: 'release.published' },
+        operation: { kind: 'event', outcome: 'success' },
+      },
     })
   })
 })

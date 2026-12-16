@@ -10,7 +10,11 @@ For webhook (what ChatGPT, eve through Vercel Connect, and the AI SDK consume), 
 
 ## Retries
 
-Failed deliveries are retried for 15 minutes (1, 4 and 10 minutes after each failure) by `handler.retryEvents()`, which the module runs from a Nitro scheduled task (`retryCron`, default every minute; `false` to schedule it yourself).
+Failed deliveries are retried for 15 minutes (1, 4 and 10 minutes after each failure) by `handler.retryEvents()`, which the module runs from a Nitro scheduled task named `mcp:events-retry:<slug>` (e.g. `mcp:events-retry:mcp`) whenever `eventsOptions.webhook` is set or `events/` definitions are discovered (`retryCron`, default every minute; `false` to schedule it yourself). Pass `allowInsecureCallbacks: true` only in local development/tests to accept `http://` and loopback callback URLs.
+
+## Cursor logs
+
+Use `createMcpEventLog({ storage?, prefix?, maxEntries? })` for a monotonic cursor log with `eventId` deduplication, `cursor: null` watermark handling, and retention trimming backed by memory or any `McpEventsStorage`.
 
 ## Production storage
 

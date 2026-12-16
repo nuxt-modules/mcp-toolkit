@@ -8,10 +8,17 @@ import {
 } from 'evlog/toolkit'
 import { callerOf } from './caller.ts'
 import { isRecord } from './errors.ts'
+import { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 import type { RequestLogger } from 'evlog'
 import type { H3Event } from 'h3'
 import type { BaseEvlogOptions } from 'evlog/toolkit'
-import type { McpAuthDecision, McpObserver, McpOperationEnd, McpOperationInfo } from './observe.ts'
+import type {
+  McpAuthDecision,
+  McpMessage,
+  McpObserver,
+  McpOperationEnd,
+  McpOperationInfo,
+} from './observe.ts'
 
 /** How a captured value is shortened, after the app's redaction rules ran on it. */
 export interface McpEvlogCapture {
@@ -88,6 +95,7 @@ function stringifyText(text: unknown): unknown {
 function argumentPath(operation: McpOperationInfo): readonly [string, ...string[]] {
   if (operation.kind === 'tool') return ['gen_ai', 'tool', 'call', 'arguments']
   if (operation.kind === 'prompt') return ['gen_ai', 'prompt', 'variables']
+  if (operation.kind === 'event') return ['mcp', 'event', 'arguments']
   return ['mcp', 'resource', 'variables']
 }
 
@@ -95,7 +103,55 @@ function definitionFields(operation: McpOperationInfo): Fields {
   const { kind, name, uri } = operation
   if (kind === 'tool') return { gen_ai: { operation: { name: 'execute_tool' }, tool: { name } } }
   if (kind === 'prompt') return { gen_ai: { prompt: { name } } }
+  if (kind === 'event') return { mcp: { event: { name } } }
   return { mcp: { resource: { name, ...(uri ? { uri } : {}) } } }
+}
+
+const PROTOCOL_VERSION_META = 'io.modelcontextprotocol/protocolVersion'
+const CLIENT_INFO_META = 'io.modelcontextprotocol/clientInfo'
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function readClientInfo(value: unknown): { name: string; version?: string } | undefined {
+  if (!isRecord(value)) return undefined
+  const name = nonEmptyString(value.name)
+  if (!name) return undefined
+  const version = nonEmptyString(value.version)
+  return { name, ...(version ? { version } : {}) }
+}
+
+function messageFields(message: McpMessage): Fields {
+  const { event, params, result } = message
+  const meta = isRecord(params?._meta) ? params._meta : undefined
+  const headerProtocol = nonEmptyString(event.req.headers.get('mcp-protocol-version'))
+  const metaProtocol = nonEmptyString(meta?.[PROTOCOL_VERSION_META])
+  const initProtocol =
+    message.method === 'initialize'
+      ? (nonEmptyString(isRecord(result) ? result.protocolVersion : undefined) ??
+        nonEmptyString(params?.protocolVersion))
+      : undefined
+  const protocolVersion = metaProtocol ?? headerProtocol ?? initProtocol
+  const era: 'modern' | 'legacy' =
+    event.req.headers.has('mcp-method') || protocolVersion === MODERN_PROTOCOL_VERSION
+      ? 'modern'
+      : 'legacy'
+  const client =
+    readClientInfo(meta?.[CLIENT_INFO_META]) ??
+    (message.method === 'initialize' ? readClientInfo(params?.clientInfo) : undefined)
+
+  return merge(callerFields(event), {
+    mcp: {
+      method: { name: message.method },
+      era,
+      ...(protocolVersion ? { protocol: { version: protocolVersion } } : {}),
+      ...(message.sessionId ? { session: { id: message.sessionId } } : {}),
+      ...(client ? { client } : {}),
+    },
+    ...(message.id !== undefined ? { jsonrpc: { request: { id: String(message.id) } } } : {}),
+    ...(message.error ? { rpc: { status_code: String(message.error.code) } } : {}),
+  })
 }
 
 /** Only a thrown error or a refusal: a returned `isError` keeps the event's level. */
@@ -208,6 +264,11 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
           await finish({ status, ...(error instanceof Error ? { error } : {}) })
         },
       }
+    },
+    message(message) {
+      const log: RequestLogger | undefined = getLogger(message.event)
+      if (!log) return
+      log.set(messageFields(message))
     },
     operation(operation) {
       return {

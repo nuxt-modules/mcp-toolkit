@@ -12,6 +12,7 @@ export interface FetchRpcOptions {
   era?: 'modern' | 'legacy'
   url?: string
   headers?: Record<string, string>
+  capabilities?: Record<string, unknown>
   context?: () => Record<string, unknown> | undefined
 }
 
@@ -60,7 +61,13 @@ export function createFetchRpc(
   handler: FetchTarget,
   options: FetchRpcOptions = {},
 ): FetchRpcClient {
-  const { era = 'modern', url = 'http://localhost/mcp', headers, context } = options
+  const {
+    era = 'modern',
+    url = 'http://localhost/mcp',
+    headers,
+    capabilities = {},
+    context,
+  } = options
   const modern = era === 'modern'
   const extra = headers === undefined ? undefined : new Headers(headers)
   let nextId = 0
@@ -107,7 +114,7 @@ export function createFetchRpc(
           ...params,
           _meta: {
             [`${ENVELOPE}protocolVersion`]: MODERN_PROTOCOL_VERSION,
-            [`${ENVELOPE}clientCapabilities`]: {},
+            [`${ENVELOPE}clientCapabilities`]: capabilities,
           },
         }
       : params

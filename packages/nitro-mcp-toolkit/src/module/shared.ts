@@ -77,10 +77,12 @@ function retryEventsOnSchedule(
   taskId: string,
   handlerId: string,
   route: string,
+  slug: string,
   cron: string,
   nitro2: boolean | undefined,
 ) {
-  const name = `mcp:events-retry:${route}`
+  // Use the URL-safe slug (no leading `/`) so Nitro's `/_nitro/tasks/:name` route matches it.
+  const name = `mcp:events-retry:${slug}`
   nitro.options.experimental.tasks = true
   nitro.options.virtual[taskId] = () => renderEventsRetryTask(handlerId, name, Boolean(nitro2))
   nitro.options.tasks[name] = {
@@ -189,8 +191,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
   const slug = slugify(route)
   // `retryCron` schedules the module's task; the handler never sees it.
   const webhook = resolved.server.eventsOptions?.webhook
-  const { retryCron = webhook ? '* * * * *' : false, ...handlerWebhook } =
-    typeof webhook === 'object' ? webhook : {}
+  const { retryCron, ...handlerWebhook } = typeof webhook === 'object' ? webhook : {}
   // Each endpoint keeps its own keys, so endpoints can share one storage mount.
   const served = webhook
     ? {
@@ -345,13 +346,21 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       )
 
       mountAuthorizationServer(nitro)
-      if (retryCron)
+      const hasEventsDir =
+        Boolean(include?.events?.length) ||
+        definitionsDir.some((root) =>
+          statSync(resolve(root, 'events'), { throwIfNoEntry: false })?.isDirectory(),
+        )
+      const effectiveRetryCron =
+        retryCron !== undefined ? retryCron : webhook || hasEventsDir ? '* * * * *' : false
+      if (effectiveRetryCron)
         retryEventsOnSchedule(
           nitro,
           `#mcp/${slug}/events-retry`,
           handlerId,
           route,
-          retryCron,
+          slug,
+          effectiveRetryCron,
           nitro2,
         )
       if (discovery) publishForDiscovery(nitro, route, slug, handlerId)

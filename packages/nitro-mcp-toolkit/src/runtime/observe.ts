@@ -78,6 +78,7 @@ export interface McpOperationInfo {
     | 'prompts/get'
     | 'completion/complete'
     | 'events/poll'
+    | 'events/subscribe'
   name: string
   /** The definition's description, as advertised. */
   description?: string
@@ -576,12 +577,19 @@ export function observeAdded(
   for (let index = mark.events; index < catalog.events.length; index++) {
     const type = catalog.events[index]!
     const polling: Operation = { ...base, kind: 'event', method: 'events/poll' }
+    const subscribing: Operation = { ...base, kind: 'event', method: 'events/subscribe' }
     const { poll } = type
     if (!poll) continue
     catalog.events[index] = {
       ...type,
-      poll: (args, position, event) =>
-        observe(observers, polling, event, { arguments: args }, () => poll(args, position, event)),
+      poll: (args, position, event, method = 'events/poll') =>
+        observe(
+          observers,
+          method === 'events/subscribe' ? subscribing : polling,
+          event,
+          { arguments: args },
+          () => poll(args, position, event, method),
+        ),
     }
   }
 
