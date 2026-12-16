@@ -132,8 +132,6 @@ describe('createMcpHandler validation', () => {
     expect(build).toThrow(/In the event "closed", `payloadSchema` is not a Standard Schema/)
   })
 
-  // One such schema answered every `tools/list` with a bare "Internal error",
-  // naming neither the tool nor the reason.
   it('names the definition whose schema cannot become JSON Schema', () => {
     const lowered = v.object({ query: v.pipe(v.string(), v.toLowerCase()) })
     const search = defineMcpTool({ inputSchema: lowered, handler: ({ query }) => query })

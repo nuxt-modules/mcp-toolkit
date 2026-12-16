@@ -117,7 +117,6 @@ function wrapValibot(schema: GenericSchema): StandardJSONSchemaV1 {
 
 // h3-mcp 0.2.0 converts every tool's input schema again on each `tools/list`;
 // convert it once per side and target, and keep the schema's own validator.
-/** @internal */
 export function convertOnce(schema: StandardTypedV1): StandardTypedV1 | StandardJSONSchemaV1 {
   const converter = converterOf(schema)
   if (!converter) return schema
@@ -136,10 +135,9 @@ export function convertOnce(schema: StandardTypedV1): StandardTypedV1 | Standard
   }
 }
 
+// The definition check and the engine share one conversion per schema.
 const resolvedSchemas = new WeakMap<StandardTypedV1, StandardTypedV1>()
 
-// The definition check converts each schema before the first request, so the
-// engine has to get the same resolved schema to share that conversion.
 export function resolveSchema(schema: StandardTypedV1 | undefined): StandardTypedV1 | undefined {
   if (!schema) return schema
   const known = resolvedSchemas.get(schema)

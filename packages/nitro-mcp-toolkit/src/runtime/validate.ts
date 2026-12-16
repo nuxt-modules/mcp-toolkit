@@ -29,8 +29,7 @@ function isStandardSchema(value: unknown): value is StandardTypedV1 {
   return typeof standard === 'object' && standard !== null
 }
 
-// The engine converts input schemas on the first `tools/list`, where a throw
-// reaches the client as "Internal error" for every tool and is logged nowhere.
+// Thrown later, on `tools/list`, this reaches the client as a bare "Internal error".
 function conversionError(schema: StandardTypedV1, field: string): string | undefined {
   const resolved = resolveSchema(schema)
   const converter = resolved && converterOf(resolved)
