@@ -5,6 +5,7 @@ import {
   EVENTS_EXTENSION,
   createMcpEventLog,
   createMcpHandler,
+  createMcpOAuth,
   defineMcpEvent,
   defineMcpObserver,
 } from '../src/runtime/index.ts'
@@ -1413,5 +1414,221 @@ describe('MCP Events SSE push delivery (events/stream) and 2025-* transport', ()
       { name: 'notice.posted', delivery: { url: receiver.url } },
       { era: 'legacy' },
     )
+  })
+
+  it('preserves OAuth 401/403 WWW-Authenticate challenges on events/stream and legacy events/*', async () => {
+    const log = createMcpEventLog<{ msg: string }>()
+    const privateEvent = defineMcpEvent({
+      name: 'audit.recorded',
+      description: 'Private audit event.',
+      scopes: ['audit:read'],
+      payloadSchema: z.object({ msg: z.string() }),
+      check: (_args, position) => log.poll(position),
+    })
+
+    const oauth = createMcpOAuth({
+      resource: 'http://localhost/mcp',
+      issuer: 'https://auth.example.com',
+      verify: (token, event) => {
+        if (token === 'reader') {
+          event.context.oauth = { sub: 'u_1', scope: 'audit:read' }
+          return true
+        }
+        if (token === 'limited') {
+          event.context.oauth = { sub: 'u_2', scope: 'other:read' }
+          return true
+        }
+        return false
+      },
+    })
+
+    const handler = createMcpHandler({
+      oauth,
+      anonymous: true,
+      events: [privateEvent],
+      eventsOptions: { stream: true },
+    })
+
+    // Unauthenticated call on anonymous+OAuth endpoint must get HTTP 401 + WWW-Authenticate, not 200/-32603.
+    const anonStream = await handler.fetch(
+      mcpRequest('events/stream', { name: 'audit.recorded', cursor: null }),
+    )
+    expect(anonStream.status).toBe(401)
+    expect(anonStream.headers.get('www-authenticate')).toContain('resource_metadata=')
+
+    const anonLegacyPoll = await handler.fetch(
+      mcpRequest(
+        'events/poll',
+        { name: 'audit.recorded', cursor: null },
+        { version: '2025-11-25' },
+      ),
+    )
+    expect(anonLegacyPoll.status).toBe(401)
+    expect(anonLegacyPoll.headers.get('www-authenticate')).toContain('resource_metadata=')
+
+    // Missing scope must get HTTP 403 + insufficient_scope challenge.
+    const underScopedStream = await handler.fetch(
+      mcpRequest(
+        'events/stream',
+        { name: 'audit.recorded', cursor: null },
+        { headers: { authorization: 'Bearer limited' } },
+      ),
+    )
+    expect(underScopedStream.status).toBe(403)
+    expect(underScopedStream.headers.get('www-authenticate')).toContain('insufficient_scope')
+
+    const underScopedLegacy = await handler.fetch(
+      mcpRequest(
+        'events/poll',
+        { name: 'audit.recorded', cursor: null },
+        { version: '2025-11-25', headers: { authorization: 'Bearer limited' } },
+      ),
+    )
+    expect(underScopedLegacy.status).toBe(403)
+    expect(underScopedLegacy.headers.get('www-authenticate')).toContain('insufficient_scope')
+
+    // Authorized token with required scope succeeds on both.
+    await using okStream = await streamMcpEvent(
+      handler,
+      { name: 'audit.recorded', cursor: null },
+      { headers: { authorization: 'Bearer reader' } },
+    )
+    expect(okStream.active.cursor).toBe('0')
+  })
+
+  it('rejects non-JSON Content-Type on events/stream and legacy events/*', async () => {
+    const notice = defineMcpEvent({
+      name: 'notice.posted',
+      description: 'Public notice.',
+      payloadSchema: z.object({ msg: z.string() }),
+      check: () => ({ events: [], cursor: '0' }),
+    })
+    const handler = createMcpHandler({
+      events: [notice],
+      eventsOptions: { stream: true },
+    })
+
+    const modernPlain = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'text/plain',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'events/stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'events/stream',
+          params: { name: 'notice.posted', cursor: null },
+        }),
+      }),
+    )
+    expect(modernPlain.status).toBe(415)
+
+    const legacyPlain = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'text/plain',
+          'mcp-protocol-version': '2025-11-25',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'events/poll',
+          params: { name: 'notice.posted', cursor: null },
+        }),
+      }),
+    )
+    expect(legacyPlain.status).toBe(415)
+  })
+
+  it('enforces maxStreams atomically across concurrent opens and caps streams per principal', async () => {
+    let releaseReplay!: () => void
+    const replayGate = new Promise<void>((resolve) => {
+      releaseReplay = resolve
+    })
+    const slow = defineMcpEvent({
+      name: 'slow.event',
+      description: 'Slow replay event.',
+      payloadSchema: z.object({ ok: z.boolean() }),
+      async check() {
+        await replayGate
+        return { events: [], cursor: '0' }
+      },
+    })
+
+    const handler = createMcpHandler({
+      events: [slow],
+      eventsOptions: {
+        chatgpt: false,
+        stream: {
+          maxStreams: 2,
+          maxStreamsPerPrincipal: 1,
+          principal: (event) => event.req.headers.get('x-user') ?? undefined,
+        },
+      },
+    })
+
+    // Two concurrent opens for the same principal race through async check(): only 1 may succeed.
+    const first = streamMcpEvent(
+      handler,
+      { name: 'slow.event', cursor: null },
+      { headers: { 'x-user': 'alice' } },
+    )
+    const second = streamMcpEvent(
+      handler,
+      { name: 'slow.event', cursor: null },
+      { headers: { 'x-user': 'alice' } },
+    )
+    // A second principal still gets its own slot within maxStreams: 2.
+    const bob = streamMcpEvent(
+      handler,
+      { name: 'slow.event', cursor: null },
+      { headers: { 'x-user': 'bob' } },
+    )
+    // A third principal hits the global maxStreams: 2 cap even while replays are still in flight.
+    const carol = streamMcpEvent(
+      handler,
+      { name: 'slow.event', cursor: null },
+      { headers: { 'x-user': 'carol' } },
+    )
+
+    releaseReplay()
+
+    await expect(second).rejects.toThrow(/Too many active event streams for this principal/)
+    await expect(carol).rejects.toThrow(/Too many active event streams/)
+
+    await using aliceStream = await first
+    await using bobStream = await bob
+    expect(aliceStream.active.cursor).toBe('0')
+    expect(bobStream.active.cursor).toBe('0')
+  })
+
+  it('masks internal error messages in notifications/events/error and ignores empty-principal terminate', async () => {
+    const leaky = defineMcpEvent({
+      name: 'leaky.event',
+      description: 'Event whose payload throws an internal error.',
+      payloadSchema: z.object({ ok: z.boolean() }),
+      payload() {
+        throw new Error('postgres://secret:password@internal-db:5432/prod')
+      },
+    })
+
+    const handler = createMcpHandler({
+      events: [leaky],
+      eventsOptions: { chatgpt: false, stream: true },
+    })
+
+    await using stream = await streamMcpEvent(handler, { name: 'leaky.event', cursor: null })
+
+    // Empty-principal termination must never disconnect anonymous/public streams.
+    await leaky.terminate({ principal: '' })
+    expect(stream.terminated).toBeUndefined()
+
+    await leaky.emit({ eventId: 'e-1', data: { ok: true } })
+    await vi.waitFor(() => expect(stream.errors).toHaveLength(1))
+    expect(stream.errors[0]).toEqual({ code: -32603, message: 'Internal error' })
   })
 })
