@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   createMcpHandler,
   createMcpOAuth,
+  defineMcpEvent,
   defineMcpObserver,
   defineMcpPrompt,
   defineMcpResource,
   defineMcpTool,
+  EVENTS_EXTENSION,
 } from '../src/runtime/index.ts'
+import { feedback } from '../src/runtime/feedback.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 import { mcpRequest } from './helpers/request.ts'
-import type { McpAuthDecision, McpHandlerOptions } from '../src/runtime/index.ts'
+import type { McpAuthDecision, McpFeedbackReport, McpHandlerOptions } from '../src/runtime/index.ts'
 
 const resource = 'https://example.com/mcp'
 const metadata = 'https://example.com/.well-known/oauth-protected-resource/mcp'
@@ -262,6 +266,119 @@ describe('an OAuth endpoint with anonymous', () => {
         missing: ['docs:write'],
       }),
     ])
+  })
+
+  it('serves a public event to anonymous poll and webhook callers while keeping private events signed-in', async () => {
+    const publicEvent = defineMcpEvent({
+      name: 'release.published',
+      public: true,
+      payloadSchema: z.object({ version: z.string() }),
+      check: () => ({ events: [], cursor: '1' }),
+    })
+    const privateEvent = defineMcpEvent({
+      name: 'audit.recorded',
+      payloadSchema: z.object({ id: z.string() }),
+      check: () => ({ events: [], cursor: '1' }),
+    })
+    const invalidEvent = defineMcpEvent({
+      name: 'scoped.public',
+      public: true,
+      scopes: ['events:read'],
+      payloadSchema: z.object({ id: z.string() }),
+    })
+    expect(() => createMcpHandler({ oauth, events: [publicEvent] })).toThrow(
+      /event "release.published" is public, but the endpoint does not set `anonymous`/,
+    )
+    expect(() => serve({ events: [invalidEvent] })).toThrow(
+      /event "scoped.public" is public but also declares scopes/,
+    )
+
+    const webhookFetch = async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { challenge?: string }
+      return Response.json({ challenge: body.challenge })
+    }
+    const handler = serve({
+      events: [publicEvent, privateEvent],
+      eventsOptions: {
+        webhook: {
+          fetch: webhookFetch as typeof globalThis.fetch,
+          principal: (event) => event.context.oauth?.sub ?? 'anonymous',
+        },
+      },
+    })
+
+    const eventRpc = (
+      method: string,
+      params: Record<string, unknown>,
+      headers?: Record<string, string>,
+    ) =>
+      handler.fetch(
+        mcpRequest(method, params, {
+          headers,
+          meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {
+              extensions: { [EVENTS_EXTENSION]: {} },
+            },
+          },
+        }),
+      )
+
+    const publicPoll = await eventRpc('events/poll', { name: 'release.published', cursor: null })
+    expect(publicPoll.status).toBe(200)
+    await expect(publicPoll.json()).resolves.toMatchObject({ result: { cursor: '1', events: [] } })
+
+    const privatePoll = await eventRpc('events/poll', { name: 'audit.recorded', cursor: null })
+    expect(privatePoll.status).toBe(401)
+    await expect(privatePoll.json()).resolves.toMatchObject({ error: { code: -32001 } })
+
+    const signedInPoll = await eventRpc(
+      'events/poll',
+      { name: 'audit.recorded', cursor: null },
+      { authorization: 'Bearer user:openid' },
+    )
+    expect(signedInPoll.status).toBe(200)
+
+    const secret = `whsec_${Buffer.alloc(32, 7).toString('base64')}`
+    const publicSub = await eventRpc('events/subscribe', {
+      name: 'release.published',
+      delivery: { mode: 'webhook', url: 'https://hooks.example.com/public', secret },
+    })
+    expect(publicSub.status).toBe(200)
+
+    const privateSub = await eventRpc('events/subscribe', {
+      name: 'audit.recorded',
+      delivery: { mode: 'webhook', url: 'https://hooks.example.com/private', secret },
+    })
+    expect(privateSub.status).toBe(401)
+    await expect(privateSub.json()).resolves.toMatchObject({ error: { code: -32001 } })
+  })
+
+  it('serves feedback() anonymously only when marked public', async () => {
+    const reports: McpFeedbackReport[] = []
+    const observer = defineMcpObserver({
+      name: 'capture',
+      feedback: (report) => void reports.push(report),
+    })
+
+    const privateHandler = serve({ feedback: feedback(), observers: [observer] })
+    await using privateClient = await createMcpTestClient(privateHandler)
+    const refused = await privateClient.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'missing', summary: 'Need anonymous feedback' },
+    })
+    expect(refused.isError).toBe(true)
+    expect(reports).toHaveLength(0)
+
+    const publicHandler = serve({ feedback: feedback({ public: true }), observers: [observer] })
+    await using publicClient = await createMcpTestClient(publicHandler)
+    const accepted = await publicClient.callTool({
+      name: 'send-feedback',
+      arguments: { kind: 'missing', summary: 'Need anonymous feedback' },
+    })
+    expect(accepted.isError).toBeFalsy()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ kind: 'missing', summary: 'Need anonymous feedback' })
   })
 })
 

@@ -2,7 +2,7 @@
 
 ## Define an event type
 
-`defineMcpEvent({ name, inputSchema, payloadSchema, authorize?, scopes?, match?, payload?, check? })` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) on the 2026-07-28 revision, on both engines, with webhook and poll delivery.
+`defineMcpEvent({ name, inputSchema, payloadSchema, authorize?, scopes?, public?, match?, payload?, check? })` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) on the 2026-07-28 revision, on both engines, with webhook and poll delivery.
 
 ## Webhook delivery
 

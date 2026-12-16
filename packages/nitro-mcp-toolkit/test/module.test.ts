@@ -252,6 +252,18 @@ describe('the mcp() module', () => {
     await Promise.all([served.close(), manual.close(), without.close()])
   })
 
+  it('boots endpoints that serve events eagerly while keeping non-event endpoints lazy', async () => {
+    expect(nitro.options.plugins).toContain('#mcp/mcp/events-boot')
+    expect(nitro.options.plugins).toContain('#mcp/admin-mcp/events-boot')
+
+    const withEvents = await render(nitro, '#mcp/mcp/events-boot')
+    expect(withEvents).toContain('import "#mcp/mcp/handler"')
+
+    const withoutEvents = await render(nitro, '#mcp/admin-mcp/events-boot')
+    expect(withoutEvents).not.toContain('import "#mcp/admin-mcp/handler"')
+    expect(withoutEvents).toContain('export default () => {}')
+  })
+
   it("keeps the module's tracing route and key prefix when an index file sets its own options", async () => {
     const root = await tempApp('nitro-mcp-tracing-index-')
     await mkdir(join(root, 'server/mcp'), { recursive: true })

@@ -31,6 +31,12 @@ export interface McpEventDefinition<Input extends Schema | undefined, Payload ex
   tags?: string[]
   /** OAuth scopes the access token must all carry to subscribe. */
   scopes?: string[]
+  /**
+   * Subscribable and pollable without a token on an endpoint with `anonymous: true`.
+   * Every other event there asks the caller to sign in. Cannot be combined with `scopes`:
+   * read `event.context.oauth` in `authorize` or `check` to do more for a signed-in caller.
+   */
+  public?: boolean
   _meta?: Record<string, unknown>
   /** Subscription arguments, validated before `authorize` and `check`. */
   inputSchema?: Input
@@ -110,8 +116,20 @@ export function defineMcpEvent<
   StandardTypedV1.InferInput<Payload>,
   Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
 > {
-  const { name, title, description, group, tags, scopes, _meta, authorize, check, match, payload } =
-    definition
+  const {
+    name,
+    title,
+    description,
+    group,
+    tags,
+    scopes,
+    public: isPublic,
+    _meta,
+    authorize,
+    check,
+    match,
+    payload,
+  } = definition
   const pollIntervalMs = definition.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
   const { payloadSchema } = definition
   type Args = Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
@@ -127,6 +145,7 @@ export function defineMcpEvent<
     group,
     tags,
     scopes,
+    ...(isPublic ? { public: true } : {}),
     _meta,
     [definitionSchemas]: { inputSchema: definition.inputSchema, payloadSchema },
     async emit(occurrences) {
@@ -148,7 +167,7 @@ export function defineMcpEvent<
     [buildDefinition](identity, into, notify) {
       // The events core has validated `args` against `inputSchema`.
       async function allow(args: Args, event: H3Event) {
-        requireAccount(event, false, 'event', identity.name)
+        requireAccount(event, isPublic, 'event', identity.name)
         requireScopes(event, scopes, 'event', identity.name)
         const mcpEvent = attachNotify(event, notify)
         if (authorize && !(await authorize(args, mcpEvent)))
