@@ -79,8 +79,6 @@ export interface McpCatalogPrompt extends McpCatalogEntry {
  * @experimental Part of the engine contract.
  */
 export interface McpCatalogEvent extends McpCatalogEntry {
-  /** Subscribable and pollable without authentication on an `anonymous: true` endpoint. */
-  public?: boolean
   inputSchema?: StandardTypedV1
   payloadSchema: StandardTypedV1
   /** Recommended delay before the next poll, in milliseconds. */

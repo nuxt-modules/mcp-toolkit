@@ -1642,7 +1642,7 @@ describe('webhook resilience and DX', () => {
     vi.unstubAllEnvs()
   })
 
-  it('derives a callback-scoped principal for public events while keeping private events authenticated', async () => {
+  it('requires an authenticated principal even for public events and re-verifies callbacks when the signing secret changes', async () => {
     const oauth = createMcpOAuth({
       resource: 'https://example.com/mcp',
       issuer: 'https://auth.example.com',
@@ -1657,48 +1657,39 @@ describe('webhook resilience and DX', () => {
       public: true,
       payloadSchema: z.object({ version: z.string() }),
     })
-    const privateEvent = defineMcpEvent({
-      name: 'audit.recorded',
-      payloadSchema: z.object({ id: z.string() }),
-    })
 
     const receiverA = createMockWebhookReceiver<{ version: string }>({
       url: 'https://client-a.example/mcp-hook',
     })
-    const receiverB = createMockWebhookReceiver<{ version: string }>({
-      url: 'https://client-b.example/mcp-hook',
+    const receiverRotated = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://client-a.example/mcp-hook',
     })
-    const routerFetch: typeof globalThis.fetch = (input, init) => {
-      const target =
-        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      return target.startsWith('https://client-a.example')
-        ? receiverA.fetch(input, init)
-        : receiverB.fetch(input, init)
-    }
+    let activeReceiver = receiverA
 
     const storage = memoryStorage()
     const handler = createMcpHandler({
       oauth,
       anonymous: true,
-      events: [publicEvent, privateEvent],
+      events: [publicEvent],
       eventsOptions: {
         chatgpt: false,
-        webhook: { storage, fetch: routerFetch },
+        webhook: {
+          storage,
+          fetch: (input, init) => activeReceiver.fetch(input, init),
+        },
       },
     })
 
-    const subA = await subscribeMcpEvent(handler, {
-      name: 'release.published',
-      delivery: { mode: 'webhook', url: receiverA.url, secret: receiverA.secret },
-    })
-    const subB = await subscribeMcpEvent(handler, {
-      name: 'release.published',
-      delivery: { mode: 'webhook', url: receiverB.url, secret: receiverB.secret },
-    })
-    expect(subA.id).not.toBe(subB.id)
+    // Unauthenticated callers cannot subscribe via webhook without an explicit webhook.principal.
+    await expect(
+      subscribeMcpEvent(handler, {
+        name: 'release.published',
+        delivery: { mode: 'webhook', url: receiverA.url, secret: receiverA.secret },
+      }),
+    ).rejects.toThrow(/authenticated caller/)
 
-    // Signed-in callers on a public event still get their OAuth sub as principal (distinct from anonymous).
-    const subSignedIn = await subscribeMcpEvent(
+    // Signed-in subscriber verifies once and reuses the 24h verification cache when secret is unchanged.
+    await subscribeMcpEvent(
       handler,
       {
         name: 'release.published',
@@ -1706,26 +1697,29 @@ describe('webhook resilience and DX', () => {
       },
       { headers: { authorization: 'Bearer valid-token' } },
     )
-    expect(subSignedIn.id).not.toBe(subA.id)
+    expect(receiverA.challenges).toHaveLength(1)
 
-    await expect(
-      subscribeMcpEvent(handler, {
-        name: 'audit.recorded',
+    await subscribeMcpEvent(
+      handler,
+      {
+        name: 'release.published',
         delivery: { mode: 'webhook', url: receiverA.url, secret: receiverA.secret },
-      }),
-    ).rejects.toThrow(/authenticated caller/)
+      },
+      { headers: { authorization: 'Bearer valid-token' } },
+    )
+    expect(receiverA.challenges).toHaveLength(1)
 
-    await publicEvent.emit({ eventId: 'rel-5', data: { version: '5.0.0' } })
-    expect(receiverA.deliveries.map((d) => d.data.version)).toEqual(['5.0.0', '5.0.0'])
-    expect(receiverB.deliveries.map((d) => d.data.version)).toEqual(['5.0.0'])
-
-    await unsubscribeMcpEvent(handler, {
-      name: 'release.published',
-      delivery: { mode: 'webhook', url: receiverA.url },
-    })
-    await publicEvent.emit({ eventId: 'rel-6', data: { version: '5.0.1' } })
-    expect(receiverA.deliveries).toHaveLength(3)
-    expect(receiverB.deliveries.map((d) => d.data.version)).toEqual(['5.0.0', '5.0.1'])
+    // Rotating the signing secret for the same (principal, url) forces a fresh verification challenge.
+    activeReceiver = receiverRotated
+    await subscribeMcpEvent(
+      handler,
+      {
+        name: 'release.published',
+        delivery: { mode: 'webhook', url: receiverRotated.url, secret: receiverRotated.secret },
+      },
+      { headers: { authorization: 'Bearer valid-token' } },
+    )
+    expect(receiverRotated.challenges).toHaveLength(1)
   })
 
   it('persists a write-ahead pending record before outbound fetch so mid-flight kills still retry', async () => {

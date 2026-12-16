@@ -183,7 +183,6 @@ export function defineMcpEvent<
         name: identity.name,
         title: identity.title,
         description,
-        ...(isPublic ? { public: true } : {}),
         inputSchema: resolveSchema(definition.inputSchema),
         payloadSchema: resolveSchema(payloadSchema)!,
         pollIntervalMs,

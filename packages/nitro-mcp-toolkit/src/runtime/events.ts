@@ -1025,15 +1025,15 @@ function webhookMethods(
     await subscriptions.remove(id)
   }
 
-  async function principal(event: H3Event, type: McpCatalogEvent, url: string): Promise<string> {
+  async function principal(event: H3Event): Promise<string> {
     const found = await principalOf(event)
-    if (found) return found
-    if (type.public) return `public:${(await sha256(url)).slice(0, 32)}`
-    throw new McpError({
-      code: FORBIDDEN,
-      status: 403,
-      message: 'Webhook subscriptions require an authenticated caller.',
-    })
+    if (!found)
+      throw new McpError({
+        code: FORBIDDEN,
+        status: 403,
+        message: 'Webhook subscriptions require an authenticated caller.',
+      })
+    return found
   }
 
   async function identify(params: Params, event: H3Event) {
@@ -1051,7 +1051,7 @@ function webhookMethods(
       })
     const refused = refuseCallbackUrl(url, allowInsecure)
     if (refused) throw invalidParams(refused)
-    const who = await principal(event, type, url as string)
+    const who = await principal(event)
     const id = `sub_${(await sha256(canonicalJson([who, url, type.name, args ?? null]))).slice(0, 32)}`
     return { type, args, url: url as string, secret, principal: who, id }
   }
@@ -1343,7 +1343,7 @@ function webhookMethods(
           shapes: live?.shapes ?? shapes.get(type.name)!,
         }
 
-        const verifiedKey = at(`verified:${await sha256(canonicalJson([who, url]))}`)
+        const verifiedKey = at(`verified:${await sha256(canonicalJson([who, url, secret]))}`)
         const verifiedUntil = (await storage.getItem(verifiedKey)) as number | null
         if (!verifiedUntil || verifiedUntil <= Date.now()) {
           const failure = await verifyCallback(send, subscription, allowInsecure)
