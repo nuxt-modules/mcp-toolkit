@@ -35,8 +35,9 @@ import { engineBatchLimit, engineBodyLimit, peekBody, sessionsEnabled } from './
 import { onClose } from './stream.ts'
 import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
-import { createEventsBinding, withSketchCapability } from './events.ts'
+import { createEventsBinding, withEventsCapabilities } from './events.ts'
 import type { McpEventsOptions } from './events.ts'
+import { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 import { feedback as createFeedback } from './feedback.ts'
 import { addAnalyticsArguments } from './intent.ts'
 import type { McpIntentOptions, McpModelOptions } from './intent.ts'
@@ -1077,6 +1078,39 @@ export function serveWithEngine<Plugins>(
   // Origin and auth alone, for a request the endpoint refuses before any engine serves it.
   const accessGate = createGate(spec)
 
+  function buildEventsContext(
+    event: H3Event,
+    body: Record<string, unknown>,
+    isModern: boolean,
+  ): void {
+    if (event.context.mcp) return
+    const params = isRecord(body.params) ? body.params : undefined
+    const meta = params && isRecord(params._meta) ? params._meta : undefined
+    const reqProtocol = event.req.headers.get('mcp-protocol-version') ?? undefined
+    const reqSession = stateful ? (event.req.headers.get('mcp-session-id') ?? undefined) : undefined
+    const clientInfo =
+      isModern && meta && isRecord(meta['io.modelcontextprotocol/clientInfo'])
+        ? (meta['io.modelcontextprotocol/clientInfo'] as { name: string; version: string })
+        : undefined
+    const clientCapabilities =
+      isModern && meta && isRecord(meta['io.modelcontextprotocol/clientCapabilities'])
+        ? (meta['io.modelcontextprotocol/clientCapabilities'] as Record<string, unknown>)
+        : undefined
+    event.context.mcp = {
+      era: isModern ? 'modern' : 'legacy',
+      protocolVersion: isModern ? MODERN_PROTOCOL_VERSION : (reqProtocol ?? '2025-11-25'),
+      ...(typeof body.id === 'string' || typeof body.id === 'number' ? { requestId: body.id } : {}),
+      ...(reqSession ? { sessionId: reqSession } : {}),
+      ...(clientInfo ? { clientInfo } : {}),
+      ...(clientCapabilities ? { clientCapabilities } : {}),
+      ...(meta ? { meta } : {}),
+      signal: event.req.signal,
+      notify: () => {},
+      progress: () => {},
+      log: () => {},
+    }
+  }
+
   const execute = async (event: H3Event): Promise<Response> => {
     if (installed.length) servedExtensions.set(event, installed)
     const { unknownNames } = selectTools(event.req.headers.get('x-mcp-tools'))
@@ -1107,10 +1141,50 @@ export function serveWithEngine<Plugins>(
       }
     }
 
+    let legacyInitialize = false
+    if (eventsServed && event.req.method === 'POST') {
+      const isModern = event.req.headers.get('mcp-protocol-version') === MODERN_PROTOCOL_VERSION
+      const eraAllowed = isModern ? era !== 'legacy' : era !== 'modern'
+      if (eraAllowed) {
+        if (isModern) {
+          if (event.req.headers.get('mcp-method') === 'events/stream') {
+            const refused = await accessGate(event)
+            if (refused) return refused
+            const body = await peekBody(event, engineBodyLimit(limits))
+            if (isRecord(body) && body.method === 'events/stream') {
+              buildEventsContext(event, body, true)
+              return eventsServed.stream(event, body, true)
+            }
+          }
+        } else {
+          const body = await peekBody(event, engineBodyLimit(limits))
+          if (isRecord(body) && typeof body.method === 'string') {
+            if (body.method === 'initialize') {
+              legacyInitialize = true
+            } else if (body.method === 'events/stream') {
+              const refused = await accessGate(event)
+              if (refused) return refused
+              buildEventsContext(event, body, false)
+              return eventsServed.stream(event, body, false)
+            } else if (body.method.startsWith('events/')) {
+              const refused = await accessGate(event)
+              if (refused) return refused
+              buildEventsContext(event, body, false)
+              return eventsServed.dispatchLegacy(event, body)
+            }
+          }
+        }
+      }
+    }
+
     const response = await handler.handle(event)
-    return sketchCapability && event.req.headers.get('mcp-method') === 'server/discover'
-      ? withSketchCapability(response)
-      : response
+    if (response.status === 200) {
+      if (legacyInitialize)
+        return withEventsCapabilities(response, { extension: true, sketch: sketchCapability })
+      if (sketchCapability && event.req.headers.get('mcp-method') === 'server/discover')
+        return withEventsCapabilities(response, { extension: false, sketch: true })
+    }
+    return response
   }
 
   // What a request refused during authentication or `authorize` tells the client.

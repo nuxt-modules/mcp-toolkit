@@ -90,7 +90,7 @@ export interface McpCatalogEvent extends McpCatalogEntry {
     args: unknown,
     position: McpEventPosition,
     event: H3Event,
-    method?: 'events/poll' | 'events/subscribe',
+    method?: 'events/poll' | 'events/subscribe' | 'events/stream',
   ): Promise<McpEventCheckResult>
   /** Whether a subscription with these arguments receives an emitted occurrence. */
   match?(

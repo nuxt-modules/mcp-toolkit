@@ -19,7 +19,15 @@ import type {
   McpWebhookSubscription,
 } from '../src/runtime/index.ts'
 import { refuseCallbackUrl } from '../src/runtime/webhook.ts'
-import { createMockWebhookReceiver, pollMcpEvent, subscribeMcpEvent } from '../src/testing/index.ts'
+import {
+  createMcpTestClient,
+  createMockWebhookReceiver,
+  listMcpEvents,
+  pollMcpEvent,
+  streamMcpEvent,
+  subscribeMcpEvent,
+  unsubscribeMcpEvent,
+} from '../src/testing/index.ts'
 import { mcpRequest } from './helpers/request.ts'
 import { memoryStorage } from './helpers/storage.ts'
 
@@ -270,7 +278,7 @@ describe('MCP Events', () => {
     ])
   })
 
-  it('is not served to 2025-era clients', async () => {
+  it('advertises and serves events to 2025-era clients unless era is modern-only', async () => {
     const handler = serve()
     const init = await handler.fetch(
       mcpRequest(
@@ -283,8 +291,35 @@ describe('MCP Events', () => {
         { version: '2025-11-25' },
       ),
     )
+    expect(init.status).toBe(200)
     const body = await init.text()
-    expect(body).not.toContain(EVENTS_EXTENSION)
+    expect(body).toContain(EVENTS_EXTENSION)
+    expect(body).toContain('"events":{}')
+
+    const listed = await listMcpEvents(handler, { era: 'legacy' })
+    expect(listed.map((e) => e.name)).toEqual(['ticket.updated', 'broken', 'billing.paid'])
+
+    const polled = await pollMcpEvent(
+      handler,
+      { name: 'ticket.updated', arguments: { queue: 'web' }, cursor: '0' },
+      { era: 'legacy' },
+    )
+    expect(polled.events.map((e) => e.eventId)).toEqual(['c1', 'c3'])
+
+    // Endpoints restricted to era: 'modern' still reject 2025-* clients.
+    const modernOnly = serve({ era: 'modern' })
+    const refusedInit = await modernOnly.fetch(
+      mcpRequest(
+        'initialize',
+        {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'probe', version: '1.0.0' },
+        },
+        { version: '2025-11-25' },
+      ),
+    )
+    expect(refusedInit.status).toBe(400)
   })
 })
 
@@ -1127,5 +1162,256 @@ describe('events/subscribe observer method and createMcpEventLog()', () => {
 
     await log.clear()
     expect(await log.poll({ cursor: null })).toEqual({ events: [], cursor: '0' })
+  })
+})
+
+describe('MCP Events SSE push delivery (events/stream) and 2025-* transport', () => {
+  it('advertises push delivery, streams active + replay + live emit + heartbeats, and filters via match/payload', async () => {
+    const log = createMcpEventLog<{ project: string; status: string }>()
+    const methods: string[] = []
+    const deploy = defineMcpEvent({
+      name: 'deploy.finished',
+      description: 'Fires when a deploy completes.',
+      inputSchema: z.object({ project: z.string() }),
+      payloadSchema: z.object({ project: z.string(), status: z.string() }),
+      check: (args, position) => log.poll(position, (occ) => occ.data.project === args.project),
+      match: (args, occurrence) => occurrence.data.project === args.project,
+      payload: (occurrence) =>
+        occurrence.data.status === 'hidden'
+          ? null
+          : { project: occurrence.data.project, status: occurrence.data.status },
+    })
+
+    const handler = createMcpHandler({
+      events: [deploy],
+      eventsOptions: {
+        stream: { heartbeatMs: 100, minHeartbeatMs: 25, maxHeartbeatMs: 500 },
+      },
+      observers: [
+        {
+          name: 'method-recorder',
+          operation(info) {
+            methods.push(info.method)
+          },
+        },
+      ],
+    })
+
+    const listed = await listMcpEvents(handler)
+    expect(listed[0]?.delivery).toEqual(['poll', 'push'])
+
+    // Pre-populate one backlog event to verify replay on stream open.
+    await log.append({
+      eventId: 'dep-1',
+      data: { project: 'web', status: 'ready' },
+    })
+
+    await using stream = await streamMcpEvent<{ project: string; status: string }>(handler, {
+      name: 'deploy.finished',
+      arguments: { project: 'web' },
+      cursor: '0',
+      heartbeatMs: 40,
+    })
+
+    expect(stream.active).toEqual({ cursor: '0', truncated: false, heartbeatMs: 40 })
+    expect(methods).toEqual(['events/stream'])
+
+    const replayed = await stream.nextEvent()
+    expect(replayed.eventId).toBe('dep-1')
+    expect(replayed.data).toEqual({ project: 'web', status: 'ready' })
+    expect(replayed.cursor).toBe('1')
+    expect(replayed._meta).toEqual({ 'io.modelcontextprotocol/subscriptionId': 1 })
+
+    // Non-matching project and payload-skipped occurrence do not arrive; matching one does.
+    await deploy.emit({ eventId: 'dep-other', cursor: '2', data: { project: 'api', status: 'ok' } })
+    await deploy.emit({
+      eventId: 'dep-secret',
+      cursor: '3',
+      data: { project: 'web', status: 'hidden' },
+    })
+    const live = await log.append({
+      eventId: 'dep-4',
+      data: { project: 'web', status: 'promoted' },
+    })
+    await deploy.emit(live)
+
+    const pushed = await stream.nextEvent()
+    expect(pushed.eventId).toBe('dep-4')
+    expect(pushed.data).toEqual({ project: 'web', status: 'promoted' })
+    expect(pushed.cursor).toBe(live.cursor)
+
+    const beat = await stream.nextHeartbeat()
+    expect(beat.cursor).toBe(live.cursor)
+  })
+
+  it('supports push-only events without check or webhook, enforces maxStreams, and handles termination + Vercel deadline', async () => {
+    const ping = defineMcpEvent({
+      name: 'ping.fired',
+      payloadSchema: z.object({ seq: z.number() }),
+      authorize: (_args, event) => Boolean(event.context.oauth?.sub),
+    })
+
+    const handler = createMcpHandler({
+      events: [ping],
+      eventsOptions: {
+        chatgpt: false,
+        stream: { maxStreams: 1, heartbeatMs: 5000 },
+      },
+      auth: {
+        validate: ({ token }, event) => {
+          event.context.oauth = { sub: token }
+          return true
+        },
+      },
+    })
+
+    const listed = await listMcpEvents(handler, { headers: { authorization: 'Bearer alice' } })
+    expect(listed[0]?.delivery).toEqual(['push'])
+
+    // Open 1 stream (fills maxStreams: 1)
+    const stream = await streamMcpEvent<{ seq: number }>(
+      handler,
+      { name: 'ping.fired' },
+      { headers: { authorization: 'Bearer alice' } },
+    )
+    expect(stream.active.cursor).toBeNull()
+
+    // Second concurrent stream fails before SSE opens with ResourceExhausted (-32025 / 429)
+    await expect(
+      streamMcpEvent(handler, { name: 'ping.fired' }, { headers: { authorization: 'Bearer bob' } }),
+    ).rejects.toMatchObject({ code: -32025, status: 429 })
+
+    await ping.emit({ eventId: 'p-1', data: { seq: 1 } })
+    const ev = await stream.nextEvent()
+    expect(ev.data).toEqual({ seq: 1 })
+    expect(ev.cursor).toBeNull()
+
+    // Revoking alice terminates the stream with notifications/events/terminated + complete result
+    await ping.terminate({ principal: 'alice' })
+    await stream.waitForClose()
+    expect(stream.terminated).toMatchObject({
+      code: -32024,
+      data: { reason: 'access_revoked' },
+    })
+    expect(stream.completed).toBe(true)
+
+    // Capacity is freed after close, and Vercel deadline closes gracefully with complete result
+    const VERCEL = Symbol.for('@vercel/request-context')
+    const deadline = Date.now() + 5050
+    Reflect.set(globalThis, VERCEL, { get: () => ({ deadline }) })
+    try {
+      const shortStream = await streamMcpEvent<{ seq: number }>(
+        handler,
+        { name: 'ping.fired' },
+        { headers: { authorization: 'Bearer bob' } },
+      )
+      await shortStream.waitForClose()
+      expect(shortStream.completed).toBe(true)
+    } finally {
+      Reflect.deleteProperty(globalThis, VERCEL)
+    }
+  })
+
+  it('refuses events/stream when stream is disabled and rejects Mcp-Name header mismatches', async () => {
+    const handler = serve()
+    await expect(
+      streamMcpEvent(handler, { name: 'ticket.updated', arguments: { queue: 'web' } }),
+    ).rejects.toMatchObject({ code: -32014, status: 400 })
+
+    const streamingHandler = serve({ eventsOptions: { chatgpt: false, stream: true } })
+    const badHeader = await streamingHandler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream, application/json',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'events/stream',
+          'mcp-name': 'wrong.name',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'events/stream',
+          params: { name: 'ticket.updated', arguments: { queue: 'web' } },
+        }),
+      }),
+    )
+    expect(badHeader.status).toBe(400)
+    expect(await badHeader.json()).toMatchObject({
+      error: { code: -32020 },
+    })
+  })
+
+  it('serves events/list, events/poll, events/subscribe, events/unsubscribe, and events/stream to 2025-11-25 legacy clients', async () => {
+    const log = createMcpEventLog<{ msg: string }>()
+    const notice = defineMcpEvent({
+      name: 'notice.posted',
+      payloadSchema: z.object({ msg: z.string() }),
+      check: (_args, pos) => log.poll(pos),
+    })
+    const receiver = createMockWebhookReceiver()
+    const handler = createMcpHandler({
+      events: [notice],
+      eventsOptions: {
+        stream: { heartbeatMs: 1000, minHeartbeatMs: 50 },
+        webhook: {
+          allowInsecureCallbacks: true,
+          principal: () => 'legacy-user',
+          fetch: receiver.fetch,
+        },
+      },
+    })
+
+    // Verify raw 2025-11-25 initialize advertises both SEP-3415 extension and ChatGPT sketch capability.
+    const rawInit = await handler.fetch(
+      mcpRequest(
+        'initialize',
+        {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'legacy-probe', version: '1.0.0' },
+        },
+        { version: '2025-11-25' },
+      ),
+    )
+    const rawInitText = await rawInit.text()
+    expect(rawInitText).toContain('"events":{}')
+    expect(rawInitText).toContain(`"${EVENTS_EXTENSION}":{}`)
+
+    await using client = await createMcpTestClient(handler, { era: 'legacy' })
+
+    const listed = await client.listEvents()
+    expect(listed[0]?.delivery).toEqual(['poll', 'push', 'webhook'])
+
+    const sub = await client.subscribeEvent({
+      name: 'notice.posted',
+      delivery: { url: receiver.url, secret: receiver.secret },
+    })
+    expect(sub.id).toMatch(/^sub_/)
+
+    await using stream = await client.streamEvent<{ msg: string }>({
+      name: 'notice.posted',
+      cursor: null,
+    })
+
+    const occ = await log.append({ eventId: 'n-1', data: { msg: 'hello 2025' } })
+    await notice.emit(occ)
+
+    const streamed = await stream.nextEvent()
+    expect(streamed.data).toEqual({ msg: 'hello 2025' })
+    expect(receiver.deliveries.map((d) => d.eventId)).toEqual(['n-1'])
+
+    const polled = await client.pollEvent<{ msg: string }>({
+      name: 'notice.posted',
+      cursor: '0',
+    })
+    expect(polled.events.map((e) => e.data.msg)).toEqual(['hello 2025'])
+
+    await unsubscribeMcpEvent(
+      handler,
+      { name: 'notice.posted', delivery: { url: receiver.url } },
+      { era: 'legacy' },
+    )
   })
 })

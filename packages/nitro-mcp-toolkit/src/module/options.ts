@@ -3,7 +3,7 @@ import type { Icon } from '../runtime/spec.ts'
 import type { DefinitionDir } from './discover.ts'
 import type { McpEra, McpLimitsOptions } from '../runtime/handler.ts'
 import type { McpOAuthSetup } from '../runtime/oauth.ts'
-import type { McpEventsOptions } from '../runtime/events.ts'
+import type { McpEventsOptions, McpStreamOptions } from '../runtime/events.ts'
 import type { McpWebhookOptions } from '../runtime/webhook.ts'
 
 /**
@@ -140,6 +140,9 @@ export interface McpServerOptions {
 
 /** The JSON-serializable subset of `eventsOptions`. @experimental */
 export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'> {
+  stream?:
+    | boolean
+    | Pick<McpStreamOptions, 'heartbeatMs' | 'minHeartbeatMs' | 'maxHeartbeatMs' | 'maxStreams'>
   webhook?:
     | boolean
     | (Pick<McpWebhookOptions, 'ttlMs' | 'maxTtlMs' | 'allowInsecureCallbacks'> & {

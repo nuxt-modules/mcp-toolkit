@@ -1,7 +1,16 @@
-import { configError, isRecord, McpError, SEP_3415_ERROR_CODES } from './errors.ts'
+import {
+  asProtocolError,
+  configError,
+  isRecord,
+  McpError,
+  protocolData,
+  SEP_3415_ERROR_CODES,
+} from './errors.ts'
 import { defineMcpExtension } from './extension.ts'
 import { describeIssues, jsonSchema, validate } from './schema.ts'
 import { sha256 } from './encoding.ts'
+import { eventData, splitEvents } from './stream.ts'
+import { vercelDeadline } from './vercel-telemetry.ts'
 import {
   VERIFIED_FOR_MS,
   canonicalJson,
@@ -20,6 +29,7 @@ import type {
   McpEventCheckResult,
   McpEventOccurrence,
   McpEventPosition,
+  McpEventSubscriber,
 } from './definition.ts'
 import type {
   McpEventDelivery,
@@ -33,10 +43,15 @@ import type {
 /** The extension identifier SEP-3415 assigns to MCP Events. */
 export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events'
 
+const SUBSCRIPTION_ID_META = 'io.modelcontextprotocol/subscriptionId'
 const INVALID_PARAMS = -32602
+const METHOD_NOT_FOUND = -32601
+const INTERNAL_ERROR = -32603
 const {
+  HeaderMismatch: HEADER_MISMATCH,
   NotFound: NOT_FOUND,
   Forbidden: FORBIDDEN,
+  ResourceExhausted: RESOURCE_EXHAUSTED,
   Unsupported: UNSUPPORTED,
   CallbackEndpointError: CALLBACK_ENDPOINT_ERROR,
 } = SEP_3415_ERROR_CODES
@@ -44,11 +59,35 @@ const DEFAULT_TTL_MS = 86_400_000
 const MAX_TTL_MS = 604_800_000
 const DEFAULT_MAX_EVENTS = 100
 const MAX_EVENTS = 1000
-/** The most occurrences a subscribe replays from its cursor. */
+/** The most occurrences a subscribe or stream replays from its cursor. */
 const MAX_REPLAY = 1000
+const DEFAULT_HEARTBEAT_MS = 30_000
+const MIN_HEARTBEAT_MS = 1_000
+const MAX_HEARTBEAT_MS = 60_000
+const DEFAULT_MAX_STREAMS = 1024
+/** Time left before a platform deadline (Vercel `maxDuration`) to close a stream cleanly. */
+const STREAM_DEADLINE_MARGIN_MS = 5000
 
 type Params = Record<string, unknown>
 type EventsMethod = (params: Params, event: H3Event) => Promise<Record<string, unknown>>
+type JsonRpcId = string | number
+
+/** Options for SSE push delivery (`events/stream`). @experimental */
+export interface McpStreamOptions {
+  /** Default heartbeat interval in milliseconds. @default 30000 */
+  heartbeatMs?: number
+  /** Minimum heartbeat interval clients may request in milliseconds. @default 1000 */
+  minHeartbeatMs?: number
+  /** Maximum heartbeat interval clients may request in milliseconds. @default 60000 */
+  maxHeartbeatMs?: number
+  /** Maximum concurrent open `events/stream` connections on one endpoint. @default 1024 */
+  maxStreams?: number
+  /**
+   * Identify the subscribing caller for `subscriber.principal` and `terminate()`.
+   * Defaults to `webhook.principal` if configured, else `event.context.oauth?.sub`.
+   */
+  principal?: (event: H3Event) => string | undefined | Promise<string | undefined>
+}
 
 /** Options for MCP Events on one endpoint. @experimental */
 export interface McpEventsOptions {
@@ -60,6 +99,14 @@ export interface McpEventsOptions {
    * @default true
    */
   chatgpt?: boolean
+  /**
+   * Serve SSE push delivery (`events/stream`): a long-lived POST returning
+   * `text/event-stream` notifications (`notifications/events/active`,
+   * `notifications/events/event`, `notifications/events/heartbeat`,
+   * `notifications/events/terminated`) followed by a `complete` result when
+   * the server closes the stream.
+   */
+  stream?: boolean | McpStreamOptions
   /**
    * Serve webhook delivery: `events/subscribe`, `events/unsubscribe`, and a
    * signed POST to each subscriber when an event type is emitted. Requires an
@@ -109,7 +156,7 @@ async function read(
   args: unknown,
   position: McpEventPosition,
   event: H3Event,
-  method: 'events/poll' | 'events/subscribe' = 'events/poll',
+  method: 'events/poll' | 'events/subscribe' | 'events/stream' = 'events/poll',
 ): Promise<McpEventCheckResult> {
   const checked = await type.poll!(args, position, event, method)
   // A read that starts from now returns only the position to resume from.
@@ -136,6 +183,69 @@ function positionOf(params: Params): Pick<McpEventPosition, 'cursor' | 'maxAgeMs
   return { cursor, ...(maxAgeMs !== undefined ? { maxAgeMs } : {}) }
 }
 
+function optionalPositiveInteger(params: Params, key: string): number | undefined {
+  const value = params[key]
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0)
+    throw invalidParams(`${key} must be a positive integer.`)
+  return value
+}
+
+function jsonRpcIdOf(body: Record<string, unknown>): JsonRpcId {
+  const { id } = body
+  if (typeof id === 'string' || (typeof id === 'number' && Number.isInteger(id))) return id
+  throw invalidParams('Request id must be a string or integer.')
+}
+
+function jsonRpcResponse(
+  body: Record<string, unknown>,
+  status: number,
+  sessionId?: string,
+): Response {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (sessionId) headers['mcp-session-id'] = sessionId
+  return new Response(JSON.stringify(body), { status, headers })
+}
+
+function errorResponse(
+  error: unknown,
+  id: JsonRpcId | null,
+  isModern: boolean,
+  chatgpt: boolean,
+  sessionId?: string,
+): Response {
+  const mapped = (() => {
+    try {
+      if (chatgpt) sketchError(error)
+      throw error
+    } catch (caught) {
+      return caught
+    }
+  })()
+  const protocol = asProtocolError(mapped)
+  const code = protocol ? protocol.code : INTERNAL_ERROR
+  const message = protocol ? protocol.message : 'Internal error'
+  const data = protocol ? protocolData(protocol) : undefined
+  // On 2026-07-28, JSON-RPC errors carry their HTTP status; on 2025-*, only
+  // 401/403 OAuth challenges keep their HTTP status while JSON-RPC errors use 200.
+  const status = protocol
+    ? isModern || protocol.status === 401 || protocol.status === 403
+      ? protocol.status
+      : 200
+    : isModern
+      ? 500
+      : 200
+  return jsonRpcResponse(
+    {
+      jsonrpc: '2.0',
+      id,
+      error: { code, message, ...(data ? { data } : {}) },
+    },
+    status,
+    sessionId,
+  )
+}
+
 function wireOccurrence(
   name: string,
   { eventId, timestamp, data, _meta }: McpEventOccurrence,
@@ -145,18 +255,44 @@ function wireOccurrence(
 }
 
 /** @internal */
+export interface McpEventsBinding {
+  extension: McpExtension
+  retry: () => Promise<void>
+  chatgpt: boolean
+  /** Serve `events/stream` SSE push on both 2026-07-28 and 2025-*. */
+  stream: (event: H3Event, body: Record<string, unknown>, isModern: boolean) => Promise<Response>
+  /** Serve `events/*` JSON-RPC methods for 2025-* clients. */
+  dispatchLegacy: (event: H3Event, body: Record<string, unknown>) => Promise<Response>
+}
+
+interface ActiveEventStream {
+  id: string
+  requestId: JsonRpcId
+  name: string
+  principal: string
+  args: unknown
+  subscriber: McpEventSubscriber
+  cursor: string | null
+  meta: Record<string, unknown>
+  write: (message: Record<string, unknown>) => void
+  resetHeartbeat: () => void
+  closeGracefully: () => void
+}
+
+/** @internal */
 export function createEventsBinding(
   events: readonly McpCatalogEvent[],
   options: McpEventsOptions = {},
   report: (delivery: McpEventDelivery) => void,
-): { extension: McpExtension; retry: () => Promise<void> } {
+): McpEventsBinding {
   const chatgpt = options.chatgpt ?? true
+  const streamOptions = options.stream === true ? {} : options.stream || undefined
   const webhook = options.webhook === true ? {} : options.webhook || undefined
-  const undeliverable = webhook ? [] : events.filter((type) => !type.poll)
+  const undeliverable = webhook || streamOptions ? [] : events.filter((type) => !type.poll)
   if (undeliverable.length)
     throw configError(
       'mcp.EVENT_NOT_DELIVERABLE',
-      `The event types ${undeliverable.map((type) => JSON.stringify(type.name)).join(', ')} have no check function, and the endpoint does not serve webhook delivery.`,
+      `The event types ${undeliverable.map((type) => JSON.stringify(type.name)).join(', ')} have no check function, and the endpoint does not serve stream or webhook delivery.`,
     )
   const byName = new Map(events.map((type) => [type.name, type]))
   // Converted once, so a schema that cannot be advertised fails at startup.
@@ -164,7 +300,11 @@ export function createEventsBinding(
     name: type.name,
     ...(type.title ? { title: type.title } : {}),
     ...(type.description ? { description: type.description } : {}),
-    delivery: [...(type.poll ? ['poll'] : []), ...(webhook ? ['webhook'] : [])],
+    delivery: [
+      ...(type.poll ? ['poll'] : []),
+      ...(streamOptions ? ['push'] : []),
+      ...(webhook ? ['webhook'] : []),
+    ],
     inputSchema: type.inputSchema ? jsonSchema(type.inputSchema, 'input') : { type: 'object' },
     payloadSchema: jsonSchema(type.payloadSchema, 'output'),
     ...(type._meta ? { _meta: type._meta } : {}),
@@ -188,7 +328,7 @@ export function createEventsBinding(
     if (!type.poll)
       throw new McpError({
         code: UNSUPPORTED,
-        message: `The event ${JSON.stringify(type.name)} is delivered by webhook only.`,
+        message: `The event ${JSON.stringify(type.name)} does not support poll delivery.`,
         data: { feature: 'deliveryMode', value: 'poll' },
       })
     const args = await argumentsOf(type, params)
@@ -207,6 +347,340 @@ export function createEventsBinding(
       truncated: checked.cursor !== null && checked.truncated === true,
       hasMore: checked.hasMore === true,
       nextPollMs: type.pollIntervalMs,
+    }
+  }
+
+  // Live SSE push subscriptions (`events/stream`).
+  const activeStreams = new Set<ActiveEventStream>()
+  const minHeartbeatMs = streamOptions?.minHeartbeatMs ?? MIN_HEARTBEAT_MS
+  const maxHeartbeatMs = Math.max(minHeartbeatMs, streamOptions?.maxHeartbeatMs ?? MAX_HEARTBEAT_MS)
+  const defaultHeartbeatMs = Math.min(
+    Math.max(streamOptions?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS, minHeartbeatMs),
+    maxHeartbeatMs,
+  )
+  const maxStreams = streamOptions?.maxStreams ?? DEFAULT_MAX_STREAMS
+
+  async function projectForSubscriber(
+    type: McpCatalogEvent,
+    subscriber: McpEventSubscriber,
+    occurrence: McpEventOccurrence,
+  ): Promise<unknown> {
+    if (!type.payload) return occurrence.data
+    const data = await type.payload(occurrence, subscriber)
+    if (data === null) return null
+    const { issues } = await validate(type.payloadSchema, data)
+    if (issues)
+      throw new TypeError(
+        `The payload of ${JSON.stringify(type.name)} for a subscriber does not match its payloadSchema: ${describeIssues(issues)}.`,
+      )
+    return data
+  }
+
+  if (streamOptions) {
+    for (const type of events) {
+      type.onEmit(async (occurrences) => {
+        const subscribers = [...activeStreams].filter((entry) => entry.name === type.name)
+        if (!subscribers.length) return
+        await Promise.all(
+          subscribers.map(async (entry) => {
+            for (const occurrence of occurrences) {
+              try {
+                if (type.match && !(await type.match(entry.args, occurrence, entry.subscriber)))
+                  continue
+                const data = await projectForSubscriber(type, entry.subscriber, occurrence)
+                if (data === null) continue
+                const nextCursor = type.poll ? (occurrence.cursor ?? entry.cursor) : null
+                entry.cursor = nextCursor
+                entry.write({
+                  jsonrpc: '2.0',
+                  method: 'notifications/events/event',
+                  params: {
+                    ...wireOccurrence(type.name, { ...occurrence, data }, new Date().toISOString()),
+                    cursor: nextCursor,
+                    _meta: entry.meta,
+                  },
+                })
+                entry.resetHeartbeat()
+              } catch (error) {
+                entry.write({
+                  jsonrpc: '2.0',
+                  method: 'notifications/events/error',
+                  params: {
+                    error: {
+                      code: INTERNAL_ERROR,
+                      message: error instanceof Error ? error.message : 'Internal error',
+                    },
+                    _meta: entry.meta,
+                  },
+                })
+              }
+            }
+          }),
+        )
+      })
+      type.onTerminate(async ({ principal: who, match }) => {
+        const subscribers = [...activeStreams].filter(
+          (entry) => entry.name === type.name && entry.principal === who,
+        )
+        for (const entry of subscribers) {
+          if (match && !(await match(entry.args))) continue
+          entry.write({
+            jsonrpc: '2.0',
+            method: 'notifications/events/terminated',
+            params: {
+              error: {
+                code: chatgpt ? sketchCode(FORBIDDEN) : FORBIDDEN,
+                message: `Access to ${JSON.stringify(type.name)} was revoked.`,
+                data: { reason: 'access_revoked' },
+              },
+              _meta: entry.meta,
+            },
+          })
+          entry.closeGracefully()
+        }
+      })
+    }
+  }
+
+  async function openStream(
+    event: H3Event,
+    body: Record<string, unknown>,
+    isModern: boolean,
+  ): Promise<Response> {
+    const sessionId = event.context.mcp?.sessionId
+    let id: JsonRpcId
+    try {
+      id = jsonRpcIdOf(body)
+    } catch (error) {
+      return errorResponse(error, null, isModern, chatgpt, sessionId)
+    }
+
+    try {
+      const params = isRecord(body.params) ? body.params : {}
+      if (isModern) {
+        const headerMethod = event.req.headers.get('mcp-method')
+        if (headerMethod && headerMethod !== 'events/stream')
+          throw new McpError({
+            code: HEADER_MISMATCH,
+            status: 400,
+            message: `Mcp-Method header ${JSON.stringify(headerMethod)} does not match method "events/stream".`,
+          })
+        const headerName = event.req.headers.get('mcp-name')
+        if (headerName !== null && typeof params.name === 'string' && headerName !== params.name)
+          throw new McpError({
+            code: HEADER_MISMATCH,
+            status: 400,
+            message: `Mcp-Name header ${JSON.stringify(headerName)} does not match params.name ${JSON.stringify(params.name)}.`,
+          })
+      }
+
+      if (!streamOptions)
+        throw new McpError({
+          code: UNSUPPORTED,
+          status: 400,
+          message: 'events/stream push delivery is not enabled on this endpoint.',
+          data: { feature: 'deliveryMode', value: 'push' },
+        })
+
+      const type = typeOf(params)
+      const args = await argumentsOf(type, params)
+      const position = positionOf(params)
+      const requestedHeartbeat = optionalPositiveInteger(params, 'heartbeatMs')
+      const heartbeatMs = Math.min(
+        Math.max(requestedHeartbeat ?? defaultHeartbeatMs, minHeartbeatMs),
+        maxHeartbeatMs,
+      )
+
+      await type.authorize(args, event)
+
+      if (activeStreams.size >= maxStreams)
+        throw new McpError({
+          code: RESOURCE_EXHAUSTED,
+          status: 429,
+          message: 'Too many active event streams.',
+          data: { limit: 'subscriptions', max: maxStreams },
+        })
+
+      const streamPrincipalOf =
+        streamOptions.principal ??
+        webhook?.principal ??
+        ((e: H3Event) => {
+          const sub = e.context.oauth?.sub
+          return typeof sub === 'string' && sub ? sub : undefined
+        })
+      const streamPrincipal = (await streamPrincipalOf(event)) ?? ''
+      const streamId = `stream_${randomId()}`
+      const subscriber: McpEventSubscriber = {
+        id: streamId,
+        principal: streamPrincipal,
+        name: type.name,
+        arguments: args ?? null,
+      }
+
+      let replay: Array<{ occurrence: McpEventOccurrence; data: unknown }> = []
+      let truncated = false
+      let initialCursor: string | null = null
+      let afterReplayCursor: string | null = null
+      if (type.poll) {
+        const checked = await read(
+          type,
+          args,
+          { ...position, maxEvents: MAX_REPLAY },
+          event,
+          'events/stream',
+        )
+        truncated =
+          checked.cursor !== null && (checked.truncated === true || checked.hasMore === true)
+        initialCursor = checked.events.length ? position.cursor : checked.cursor
+        afterReplayCursor = checked.cursor
+        for (const occurrence of checked.events) {
+          const data = await projectForSubscriber(type, subscriber, occurrence)
+          if (data !== null) replay.push({ occurrence, data })
+        }
+      }
+
+      const encoder = new TextEncoder()
+      const meta: Record<string, unknown> = { [SUBSCRIPTION_ID_META]: id }
+      let closed = false
+      let heartbeatTimer: ReturnType<typeof setTimeout> | undefined
+      let deadlineTimer: ReturnType<typeof setTimeout> | undefined
+      let entry: ActiveEventStream | undefined
+      let onAbort: (() => void) | undefined
+
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        if (entry) activeStreams.delete(entry)
+        if (heartbeatTimer) clearTimeout(heartbeatTimer)
+        if (deadlineTimer) clearTimeout(deadlineTimer)
+        if (onAbort) event.req.signal?.removeEventListener('abort', onAbort)
+      }
+
+      const readable = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const write = (message: Record<string, unknown>) => {
+            if (closed) return
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(message)}\n\n`))
+            } catch {
+              cleanup()
+            }
+          }
+
+          const resetHeartbeat = () => {
+            if (heartbeatTimer) clearTimeout(heartbeatTimer)
+            if (closed) return
+            heartbeatTimer = setTimeout(() => {
+              if (closed || !entry) return
+              write({
+                jsonrpc: '2.0',
+                method: 'notifications/events/heartbeat',
+                params: { cursor: entry.cursor, _meta: meta },
+              })
+              resetHeartbeat()
+            }, heartbeatMs)
+          }
+
+          const closeGracefully = () => {
+            if (closed) return
+            write({
+              jsonrpc: '2.0',
+              id,
+              result: { resultType: 'complete', _meta: meta },
+            })
+            cleanup()
+            try {
+              controller.close()
+            } catch {
+              // Stream already closed by peer.
+            }
+          }
+
+          onAbort = () => {
+            cleanup()
+            try {
+              controller.close()
+            } catch {
+              // Stream already closed by peer.
+            }
+          }
+
+          entry = {
+            id: streamId,
+            requestId: id,
+            name: type.name,
+            principal: streamPrincipal,
+            args: args ?? null,
+            subscriber,
+            cursor: initialCursor,
+            meta,
+            write,
+            resetHeartbeat,
+            closeGracefully,
+          }
+
+          activeStreams.add(entry)
+          if (event.req.signal?.aborted) {
+            onAbort()
+            return
+          }
+          event.req.signal?.addEventListener('abort', onAbort, { once: true })
+
+          // Confirm subscription first, then deliver any replayed backlog.
+          write({
+            jsonrpc: '2.0',
+            method: 'notifications/events/active',
+            params: {
+              cursor: initialCursor,
+              truncated,
+              heartbeatMs,
+              _meta: meta,
+            },
+          })
+
+          const now = new Date().toISOString()
+          for (const [index, item] of replay.entries()) {
+            const occurrenceCursor =
+              index === replay.length - 1
+                ? afterReplayCursor
+                : (item.occurrence.cursor ?? afterReplayCursor)
+            entry.cursor = occurrenceCursor
+            write({
+              jsonrpc: '2.0',
+              method: 'notifications/events/event',
+              params: {
+                ...wireOccurrence(type.name, { ...item.occurrence, data: item.data }, now),
+                cursor: occurrenceCursor,
+                _meta: meta,
+              },
+            })
+          }
+          if (afterReplayCursor !== null) entry.cursor = afterReplayCursor
+
+          resetHeartbeat()
+
+          const deadline = vercelDeadline()
+          if (deadline !== undefined) {
+            deadlineTimer = setTimeout(
+              () => closeGracefully(),
+              Math.max(0, deadline - Date.now() - STREAM_DEADLINE_MARGIN_MS),
+            )
+          }
+        },
+        cancel() {
+          cleanup()
+        },
+      })
+
+      const headers: Record<string, string> = {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+      }
+      if (sessionId) headers['mcp-session-id'] = sessionId
+      return new Response(readable, { status: 200, headers })
+    } catch (error) {
+      return errorResponse(error, id, isModern, chatgpt, sessionId)
     }
   }
 
@@ -230,20 +704,62 @@ export function createEventsBinding(
       )
     : undefined
   if (served) Object.assign(methods, served.methods)
+
+  const wrappedMethods = Object.fromEntries(
+    Object.entries(methods).map(([name, run]) => [
+      name,
+      chatgpt
+        ? (params: Params | undefined, event: H3Event) =>
+            run(params ?? {}, event).catch(sketchError)
+        : (params: Params | undefined, event: H3Event) => run(params ?? {}, event),
+    ]),
+  )
+
+  async function dispatchLegacy(event: H3Event, body: Record<string, unknown>): Promise<Response> {
+    const sessionId = event.context.mcp?.sessionId
+    const method = typeof body.method === 'string' ? body.method : ''
+    let id: JsonRpcId
+    try {
+      id = jsonRpcIdOf(body)
+    } catch (error) {
+      return errorResponse(error, null, false, chatgpt, sessionId)
+    }
+
+    const run = methods[method]
+    if (!run) {
+      return errorResponse(
+        new McpError({
+          code: METHOD_NOT_FOUND,
+          status: 404,
+          message: `Method not found: ${method}`,
+        }),
+        id,
+        false,
+        chatgpt,
+        sessionId,
+      )
+    }
+
+    try {
+      const params = isRecord(body.params) ? body.params : {}
+      const result = await run(params, event)
+      return jsonRpcResponse({ jsonrpc: '2.0', id, result }, 200, sessionId)
+    } catch (error) {
+      return errorResponse(error, id, false, chatgpt, sessionId)
+    }
+  }
+
   return {
-    // Served by every engine as a toolkit extension, on the 2026-07-28 revision only.
+    chatgpt,
+    // Served by every engine as a toolkit extension on 2026-07-28, and via
+    // `dispatchLegacy` / `stream` for 2025-* and SSE push streams.
     extension: defineMcpExtension({
       id: EVENTS_EXTENSION,
-      methods: Object.fromEntries(
-        Object.entries(methods).map(([name, run]) => [
-          name,
-          chatgpt
-            ? (params, event) => run(params ?? {}, event).catch(sketchError)
-            : (params, event) => run(params ?? {}, event),
-        ]),
-      ),
+      methods: wrappedMethods,
     }),
     retry: served?.retry ?? (async () => {}),
+    stream: openStream,
+    dispatchLegacy,
   }
 }
 
@@ -716,19 +1232,71 @@ function subscriberOf({ id, principal, name, arguments: args }: McpWebhookSubscr
   return { id, principal, name, arguments: args }
 }
 
+function injectCapabilities(
+  message: unknown,
+  options: { extension: boolean; sketch: boolean },
+): unknown {
+  if (!isRecord(message) || !isRecord(message.result) || !isRecord(message.result.capabilities))
+    return message
+  const capabilities = { ...message.result.capabilities }
+  if (options.extension) {
+    const existing = isRecord(capabilities.extensions) ? capabilities.extensions : {}
+    capabilities.extensions = { ...existing, [EVENTS_EXTENSION]: {} }
+  }
+  if (options.sketch) capabilities.events = {}
+  return { ...message, result: { ...message.result, capabilities } }
+}
+
 /**
- * Add the top-level `capabilities.events` ChatGPT reads to a buffered
- * `server/discover` result. Neither engine has a hook for a top-level
- * capability, so the toolkit adds it to the response.
+ * Add MCP Events capabilities (`capabilities.extensions["io.modelcontextprotocol/events"]`
+ * on legacy `initialize` and/or top-level `capabilities.events` for ChatGPT sketch
+ * compatibility) to a `server/discover` or `initialize` response, whether JSON or SSE.
  *
  * @internal
  */
-export async function withSketchCapability(response: Response): Promise<Response> {
-  if (!response.headers.get('content-type')?.includes('application/json')) return response
-  const body: unknown = await response.json()
-  if (isRecord(body) && isRecord(body.result) && isRecord(body.result.capabilities))
-    body.result.capabilities.events = {}
+export async function withEventsCapabilities(
+  response: Response,
+  options: { extension: boolean; sketch: boolean },
+): Promise<Response> {
+  if (!options.extension && !options.sketch) return response
+  const type = response.headers.get('content-type') ?? ''
   const headers = new Headers(response.headers)
   headers.delete('content-length')
-  return new Response(JSON.stringify(body), { status: response.status, headers })
+  if (type.includes('application/json')) {
+    const body: unknown = await response.json()
+    return new Response(JSON.stringify(injectCapabilities(body, options)), {
+      status: response.status,
+      headers,
+    })
+  }
+  if (!type.includes('text/event-stream') || !response.body) return response
+  const encoder = new TextEncoder()
+  const events = splitEvents()
+  const rewriteBlock = (block: string) =>
+    block
+      .split('\n')
+      .map((line) => {
+        if (!line.startsWith('data:')) return line
+        try {
+          return `data: ${JSON.stringify(injectCapabilities(JSON.parse(eventData(line)), options))}`
+        } catch {
+          return line
+        }
+      })
+      .join('\n')
+  return new Response(
+    response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          for (const block of events.push(chunk))
+            controller.enqueue(encoder.encode(`${rewriteBlock(block)}\n\n`))
+        },
+        flush(controller) {
+          const rest = events.rest()
+          if (rest) controller.enqueue(encoder.encode(rewriteBlock(rest)))
+        },
+      }),
+    ),
+    { status: response.status, headers },
+  )
 }

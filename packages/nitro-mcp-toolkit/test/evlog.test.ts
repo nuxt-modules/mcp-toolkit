@@ -14,6 +14,7 @@ import {
   createMcpTestClient,
   createMockWebhookReceiver,
   pollMcpEvent,
+  streamMcpEvent,
   subscribeMcpEvent,
 } from '../src/testing/index.ts'
 import type { WideEvent } from 'evlog'
@@ -375,6 +376,7 @@ describe('evlog()', () => {
       version: '1.0.0',
       events: [released],
       eventsOptions: {
+        stream: true,
         webhook: { fetch: receiver.fetch, principal: () => 'user_1' },
       },
       observers: [evlog({ drain: ({ event }) => void events.push(event) })],
@@ -384,9 +386,15 @@ describe('evlog()', () => {
       name: 'release.published',
       delivery: { url: receiver.url, secret: receiver.secret },
     })
-    await pollMcpEvent(handler, { name: 'release.published', cursor: null })
+    await pollMcpEvent(handler, { name: 'release.published', cursor: null }, { era: 'legacy' })
+    {
+      await using _stream = await streamMcpEvent(handler, {
+        name: 'release.published',
+        cursor: null,
+      })
+    }
 
-    await expect.poll(() => events.filter(hasOperation).length).toBe(2)
+    await expect.poll(() => events.filter(hasOperation).length).toBe(3)
 
     const ops = events.filter(hasOperation)
     expect(ops[0]).toMatchObject({
@@ -400,6 +408,13 @@ describe('evlog()', () => {
     expect(ops[1]).toMatchObject({
       mcp: {
         method: { name: 'events/poll' },
+        event: { name: 'release.published' },
+        operation: { kind: 'event', outcome: 'success' },
+      },
+    })
+    expect(ops[2]).toMatchObject({
+      mcp: {
+        method: { name: 'events/stream' },
         event: { name: 'release.published' },
         operation: { kind: 'event', outcome: 'success' },
       },
