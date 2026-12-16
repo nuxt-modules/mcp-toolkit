@@ -1,5 +1,38 @@
 # @nuxtjs/mcp-toolkit
 
+## 1.0.0-beta.12
+
+### Minor Changes
+
+- [#640](https://github.com/nuxt-modules/mcp-toolkit/pull/640) [`39fd04b`](https://github.com/nuxt-modules/mcp-toolkit/commit/39fd04be375a3dec7ddb6e6473acbc4666cb5691) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Improve MCP Events DX, observability, and testing:
+
+  - Report `method: 'events/subscribe'` (instead of `'events/poll'`) when `events/subscribe` runs its initial `check()`, and log `mcp.event.name` (instead of `mcp.resource.name`) in `evlog()`.
+  - Populate `mcp.method.name`, `mcp.protocol.version`, `mcp.era`, `mcp.session.id`, `mcp.client`, and `jsonrpc.request.id` in `evlog()` for legacy 2025-* and non-operation JSON-RPC calls via the `message()` observer hook.
+  - Name the Nitro retry task `mcp:events-retry:<slug>` (removing the `/` that broke `/_nitro/tasks/:name`) and register it automatically whenever an endpoint discovers `events/` definitions so `server/mcp/index.ts` webhook configuration works out of the box.
+  - Add `allowInsecureCallbacks` to `McpWebhookOptions` for local development and integration testing against `http://localhost` / loopback callbacks.
+  - Add `createMcpEventLog()` for monotonic cursor logs with `eventId` deduplication and optional `McpEventsStorage` persistence.
+  - Add `listMcpEvents`, `pollMcpEvent`, `subscribeMcpEvent`, `unsubscribeMcpEvent`, `verifyMcpWebhookSignature`, `createMockWebhookReceiver`, `createMcpTestClient` event methods, and `auditMcpHandler` event schema/delivery checks to `@nuxtjs/mcp-toolkit/testing`.
+
+- [#641](https://github.com/nuxt-modules/mcp-toolkit/pull/641) [`94746d6`](https://github.com/nuxt-modules/mcp-toolkit/commit/94746d6e52e0d22704f512d6056d040bf88f0468) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Add SEP-3415 `events/stream` SSE push delivery and `2025-*` Streamable HTTP transport support for MCP Events:
+
+  - Add opt-in `eventsOptions.stream` (`true` or `{ heartbeatMs?, minHeartbeatMs?, maxHeartbeatMs?, maxStreams?, principal? }`) to advertise `'push'` delivery in `events/list` and serve `events/stream` over SSE (`notifications/events/active`, replayed and live `notifications/events/event`, periodic `notifications/events/heartbeat`, `notifications/events/error`, `notifications/events/terminated` on revocation, and graceful `complete` close before Vercel `maxDuration`).
+  - Support MCP Events (`events/list`, `events/poll`, `events/stream`, `events/subscribe`, `events/unsubscribe`) and capability advertisement (`capabilities.extensions["io.modelcontextprotocol/events"]` and `capabilities.events` when `chatgpt: true`) on `2025-*` Streamable HTTP clients alongside `2026-07-28`, on both `h3-mcp` and `sdk` engines.
+  - Add `streamMcpEvent`, `client.streamEvent()`, and `{ era: 'legacy' }` support on event testing helpers in `@nuxtjs/mcp-toolkit/testing`.
+
+### Patch Changes
+
+- [#638](https://github.com/nuxt-modules/mcp-toolkit/pull/638) [`a35af33`](https://github.com/nuxt-modules/mcp-toolkit/commit/a35af339420c54ade27d367467bb9dff36d93f70) Thanks [@HugoRCD](https://github.com/HugoRCD)! - - Load endpoints that serve MCP Events eagerly via a Nitro boot plugin so `event.emit()` delivers webhooks even on a cold instance that has not served the MCP route yet.
+  - Support `public: true` on `defineMcpEvent()` and `feedback()` so public events and `send-feedback` remain callable without a token on endpoints using `oauth` with `anonymous: true`.
+
+- [#642](https://github.com/nuxt-modules/mcp-toolkit/pull/642) [`d2de25e`](https://github.com/nuxt-modules/mcp-toolkit/commit/d2de25efcd96b93c2dca3f22f537cf811f6b1cee) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Harden `events/stream` and `2025-*` MCP Events transport security:
+
+  - Rethrow `ScopeRefusal`, `OAuthUnavailable`, and `mcpRefusal` errors from `events/stream` and legacy `events/*` handlers so OAuth `401`/`403` `WWW-Authenticate` challenges and refusal hooks are preserved instead of converted to generic internal errors.
+  - Enforce `limits.contentType` and legacy protocol version checks before dispatching `events/stream` or `2025-*` `events/*` requests, and stop reflecting unvalidated client `mcp-session-id` headers.
+  - Close the `maxStreams` TOCTOU race during async cursor replay, add per-principal stream capping (`maxStreamsPerPrincipal`, default `32`), bound SSE write backpressure, mask unexpected internal error messages in `notifications/events/error`, guard empty-principal revocations, and use `Object.hasOwn` for legacy method lookup.
+
+- Updated dependencies [[`a35af33`](https://github.com/nuxt-modules/mcp-toolkit/commit/a35af339420c54ade27d367467bb9dff36d93f70), [`39fd04b`](https://github.com/nuxt-modules/mcp-toolkit/commit/39fd04be375a3dec7ddb6e6473acbc4666cb5691), [`94746d6`](https://github.com/nuxt-modules/mcp-toolkit/commit/94746d6e52e0d22704f512d6056d040bf88f0468), [`d2de25e`](https://github.com/nuxt-modules/mcp-toolkit/commit/d2de25efcd96b93c2dca3f22f537cf811f6b1cee)]:
+  - nitro-mcp-toolkit@1.0.0-beta.12
+
 ## 1.0.0-beta.11
 
 ### Minor Changes
