@@ -19,8 +19,10 @@ const INVALID_PARAMS = -32602
  * @internal
  */
 export const SEP_3415_ERROR_CODES = {
+  HeaderMismatch: -32020,
   NotFound: -32023,
   Forbidden: -32024,
+  ResourceExhausted: -32025,
   Unsupported: -32026,
   CallbackEndpointError: -32027,
 } as const
@@ -224,7 +226,7 @@ export const mcpConfigErrorCatalog = {
   'mcp.INVALID_REQUEST_STATE_OPTIONS':
     'Pass `defineRequestState` a key of at least 32 bytes and a positive `ttlMs`, on a runtime with the Web Crypto API.',
   'mcp.EVENT_NOT_DELIVERABLE':
-    'Give each listed event type a `check` function, or set `eventsOptions.webhook` so emitted occurrences reach webhook subscribers.',
+    'Give each listed event type a `check` function, or set `eventsOptions.stream` or `eventsOptions.webhook` so emitted occurrences reach subscribers.',
 } satisfies Record<string, string>
 
 type McpConfigErrorId = keyof typeof mcpConfigErrorCatalog

@@ -79,6 +79,7 @@ export interface McpOperationInfo {
     | 'completion/complete'
     | 'events/poll'
     | 'events/subscribe'
+    | 'events/stream'
   name: string
   /** The definition's description, as advertised. */
   description?: string
@@ -578,6 +579,7 @@ export function observeAdded(
     const type = catalog.events[index]!
     const polling: Operation = { ...base, kind: 'event', method: 'events/poll' }
     const subscribing: Operation = { ...base, kind: 'event', method: 'events/subscribe' }
+    const streaming: Operation = { ...base, kind: 'event', method: 'events/stream' }
     const { poll } = type
     if (!poll) continue
     catalog.events[index] = {
@@ -585,7 +587,11 @@ export function observeAdded(
       poll: (args, position, event, method = 'events/poll') =>
         observe(
           observers,
-          method === 'events/subscribe' ? subscribing : polling,
+          method === 'events/subscribe'
+            ? subscribing
+            : method === 'events/stream'
+              ? streaming
+              : polling,
           event,
           { arguments: args },
           () => poll(args, position, event, method),

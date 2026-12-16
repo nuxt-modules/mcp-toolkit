@@ -35,7 +35,7 @@ The helper closes the connection with `await using`. Its options include `era`, 
 
 For unit tests of one `defineMcpTool` definition, `invokeMcpTool(tool, args?, { era?, headers?, url?, context? })` runs it through the real MCP pipeline in memory without wiring a handler or installing `@modelcontextprotocol/client`.
 
-For MCP Events, use `listMcpEvents`, `pollMcpEvent`, `subscribeMcpEvent`, `unsubscribeMcpEvent`, `verifyMcpWebhookSignature`, and `createMockWebhookReceiver` (or `client.listEvents()`, `client.pollEvent()`, `client.subscribeEvent()`, and `client.unsubscribeEvent()` on `createMcpTestClient`). `auditMcpHandler` also audits `events/list` for missing descriptions, undocumented parameters, empty delivery modes, and non-strict filter schemas (`loose-event-input-schema`).
+For MCP Events, use `listMcpEvents`, `pollMcpEvent`, `streamMcpEvent`, `subscribeMcpEvent`, `unsubscribeMcpEvent`, `verifyMcpWebhookSignature`, and `createMockWebhookReceiver` (or `client.listEvents()`, `client.pollEvent()`, `client.streamEvent()`, `client.subscribeEvent()`, and `client.unsubscribeEvent()` on `createMcpTestClient`). Pass `{ era: 'legacy' }` to test `2025-*` Streamable HTTP clients. `auditMcpHandler` also audits `events/list` for missing descriptions, undocumented parameters, empty delivery modes, and non-strict filter schemas (`loose-event-input-schema`).
 
 ## Audit catalog hygiene
 

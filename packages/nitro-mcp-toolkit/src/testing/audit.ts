@@ -44,7 +44,7 @@ export interface McpAuditToolMetrics {
 
 export interface McpAuditEventMetrics {
   name: string
-  delivery: Array<'poll' | 'webhook'>
+  delivery: Array<'poll' | 'push' | 'webhook'>
 }
 
 export interface McpAuditReport {

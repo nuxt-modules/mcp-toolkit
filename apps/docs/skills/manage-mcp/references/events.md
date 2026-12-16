@@ -2,7 +2,11 @@
 
 ## Define an event type
 
-`defineMcpEvent({ name, inputSchema, payloadSchema, authorize?, scopes?, public?, match?, payload?, check? })` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) on the 2026-07-28 revision, on both engines, with webhook and poll delivery.
+`defineMcpEvent({ name, inputSchema, payloadSchema, authorize?, scopes?, public?, match?, payload?, check? })` under `server/mcp/events/` serves the MCP Events extension (SEP-3415) on both `2026-07-28` and `2025-*` Streamable HTTP clients, on both engines, with poll, push (`events/stream`), and webhook delivery.
+
+## SSE push delivery (`events/stream`)
+
+Set `eventsOptions: { stream: true }` (or `{ stream: { heartbeatMs?, minHeartbeatMs?, maxHeartbeatMs?, maxStreams?, principal? } }`) to serve `events/stream` SSE push alongside poll or webhook delivery. Clients receive `notifications/events/active`, replayed and live `notifications/events/event`, periodic `notifications/events/heartbeat`, and `notifications/events/terminated` on `definition.terminate()`. On Vercel, open streams close cleanly with a `complete` result before `maxDuration`.
 
 ## Webhook delivery
 

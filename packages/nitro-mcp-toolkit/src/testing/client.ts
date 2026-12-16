@@ -1,11 +1,19 @@
 import { MODERN_PROTOCOL_VERSION } from '../runtime/protocol.ts'
-import { listMcpEvents, pollMcpEvent, subscribeMcpEvent, unsubscribeMcpEvent } from './events.ts'
+import {
+  listMcpEvents,
+  pollMcpEvent,
+  streamMcpEvent,
+  subscribeMcpEvent,
+  unsubscribeMcpEvent,
+} from './events.ts'
 import type { Client, ClientCapabilities } from '@modelcontextprotocol/client'
 import type {
   McpEventPollResult,
+  McpEventStream,
   McpEventSubscribeResult,
   McpListedEvent,
   PollMcpEventParams,
+  StreamMcpEventParams,
   SubscribeMcpEventParams,
   UnsubscribeMcpEventParams,
 } from './events.ts'
@@ -35,6 +43,7 @@ export type McpTestClient = Client &
   AsyncDisposable & {
     listEvents: () => Promise<McpListedEvent[]>
     pollEvent: <Data = unknown>(params: PollMcpEventParams) => Promise<McpEventPollResult<Data>>
+    streamEvent: <Data = unknown>(params: StreamMcpEventParams) => Promise<McpEventStream<Data>>
     subscribeEvent: (params: SubscribeMcpEventParams) => Promise<McpEventSubscribeResult>
     unsubscribeEvent: (params: UnsubscribeMcpEventParams) => Promise<void>
   }
@@ -134,7 +143,7 @@ export async function createMcpTestClient(
 
   await client.connect(transport)
 
-  const eventOpts = { url, ...(headers ? { headers } : {}) }
+  const eventOpts = { era, url, ...(headers ? { headers } : {}) }
 
   // `await using` then covers the close, which a failing assertion would
   // otherwise skip and leak.
@@ -143,6 +152,8 @@ export async function createMcpTestClient(
     listEvents: () => listMcpEvents(handler, eventOpts),
     pollEvent: <Data = unknown>(params: PollMcpEventParams) =>
       pollMcpEvent<Data>(handler, params, eventOpts),
+    streamEvent: <Data = unknown>(params: StreamMcpEventParams) =>
+      streamMcpEvent<Data>(handler, params, eventOpts),
     subscribeEvent: (params: SubscribeMcpEventParams) =>
       subscribeMcpEvent(handler, params, eventOpts),
     unsubscribeEvent: (params: UnsubscribeMcpEventParams) =>
