@@ -75,8 +75,8 @@ export default defineMcpTool({ public: true, description: 'Search public docs', 
 ```
 
 - A private tool called without a token, or without its scopes, returns an `isError` result with `_meta["mcp/www_authenticate"]` (`error="insufficient_scope"`, `resource_metadata`, `scope`) instead of running. That plus `_meta.securitySchemes` on every tool is what makes ChatGPT (OpenAI Apps SDK) offer sign-in.
-- A private resource or prompt answers `401` with the challenge (`-32001`, `mcp.SIGN_IN_REQUIRED`). A private template's `list` entries are left out of an anonymous `resources/list`.
-- `public` with `scopes`, `public` without `anonymous`, and `anonymous` without `oauth` are configuration errors.
+- A private resource, prompt, or event answers `401` with the challenge (`-32001`, `mcp.SIGN_IN_REQUIRED`). A private template's `list` entries are left out of an anonymous `resources/list`.
+- `public` works on `defineMcpTool`, `defineMcpResource`, `defineMcpPrompt`, `defineMcpEvent`, and `feedback()`. `public` with `scopes`, `public` without `anonymous`, and `anonymous` without `oauth` are configuration errors.
 - Clients that start sign-in only from an HTTP `401` (Claude, VS Code) never get one on this endpoint; give them a separate endpoint without `anonymous` when they need private tools.
 
 ## Configure OAuth per endpoint

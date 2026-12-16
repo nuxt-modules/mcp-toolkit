@@ -26,6 +26,7 @@ import {
 import {
   renderAiCatalog,
   renderAuthorizationServer,
+  renderEventsBootPlugin,
   renderEventsRetryTask,
   renderHandler,
   renderRegistry,
@@ -308,6 +309,17 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
 
       // Lazy like Nitro's own file-based routes: loaded once a request asks for it.
       mount(nitro, route, handlerId)
+
+      // Endpoints serving events must attach `onEmit` listeners at startup so another route calling
+      // `event.emit()` delivers webhooks even on a cold instance that has not served the MCP route yet.
+      const eventsBootId = `#mcp/${slug}/events-boot`
+      nitro.options.virtual[eventsBootId] = async () => {
+        const definitions = await discoverDefinitions(definitionsDir, include)
+        return Boolean(webhook) || definitions.some((entry) => entry.dir === 'events')
+          ? renderEventsBootPlugin(handlerId)
+          : 'export default () => {}\n'
+      }
+      nitro.options.plugins.push(eventsBootId)
 
       // Served by the handler's own resource server, whichever file configured it.
       const resourceUrl = new URL(oauth?.resource ?? route, 'http://localhost')

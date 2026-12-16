@@ -262,6 +262,7 @@ export interface McpModuleSecret {
 export interface McpModuleFeedbackOptions {
   name?: string
   description?: string
+  public?: boolean
   hints?: boolean
   limit?: false | { max: number; windowMs: number }
   webhook?: { url: string | McpModuleSecret; headers?: Record<string, string | McpModuleSecret> }

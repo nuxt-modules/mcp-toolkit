@@ -36,6 +36,8 @@ export interface McpFeedbackOptions {
   name?: string
   /** Replaces the description agents read. */
   description?: string
+  /** Callable without a token on an endpoint with `anonymous: true`. */
+  public?: boolean
   /** Point failed calls to other tools at the feedback tool. @default true */
   hints?: boolean
   /**
@@ -389,6 +391,7 @@ export function feedback(options: McpFeedbackOptions = {}): McpFeedbackFeature {
         name,
         title: 'Send Feedback',
         description: options.description ?? DESCRIPTION,
+        ...(options.public ? { public: true } : {}),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,

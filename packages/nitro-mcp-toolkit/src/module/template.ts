@@ -263,6 +263,15 @@ export default defineTask({
 `
 }
 
+/** Load an endpoint with events at startup so `emit()` delivers webhooks on cold instances. */
+export function renderEventsBootPlugin(handlerId: string): string {
+  return `${BANNER}
+import ${JSON.stringify(handlerId)}
+
+export default () => {}
+`
+}
+
 /** Registers `@vercel/otel` at startup, unless the app registered a tracer provider. */
 export function renderVercelTracing(): string {
   return `${BANNER}
