@@ -1,6 +1,11 @@
 import { constantTimeEqual } from './engines/gate.ts'
 import { hex, toBase64 } from './encoding.ts'
+import { isNodeEvent } from './node-event.ts'
+import { envValue } from './oauth/env.ts'
 import type { H3Event } from 'h3'
+import type { H3Event as McpRequestEvent } from 'h3/generic'
+import type { McpHandler } from './handler.ts'
+import type { McpNodeEvent } from './node-event.ts'
 
 type Awaitable<T> = T | Promise<T>
 
@@ -378,5 +383,83 @@ export function memoryStorage(): McpEventsStorage {
     setItem: (key, value) => void items.set(key, value),
     removeItem: (key) => void items.delete(key),
     getKeys: (base) => [...items.keys()].filter((key) => key.startsWith(base)),
+  }
+}
+
+/** Summary returned by `handler.retryEvents()`. @experimental */
+export interface McpEventsRetryResult {
+  /** Pending deliveries whose retry time was due and attempted. */
+  retried: number
+  /** Due pending deliveries that succeeded on this run. */
+  delivered: number
+  /** Due pending deliveries that failed (re-queued or dropped). */
+  failed: number
+  /** Expired subscriptions removed on this run. */
+  expired: number
+}
+
+/** @internal */
+export const EMPTY_RETRY_RESULT: McpEventsRetryResult = {
+  retried: 0,
+  delivered: 0,
+  failed: 0,
+  expired: 0,
+}
+
+/** Options for `mcpEventsRetryHandler`. @experimental */
+export interface McpEventsRetryHandlerOptions {
+  /**
+   * Expected bearer token for `Authorization: Bearer <secret>`.
+   * Defaults to `process.env.CRON_SECRET` at request time.
+   */
+  secret?: string
+  /**
+   * Custom request authorization check. Return `true` to allow the request,
+   * or `false` to reject with `401 Unauthorized`. Overrides `secret`.
+   */
+  authorize?: (event: McpRequestEvent | McpNodeEvent) => Awaitable<boolean>
+}
+
+/**
+ * Edge-safe HTTP handler that runs `handler.retryEvents()` for external
+ * schedulers such as Vercel Cron Jobs, Upstash QStash, or GitHub Actions.
+ *
+ * Verifies `Authorization: Bearer <secret>` (`CRON_SECRET` by default) with
+ * constant-time comparison and returns `{ ok: true, retried, delivered, failed, expired }`.
+ *
+ * @experimental MCP Events is a Beta extension.
+ *
+ * @example
+ * ```ts
+ * // server/api/cron/mcp-events-retry.get.ts
+ * import { mcpEventsRetryHandler } from '@nuxtjs/mcp-toolkit/server'
+ * import { mcp } from '@nuxtjs/mcp-toolkit/servers'
+ *
+ * export default mcpEventsRetryHandler(mcp)
+ * ```
+ */
+export function mcpEventsRetryHandler(
+  handler: Pick<McpHandler, 'retryEvents'>,
+  options: McpEventsRetryHandlerOptions = {},
+): (event: McpRequestEvent | McpNodeEvent) => Promise<Response> {
+  return async (event) => {
+    if (options.authorize) {
+      if (!(await options.authorize(event))) {
+        return Response.json({ error: 'Unauthorized' }, { status: 401 })
+      }
+    } else {
+      const secret = (options.secret ?? envValue(['CRON_SECRET']))?.trim()
+      if (!secret) {
+        return Response.json({ error: 'CRON_SECRET is not configured' }, { status: 503 })
+      }
+      const headers = isNodeEvent(event) ? event.headers : event.req.headers
+      const provided = headers.get('authorization') ?? ''
+      if (!constantTimeEqual(provided, `Bearer ${secret}`)) {
+        return Response.json({ error: 'Unauthorized' }, { status: 401 })
+      }
+    }
+
+    const result = await handler.retryEvents()
+    return Response.json({ ok: true, ...result })
   }
 }

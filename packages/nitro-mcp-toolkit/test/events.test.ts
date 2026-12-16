@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHmac, randomBytes } from 'node:crypto'
+import { H3Event } from 'h3'
 import { z } from 'zod'
 import {
   EVENTS_EXTENSION,
@@ -8,6 +9,7 @@ import {
   createMcpOAuth,
   defineMcpEvent,
   defineMcpObserver,
+  mcpEventsRetryHandler,
 } from '../src/runtime/index.ts'
 import type {
   McpEventDefinition,
@@ -1630,5 +1632,325 @@ describe('MCP Events SSE push delivery (events/stream) and 2025-* transport', ()
     await leaky.emit({ eventId: 'e-1', data: { ok: true } })
     await vi.waitFor(() => expect(stream.errors).toHaveLength(1))
     expect(stream.errors[0]).toEqual({ code: -32603, message: 'Internal error' })
+  })
+})
+
+describe('webhook resilience and DX', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('derives a callback-scoped principal for public events while keeping private events authenticated', async () => {
+    const oauth = createMcpOAuth({
+      resource: 'https://example.com/mcp',
+      issuer: 'https://auth.example.com',
+      verify: async (token, event) => {
+        if (token !== 'valid-token') return false
+        event.context.oauth = { sub: 'user-123' }
+        return true
+      },
+    })
+    const publicEvent = defineMcpEvent({
+      name: 'release.published',
+      public: true,
+      payloadSchema: z.object({ version: z.string() }),
+    })
+    const privateEvent = defineMcpEvent({
+      name: 'audit.recorded',
+      payloadSchema: z.object({ id: z.string() }),
+    })
+
+    const receiverA = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://client-a.example/mcp-hook',
+    })
+    const receiverB = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://client-b.example/mcp-hook',
+    })
+    const routerFetch: typeof globalThis.fetch = (input, init) => {
+      const target =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      return target.startsWith('https://client-a.example')
+        ? receiverA.fetch(input, init)
+        : receiverB.fetch(input, init)
+    }
+
+    const storage = memoryStorage()
+    const handler = createMcpHandler({
+      oauth,
+      anonymous: true,
+      events: [publicEvent, privateEvent],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: { storage, fetch: routerFetch },
+      },
+    })
+
+    const subA = await subscribeMcpEvent(handler, {
+      name: 'release.published',
+      delivery: { mode: 'webhook', url: receiverA.url, secret: receiverA.secret },
+    })
+    const subB = await subscribeMcpEvent(handler, {
+      name: 'release.published',
+      delivery: { mode: 'webhook', url: receiverB.url, secret: receiverB.secret },
+    })
+    expect(subA.id).not.toBe(subB.id)
+
+    // Signed-in callers on a public event still get their OAuth sub as principal (distinct from anonymous).
+    const subSignedIn = await subscribeMcpEvent(
+      handler,
+      {
+        name: 'release.published',
+        delivery: { mode: 'webhook', url: receiverA.url, secret: receiverA.secret },
+      },
+      { headers: { authorization: 'Bearer valid-token' } },
+    )
+    expect(subSignedIn.id).not.toBe(subA.id)
+
+    await expect(
+      subscribeMcpEvent(handler, {
+        name: 'audit.recorded',
+        delivery: { mode: 'webhook', url: receiverA.url, secret: receiverA.secret },
+      }),
+    ).rejects.toThrow(/authenticated caller/)
+
+    await publicEvent.emit({ eventId: 'rel-5', data: { version: '5.0.0' } })
+    expect(receiverA.deliveries.map((d) => d.data.version)).toEqual(['5.0.0', '5.0.0'])
+    expect(receiverB.deliveries.map((d) => d.data.version)).toEqual(['5.0.0'])
+
+    await unsubscribeMcpEvent(handler, {
+      name: 'release.published',
+      delivery: { mode: 'webhook', url: receiverA.url },
+    })
+    await publicEvent.emit({ eventId: 'rel-6', data: { version: '5.0.1' } })
+    expect(receiverA.deliveries).toHaveLength(3)
+    expect(receiverB.deliveries.map((d) => d.data.version)).toEqual(['5.0.0', '5.0.1'])
+  })
+
+  it('persists a write-ahead pending record before outbound fetch so mid-flight kills still retry', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const eventType = defineMcpEvent({
+      name: 'release.write_ahead',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+    const storage = memoryStorage()
+    const receiver = createMockWebhookReceiver<{ version: string }>()
+
+    let pendingDuringFetch: string[] = []
+    let killMidFlight = false
+    const inspectedFetch: typeof globalThis.fetch = async (input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { type?: string }
+      if (parsed.type !== 'verification') {
+        pendingDuringFetch = await storage.getKeys('pending:')
+        if (killMidFlight) {
+          // Simulate a serverless kill before `fetch` ever returns or cleans up.
+          return new Promise<Response>(() => {})
+        }
+      }
+      return receiver.fetch(input, init)
+    }
+
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: { storage, fetch: inspectedFetch, principal: () => 'owner' },
+      },
+    })
+    await subscribeMcpEvent(handler, {
+      name: 'release.write_ahead',
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+
+    // Happy path: pending record exists during fetch and is removed once 2xx returns.
+    await eventType.emit({ eventId: 'rel-ok', data: { version: '5.0.0' } })
+    expect(pendingDuringFetch).toHaveLength(1)
+    expect(await storage.getKeys('pending:')).toEqual([])
+
+    // Crash path: fetch hangs forever; a fresh instance sharing storage delivers via retryEvents().
+    killMidFlight = true
+    void eventType.emit({ eventId: 'rel-killed', data: { version: '5.1.0' } })
+    await vi.waitFor(async () => expect(await storage.getKeys('pending:')).toHaveLength(1))
+
+    vi.setSystemTime(Date.now() + 61_000)
+    const recovered = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: { storage, fetch: receiver.fetch, principal: () => 'owner' },
+      },
+    })
+    const stats = await recovered.retryEvents()
+    expect(stats).toEqual({ retried: 1, delivered: 1, failed: 0, expired: 0 })
+    expect(receiver.deliveries.map((d) => d.data.version)).toEqual(['5.0.0', '5.1.0'])
+    expect(await storage.getKeys('pending:')).toEqual([])
+  })
+
+  it('caps fanout concurrency to 6 and isolates subscriber errors', async () => {
+    const fanout = defineMcpEvent({
+      name: 'release.fanout',
+      payloadSchema: z.object({ version: z.string() }),
+      match: (_args, _occ, subscriber) => {
+        if (subscriber.id === brokenId) throw new Error('broken match')
+        return true
+      },
+    })
+    let brokenId = ''
+    let inFlight = 0
+    let peak = 0
+    const received = new Set<string>()
+    const receivers = Array.from({ length: 10 }, (_, index) =>
+      createMockWebhookReceiver<{ version: string }>({
+        url: `https://sub-${index}.example/hook`,
+      }),
+    )
+
+    const slowFetch: typeof globalThis.fetch = async (input, init) => {
+      const target =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const receiver = receivers.find((r) => r.url === target)!
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string }
+      if (body.type === 'verification') return receiver.fetch(input, init)
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      inFlight--
+      received.add(target)
+      return receiver.fetch(input, init)
+    }
+
+    const handler = createMcpHandler({
+      events: [fanout],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: { storage: memoryStorage(), fetch: slowFetch, principal: () => 'owner' },
+      },
+    })
+    const subIds: string[] = []
+    for (const receiver of receivers) {
+      const sub = await subscribeMcpEvent(handler, {
+        name: 'release.fanout',
+        delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+      })
+      subIds.push(sub.id)
+    }
+
+    brokenId = subIds[0]!
+    await expect(fanout.emit({ eventId: 'rel-10', data: { version: '5.0.0' } })).rejects.toThrow(
+      /broken match/,
+    )
+    expect(peak).toBeLessThanOrEqual(6)
+    expect(received.size).toBe(9)
+  })
+
+  it('uses direct subscription key lookup on subscribe and unsubscribe without scanning all keys', async () => {
+    const eventType = defineMcpEvent({
+      name: 'release.direct',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+    const base = memoryStorage()
+    const scannedBases: string[] = []
+    const storage: McpEventsStorage = {
+      getItem: (key) => base.getItem(key),
+      setItem: (key, value) => base.setItem(key, value),
+      removeItem: (key) => base.removeItem(key),
+      getKeys: (prefix) => {
+        scannedBases.push(prefix)
+        return base.getKeys(prefix)
+      },
+    }
+    const receiver = createMockWebhookReceiver<{ version: string }>()
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: { storage, fetch: receiver.fetch, principal: () => 'owner' },
+      },
+    })
+
+    await subscribeMcpEvent(handler, {
+      name: 'release.direct',
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+    await unsubscribeMcpEvent(handler, {
+      name: 'release.direct',
+      delivery: { mode: 'webhook', url: receiver.url },
+    })
+
+    expect(scannedBases.filter((prefix) => prefix.startsWith('subscriptions:'))).toEqual([])
+  })
+
+  it('serves mcpEventsRetryHandler with bearer auth, custom authorize, and retry summary', async () => {
+    const retryEvents = vi.fn<
+      () => Promise<{ retried: number; delivered: number; failed: number; expired: number }>
+    >(async () => ({ retried: 2, delivered: 1, failed: 1, expired: 3 }))
+
+    vi.stubEnv('CRON_SECRET', '')
+    const defaultHandler = mcpEventsRetryHandler({ retryEvents })
+    const missing = await defaultHandler(new H3Event(new Request('https://example.com/cron')))
+    expect(missing.status).toBe(503)
+
+    vi.stubEnv('CRON_SECRET', 'super-secret')
+    const denied = await defaultHandler(
+      new H3Event(
+        new Request('https://example.com/cron', { headers: { authorization: 'Bearer wrong' } }),
+      ),
+    )
+    expect(denied.status).toBe(401)
+
+    const allowed = await defaultHandler(
+      new H3Event(
+        new Request('https://example.com/cron', {
+          headers: { authorization: 'Bearer super-secret' },
+        }),
+      ),
+    )
+    expect(allowed.status).toBe(200)
+    await expect(allowed.json()).resolves.toEqual({
+      ok: true,
+      retried: 2,
+      delivered: 1,
+      failed: 1,
+      expired: 3,
+    })
+
+    // Custom authorize overrides CRON_SECRET.
+    const customHandler = mcpEventsRetryHandler(
+      { retryEvents },
+      {
+        authorize: (event) =>
+          ('req' in event ? event.req.headers : event.headers).get('x-cron') === 'ok',
+      },
+    )
+    const customDenied = await customHandler(new H3Event(new Request('https://example.com/cron')))
+    expect(customDenied.status).toBe(401)
+    const customOk = await customHandler(
+      new H3Event(new Request('https://example.com/cron', { headers: { 'x-cron': 'ok' } })),
+    )
+    expect(customOk.status).toBe(200)
+    expect(retryEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('warns once in production when webhook delivery falls back to in-memory storage', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const eventType = defineMcpEvent({
+      name: 'release.warn',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+
+    vi.stubEnv('NODE_ENV', 'production')
+    createMcpHandler({
+      events: [eventType],
+      eventsOptions: { webhook: true },
+    })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('in-memory storage in production'))
+
+    warn.mockClear()
+    createMcpHandler({
+      events: [eventType],
+      eventsOptions: { webhook: { storage: memoryStorage() } },
+    })
+    expect(warn).not.toHaveBeenCalled()
   })
 })

@@ -60,9 +60,12 @@ export { createMcpEventLog } from './event-log.ts'
 export type { McpEventLog, McpEventLogOptions } from './event-log.ts'
 export { EVENTS_EXTENSION } from './events.ts'
 export type { McpEventsOptions, McpStreamOptions } from './events.ts'
+export { mcpEventsRetryHandler } from './webhook.ts'
 export type {
   McpEventDelivery,
   McpEventDeliveryFailure,
+  McpEventsRetryHandlerOptions,
+  McpEventsRetryResult,
   McpEventsStorage,
   McpEventSubscriptionStore,
   McpWebhookOptions,

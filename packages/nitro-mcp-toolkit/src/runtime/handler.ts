@@ -37,6 +37,8 @@ import { serveMessages } from './messages.ts'
 import { createTracing } from './tracing.ts'
 import { createEventsBinding, withEventsCapabilities } from './events.ts'
 import type { McpEventsOptions } from './events.ts'
+import { EMPTY_RETRY_RESULT } from './webhook.ts'
+import type { McpEventsRetryResult } from './webhook.ts'
 import { MODERN_PROTOCOL_VERSION } from './protocol.ts'
 import { feedback as createFeedback } from './feedback.ts'
 import { addAnalyticsArguments } from './intent.ts'
@@ -548,7 +550,7 @@ export interface McpHandler {
    *
    * @experimental MCP Events is a Beta extension.
    */
-  retryEvents: () => Promise<void>
+  retryEvents: () => Promise<McpEventsRetryResult>
   /**
    * What this endpoint advertises to clients during initialization, after
    * defaults and the server file are applied.
@@ -1331,7 +1333,7 @@ export function serveWithEngine<Plugins>(
     fetch,
     definitions,
     notify,
-    retryEvents: eventsServed?.retry ?? (async () => {}),
+    retryEvents: eventsServed?.retry ?? (async () => ({ ...EMPTY_RETRY_RESULT })),
     server: Object.freeze<McpServerInfo>({
       name,
       version,

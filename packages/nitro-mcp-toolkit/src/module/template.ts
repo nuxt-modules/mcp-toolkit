@@ -256,8 +256,8 @@ import handler from ${JSON.stringify(handlerId)}
 export default defineTask({
   meta: { name: ${JSON.stringify(name)} },
   async run() {
-    await handler.retryEvents()
-    return { result: 'ok' }
+    const result = await handler.retryEvents()
+    return { result }
   },
 })
 `

@@ -8,6 +8,7 @@ import {
 } from './errors.ts'
 import { defineMcpExtension } from './extension.ts'
 import { OAuthUnavailable } from './oauth.ts'
+import { envValue } from './oauth/env.ts'
 import { refusalOptions } from './refusal.ts'
 import { describeIssues, jsonSchema, validate } from './schema.ts'
 import { ScopeRefusal } from './scopes.ts'
@@ -15,6 +16,7 @@ import { sha256 } from './encoding.ts'
 import { eventData, splitEvents } from './stream.ts'
 import { vercelDeadline } from './vercel-telemetry.ts'
 import {
+  EMPTY_RETRY_RESULT,
   VERIFIED_FOR_MS,
   canonicalJson,
   RETRY_SCHEDULE_MS,
@@ -36,6 +38,7 @@ import type {
 } from './definition.ts'
 import type {
   McpEventDelivery,
+  McpEventsRetryResult,
   McpEventsStorage,
   McpEventSubscriptionStore,
   McpSchemaShape,
@@ -268,7 +271,7 @@ function wireOccurrence(
 /** @internal */
 export interface McpEventsBinding {
   extension: McpExtension
-  retry: () => Promise<void>
+  retry: () => Promise<McpEventsRetryResult>
   chatgpt: boolean
   /** Serve `events/stream` SSE push on both 2026-07-28 and 2025-*. */
   stream: (event: H3Event, body: Record<string, unknown>, isModern: boolean) => Promise<Response>
@@ -835,7 +838,7 @@ export function createEventsBinding(
       id: EVENTS_EXTENSION,
       methods: wrappedMethods,
     }),
-    retry: served?.retry ?? (async () => {}),
+    retry: served?.retry ?? (async () => ({ ...EMPTY_RETRY_RESULT })),
     stream: openStream,
     dispatchLegacy,
   }
@@ -846,6 +849,8 @@ interface PendingDelivery {
   /** A `terminated` envelope outlives its subscription, so it carries where to send it. */
   kind: 'occurrence' | 'terminated'
   subscriptionId: string
+  /** Event name of the subscription, allowing direct key lookup on retry. */
+  subscriptionName?: string
   target?: Target
   eventId?: string
   webhookId: string
@@ -854,6 +859,39 @@ interface PendingDelivery {
   attempts: number
   /** Unix milliseconds. */
   nextAt: number
+}
+
+/** Caps outbound webhook fanout per call to fit Cloudflare Workers' 6-connection limit. */
+const MAX_DELIVERY_CONCURRENCY = 6
+
+/**
+ * Run `fn` over `items` with bounded concurrency, isolating failures so every
+ * item finishes before surfacing the first error.
+ */
+async function runBounded<T>(
+  items: readonly T[],
+  fn: (item: T) => Promise<void>,
+  concurrency = MAX_DELIVERY_CONCURRENCY,
+): Promise<{ hasError: boolean; firstError: unknown }> {
+  if (items.length === 0) return { hasError: false, firstError: undefined }
+  let index = 0
+  let hasError = false
+  let firstError: unknown
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (index < items.length) {
+      const item = items[index++]!
+      try {
+        await fn(item)
+      } catch (error) {
+        if (!hasError) {
+          hasError = true
+          firstError = error
+        }
+      }
+    }
+  })
+  await Promise.all(workers)
+  return { hasError, firstError }
 }
 
 type Target = Pick<McpWebhookSubscription, 'id' | 'name' | 'url' | 'secret'>
@@ -947,7 +985,12 @@ function webhookMethods(
   typeOf: (params: Params) => McpCatalogEvent,
   /** The shape each event type's schemas have now. */
   shapes: Map<string, McpWebhookSubscription['shapes']>,
-): { methods: Record<string, EventsMethod>; retry: () => Promise<void> } {
+): { methods: Record<string, EventsMethod>; retry: () => Promise<McpEventsRetryResult> } {
+  if (!webhook.storage && !webhook.subscriptions && envValue(['NODE_ENV']) === 'production') {
+    console.warn(
+      '[nitro-mcp-toolkit] MCP Events webhook delivery is using in-memory storage in production. Subscriptions and pending retries are lost on restart and are not shared across serverless instances. Pass `eventsOptions.webhook.storage` (for example `useStorage("mcp-events")`) to persist them.',
+    )
+  }
   const storage = webhook.storage ?? memoryStorage()
   const send = webhook.fetch ?? globalThis.fetch
   const allowInsecure = webhook.allowInsecureCallbacks === true
@@ -955,7 +998,8 @@ function webhookMethods(
   const defaultTtlMs = Math.min(webhook.ttlMs ?? DEFAULT_TTL_MS, maxTtlMs)
   const prefix = webhook.prefix ? `${webhook.prefix}:` : ''
   const at = (key: string) => prefix + key
-  const subscriptions = webhook.subscriptions ?? storedSubscriptions(storage, at)
+  const customSubscriptions = webhook.subscriptions
+  const subscriptions = customSubscriptions ?? storedSubscriptions(storage, at)
   const principalOf =
     webhook.principal ??
     ((event: H3Event) => {
@@ -963,15 +1007,33 @@ function webhookMethods(
       return typeof sub === 'string' && sub ? sub : undefined
     })
 
-  async function principal(event: H3Event): Promise<string> {
+  async function getSubscription(
+    id: string,
+    name?: string,
+  ): Promise<McpWebhookSubscription | null | undefined> {
+    if (!customSubscriptions && name !== undefined) {
+      return (await storage.getItem(at(subscriptionKey(name, id)))) as McpWebhookSubscription | null
+    }
+    return subscriptions.get(id)
+  }
+
+  async function removeSubscription(id: string, name?: string): Promise<void> {
+    if (!customSubscriptions && name !== undefined) {
+      await storage.removeItem(at(subscriptionKey(name, id)))
+      return
+    }
+    await subscriptions.remove(id)
+  }
+
+  async function principal(event: H3Event, type: McpCatalogEvent, url: string): Promise<string> {
     const found = await principalOf(event)
-    if (!found)
-      throw new McpError({
-        code: FORBIDDEN,
-        status: 403,
-        message: 'Webhook subscriptions require an authenticated caller.',
-      })
-    return found
+    if (found) return found
+    if (type.public) return `public:${(await sha256(url)).slice(0, 32)}`
+    throw new McpError({
+      code: FORBIDDEN,
+      status: 403,
+      message: 'Webhook subscriptions require an authenticated caller.',
+    })
   }
 
   async function identify(params: Params, event: H3Event) {
@@ -989,7 +1051,7 @@ function webhookMethods(
       })
     const refused = refuseCallbackUrl(url, allowInsecure)
     if (refused) throw invalidParams(refused)
-    const who = await principal(event)
+    const who = await principal(event, type, url as string)
     const id = `sub_${(await sha256(canonicalJson([who, url, type.name, args ?? null]))).slice(0, 32)}`
     return { type, args, url: url as string, secret, principal: who, id }
   }
@@ -999,16 +1061,27 @@ function webhookMethods(
   }
 
   /**
-   * Attempt one delivery. A failure a retry could fix is kept under `pending:`
-   * until `retry` sends it again on the schedule; anything else is dropped.
-   * Resolves to whether it is still pending.
+   * Attempt one delivery. Persists a write-ahead record before the initial
+   * outbound POST so a serverless kill mid-request is still picked up by
+   * `retryEvents()`, then clears it on success or permanent failure.
    */
-  async function attempt(target: Target, pending: PendingDelivery): Promise<boolean> {
+  async function attempt(
+    target: Target,
+    pending: PendingDelivery,
+  ): Promise<'delivered' | 'retrying' | 'failed'> {
     const startedAt = performance.now()
     const id = encodeURIComponent(pending.webhookId)
     const key = at(
       pending.kind === 'terminated' ? `pending:terminated:${id}` : `pending:${target.id}:${id}`,
     )
+    // Write ahead on attempt 0 with a 60s grace window so a timeout/kill during fetch still retries.
+    if (pending.attempts === 0 && RETRY_SCHEDULE_MS[0] !== undefined) {
+      await storage.setItem(key, {
+        ...pending,
+        attempts: 1,
+        nextAt: Date.now() + RETRY_SCHEDULE_MS[0],
+      })
+    }
     const result = await attemptDelivery(
       send,
       target,
@@ -1020,19 +1093,20 @@ function webhookMethods(
     const delay = RETRY_SCHEDULE_MS[attempts - 1]
     const retrying = !result.final && delay !== undefined
     if (retrying) await storage.setItem(key, { ...pending, attempts, nextAt: Date.now() + delay })
-    else if (pending.attempts > 0) await storage.removeItem(key)
+    else await storage.removeItem(key)
+    const outcome = !result.reason ? 'delivered' : retrying ? 'retrying' : 'failed'
     report({
       kind: pending.kind,
       name: target.name,
       ...(pending.eventId !== undefined ? { eventId: pending.eventId } : {}),
       subscriptionId: target.id,
-      outcome: !result.reason ? 'delivered' : retrying ? 'retrying' : 'failed',
+      outcome,
       ...(result.status !== undefined ? { status: result.status } : {}),
       ...(result.reason ? { reason: result.reason } : {}),
       attempts,
       durationMs: performance.now() - startedAt,
     })
-    return retrying
+    return outcome
   }
 
   /** The `data` this subscriber receives, or `null` when `payload` skips it. */
@@ -1079,18 +1153,20 @@ function webhookMethods(
         durationMs: performance.now() - startedAt,
       })
     else
-      pending = await attempt(subscription, {
-        kind: 'occurrence',
-        subscriptionId: subscription.id,
-        eventId: occurrence.eventId,
-        webhookId: webhookId(occurrence),
-        body: JSON.stringify({
-          ...wireOccurrence(subscription.name, { ...occurrence, data }, new Date().toISOString()),
-          cursor: advance ? position : subscription.cursor,
-        }),
-        attempts: 0,
-        nextAt: Date.now(),
-      })
+      pending =
+        (await attempt(subscription, {
+          kind: 'occurrence',
+          subscriptionId: subscription.id,
+          subscriptionName: subscription.name,
+          eventId: occurrence.eventId,
+          webhookId: webhookId(occurrence),
+          body: JSON.stringify({
+            ...wireOccurrence(subscription.name, { ...occurrence, data }, new Date().toISOString()),
+            cursor: advance ? position : subscription.cursor,
+          }),
+          attempts: 0,
+          nextAt: Date.now(),
+        })) === 'retrying'
     if (position === undefined) return
     subscription.latest = position
     if (advance && !pending) subscription.cursor = position
@@ -1114,7 +1190,7 @@ function webhookMethods(
     subscription: McpWebhookSubscription,
     error: { code: number; message: string; data: Record<string, unknown> },
   ) {
-    await subscriptions.remove(subscription.id)
+    await removeSubscription(subscription.id, subscription.name)
     for (const pendingKey of await storage.getKeys(at(`pending:${subscription.id}:`)))
       await storage.removeItem(pendingKey)
     const { id, name, url, secret } = subscription
@@ -1122,6 +1198,7 @@ function webhookMethods(
     await attempt(target, {
       kind: 'terminated',
       subscriptionId: id,
+      subscriptionName: name,
       target,
       webhookId: `msg_terminated_${randomId()}`,
       body: JSON.stringify({
@@ -1137,53 +1214,76 @@ function webhookMethods(
   for (const type of events) {
     type.onEmit(async (occurrences) => {
       const now = Date.now()
-      await Promise.all(
-        (await subscriptions.list({ name: type.name })).map(async (subscription) => {
-          if (subscription.expiresAt <= now) return subscriptions.remove(subscription.id)
-          for (const occurrence of occurrences) {
-            if (
-              type.match &&
-              !(await type.match(subscription.arguments, occurrence, subscriberOf(subscription)))
-            )
-              continue
-            // Only an event type that can replay has positions to persist.
-            await deliver(type, subscription, occurrence, type.poll ? occurrence.cursor : undefined)
-          }
-        }),
-      )
+      const list = await subscriptions.list({ name: type.name })
+      const { hasError, firstError } = await runBounded(list, async (subscription) => {
+        if (subscription.expiresAt <= now) {
+          await removeSubscription(subscription.id, subscription.name)
+          return
+        }
+        for (const occurrence of occurrences) {
+          if (
+            type.match &&
+            !(await type.match(subscription.arguments, occurrence, subscriberOf(subscription)))
+          )
+            continue
+          // Only an event type that can replay has positions to persist.
+          await deliver(type, subscription, occurrence, type.poll ? occurrence.cursor : undefined)
+        }
+      })
+      if (hasError) throw firstError
     })
     type.onTerminate(async ({ principal: who, match }) => {
-      for (const subscription of await subscriptions.list({ name: type.name, principal: who })) {
-        if (match && !(await match(subscription.arguments))) continue
+      const list = await subscriptions.list({ name: type.name, principal: who })
+      await runBounded(list, async (subscription) => {
+        if (match && !(await match(subscription.arguments))) return
         await terminate(subscription, {
           code: FORBIDDEN,
           message: `Access to ${JSON.stringify(type.name)} was revoked.`,
           data: { reason: 'access_revoked' },
         })
-      }
+      })
     })
   }
 
-  async function retry() {
+  async function retry(): Promise<McpEventsRetryResult> {
     const now = Date.now()
-    for (const key of await storage.getKeys(at('pending:'))) {
+    const stats: McpEventsRetryResult = { ...EMPTY_RETRY_RESULT }
+
+    const pendingKeys = await storage.getKeys(at('pending:'))
+    await runBounded(pendingKeys, async (key) => {
       const pending = (await storage.getItem(key)) as PendingDelivery | null
-      if (!pending || pending.nextAt > now) continue
+      if (!pending || pending.nextAt > now) return
       if (pending.target) {
-        await attempt(pending.target, pending)
-        continue
+        stats.retried++
+        const outcome = await attempt(pending.target, pending)
+        if (outcome === 'delivered') stats.delivered++
+        else stats.failed++
+        return
       }
-      const subscription = await subscriptions.get(pending.subscriptionId)
+      const subscription = await getSubscription(pending.subscriptionId, pending.subscriptionName)
       // An unsubscribed or expired subscription takes its pending deliveries with it.
-      if (!subscription || subscription.expiresAt <= now) await storage.removeItem(key)
-      else if (!(await attempt(subscription, pending))) await catchUp(subscription)
-    }
+      if (!subscription || subscription.expiresAt <= now) {
+        await storage.removeItem(key)
+        return
+      }
+      stats.retried++
+      const outcome = await attempt(subscription, pending)
+      if (outcome === 'delivered') {
+        stats.delivered++
+        await catchUp(subscription)
+      } else {
+        stats.failed++
+        if (outcome === 'failed') await catchUp(subscription)
+      }
+    })
 
     // End subscriptions whose contract no longer holds on this endpoint.
-    for (const subscription of await subscriptions.list({})) {
+    const active = await subscriptions.list({})
+    await runBounded(active, async (subscription) => {
       if (subscription.expiresAt <= now) {
-        await subscriptions.remove(subscription.id)
-        continue
+        await removeSubscription(subscription.id, subscription.name)
+        stats.expired++
+        return
       }
       const current = shapes.get(subscription.name)
       if (!current) {
@@ -1192,7 +1292,7 @@ function webhookMethods(
           message: `The event ${JSON.stringify(subscription.name)} is no longer served.`,
           data: { kind: 'event' },
         })
-        continue
+        return
       }
       const feature = changedSchema(subscription.shapes, current)
       if (feature)
@@ -1201,7 +1301,9 @@ function webhookMethods(
           message: `The ${feature} of ${JSON.stringify(subscription.name)} changed incompatibly.`,
           data: { feature, reason: 'schema_changed' },
         })
-    }
+    })
+
+    return stats
   }
 
   function webhookId(occurrence: McpEventOccurrence): string {
@@ -1223,7 +1325,7 @@ function webhookMethods(
         const position = positionOf(params)
         await type.authorize(args, event)
 
-        const existing = await subscriptions.get(id)
+        const existing = await getSubscription(id, type.name)
         // Refreshing a live subscription keeps its position: the supplied cursor is a no-op.
         const live = existing && existing.expiresAt > Date.now() ? existing : undefined
         const subscription: McpWebhookSubscription = {
@@ -1291,15 +1393,15 @@ function webhookMethods(
         }
       },
       async 'events/unsubscribe'(params, event) {
-        const { id } = await identify(params, event)
-        if (!(await subscriptions.get(id)))
+        const { type, id } = await identify(params, event)
+        if (!(await getSubscription(id, type.name)))
           throw new McpError({
             code: NOT_FOUND,
             status: 404,
             message: 'No subscription matches this event, these arguments and this URL.',
             data: { kind: 'subscription' },
           })
-        await subscriptions.remove(id)
+        await removeSubscription(id, type.name)
         return { resultType: 'complete' }
       },
     },
