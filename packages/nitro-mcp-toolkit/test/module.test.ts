@@ -227,10 +227,10 @@ describe('the mcp() module', () => {
     ])
     expect(served.options.experimental.tasks).toBe(true)
     expect(served.options.scheduledTasks).toEqual({
-      '* * * * *': ['mcp:events-retry:/mcp'],
-      '*/5 * * * *': ['mcp:events-retry:/admin/mcp'],
+      '* * * * *': ['mcp:events-retry:mcp'],
+      '*/5 * * * *': ['mcp:events-retry:admin-mcp'],
     })
-    expect(served.options.tasks['mcp:events-retry:/admin/mcp']).toMatchObject({
+    expect(served.options.tasks['mcp:events-retry:admin-mcp']).toMatchObject({
       handler: '#mcp/admin-mcp/events-retry',
     })
     const task = await render(served, '#mcp/admin-mcp/events-retry')
@@ -242,11 +242,19 @@ describe('the mcp() module', () => {
     expect(handler).toContain('"webhook":{"prefix":"admin-mcp","ttlMs":60000}')
     expect(handler).not.toContain('retryCron')
 
+    // Endpoints that discover `events/` also get the retry task so index-file webhook config works.
+    expect(nitro.options.scheduledTasks).toEqual({
+      '* * * * *': ['mcp:events-retry:mcp'],
+    })
+    expect(nitro.options.tasks['mcp:events-retry:mcp']).toMatchObject({
+      handler: '#mcp/mcp/events-retry',
+    })
+
     const manual = await standard([mcp({ eventsOptions: { webhook: { retryCron: false } } })])
-    const without = await standard([mcp()])
-    for (const nitro of [manual, without]) {
-      expect(nitro.options.scheduledTasks).toEqual({})
-      expect(Object.keys(nitro.options.tasks)).toEqual([])
+    const without = await standard([mcp({ route: '/admin/mcp', dir: 'server/mcp-admin' })])
+    for (const instance of [manual, without]) {
+      expect(instance.options.scheduledTasks).toEqual({})
+      expect(Object.keys(instance.options.tasks)).toEqual([])
     }
 
     await Promise.all([served.close(), manual.close(), without.close()])

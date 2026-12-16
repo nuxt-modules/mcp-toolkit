@@ -1,5 +1,14 @@
 import { MODERN_PROTOCOL_VERSION } from '../runtime/protocol.ts'
+import { listMcpEvents, pollMcpEvent, subscribeMcpEvent, unsubscribeMcpEvent } from './events.ts'
 import type { Client, ClientCapabilities } from '@modelcontextprotocol/client'
+import type {
+  McpEventPollResult,
+  McpEventSubscribeResult,
+  McpListedEvent,
+  PollMcpEventParams,
+  SubscribeMcpEventParams,
+  UnsubscribeMcpEventParams,
+} from './events.ts'
 
 const CLIENT_PACKAGE = '@modelcontextprotocol/client'
 
@@ -12,7 +21,9 @@ export interface McpFetchHandler {
 }
 
 /**
- * An SDK client that closes itself when it leaves scope.
+ * An SDK client that closes itself when it leaves scope, with first-class
+ * helpers for SEP-3415 MCP Events (`listEvents`, `pollEvent`, `subscribeEvent`,
+ * `unsubscribeEvent`).
  *
  * @example
  * ```ts
@@ -20,7 +31,13 @@ export interface McpFetchHandler {
  * // no close needed, even if an assertion throws
  * ```
  */
-export type McpTestClient = Client & AsyncDisposable
+export type McpTestClient = Client &
+  AsyncDisposable & {
+    listEvents: () => Promise<McpListedEvent[]>
+    pollEvent: <Data = unknown>(params: PollMcpEventParams) => Promise<McpEventPollResult<Data>>
+    subscribeEvent: (params: SubscribeMcpEventParams) => Promise<McpEventSubscribeResult>
+    unsubscribeEvent: (params: UnsubscribeMcpEventParams) => Promise<void>
+  }
 
 export interface McpTestClientOptions {
   /**
@@ -117,9 +134,18 @@ export async function createMcpTestClient(
 
   await client.connect(transport)
 
+  const eventOpts = { url, ...(headers ? { headers } : {}) }
+
   // `await using` then covers the close, which a failing assertion would
   // otherwise skip and leak.
   return Object.assign(client, {
     [Symbol.asyncDispose]: () => client.close(),
+    listEvents: () => listMcpEvents(handler, eventOpts),
+    pollEvent: <Data = unknown>(params: PollMcpEventParams) =>
+      pollMcpEvent<Data>(handler, params, eventOpts),
+    subscribeEvent: (params: SubscribeMcpEventParams) =>
+      subscribeMcpEvent(handler, params, eventOpts),
+    unsubscribeEvent: (params: UnsubscribeMcpEventParams) =>
+      unsubscribeMcpEvent(handler, params, eventOpts),
   })
 }

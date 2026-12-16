@@ -142,7 +142,7 @@ export interface McpServerOptions {
 export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'> {
   webhook?:
     | boolean
-    | (Pick<McpWebhookOptions, 'ttlMs' | 'maxTtlMs'> & {
+    | (Pick<McpWebhookOptions, 'ttlMs' | 'maxTtlMs' | 'allowInsecureCallbacks'> & {
         /**
          * When the Nitro scheduled task retrying failed deliveries runs, or
          * `false` to call `handler.retryEvents()` yourself.

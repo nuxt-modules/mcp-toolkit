@@ -35,6 +35,8 @@ The helper closes the connection with `await using`. Its options include `era`, 
 
 For unit tests of one `defineMcpTool` definition, `invokeMcpTool(tool, args?, { era?, headers?, url?, context? })` runs it through the real MCP pipeline in memory without wiring a handler or installing `@modelcontextprotocol/client`.
 
+For MCP Events, use `listMcpEvents`, `pollMcpEvent`, `subscribeMcpEvent`, `unsubscribeMcpEvent`, `verifyMcpWebhookSignature`, and `createMockWebhookReceiver` (or `client.listEvents()`, `client.pollEvent()`, `client.subscribeEvent()`, and `client.unsubscribeEvent()` on `createMcpTestClient`). `auditMcpHandler` also audits `events/list` for missing descriptions, undocumented parameters, empty delivery modes, and non-strict filter schemas (`loose-event-input-schema`).
+
 ## Audit catalog hygiene
 
 `auditMcpHandler(handler, options?)` inspects the advertised catalog in memory without `@modelcontextprotocol/client`. It reports `tools/list` UTF-8 bytes and estimated tokens, checks descriptions (`maxDescriptionLength`, default `300`), behavioral `annotations`, parameter descriptions, root `type: "object"` and unreferenced `$defs`/`definitions`, validates prompt tool references (using optional `promptArguments`), and optionally executes `inputSchema.examples` and `_meta.inputExamples` (`executeExamples: 'read-only' | true`):

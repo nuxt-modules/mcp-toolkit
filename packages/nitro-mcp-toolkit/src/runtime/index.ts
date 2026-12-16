@@ -56,6 +56,8 @@ export { audioResult, imageResult, toolResult } from './results.ts'
 export { defineMcpTool } from './tool.ts'
 export { defineMcpEvent } from './event.ts'
 export type { McpEventDefinition } from './event.ts'
+export { createMcpEventLog } from './event-log.ts'
+export type { McpEventLog, McpEventLogOptions } from './event-log.ts'
 export { EVENTS_EXTENSION } from './events.ts'
 export type { McpEventsOptions } from './events.ts'
 export type {

@@ -8,12 +8,36 @@ export { structuredOf, textOf } from './helpers.ts'
 export { auditMcpHandler } from './audit.ts'
 export type {
   AuditMcpHandlerOptions,
+  McpAuditEventMetrics,
   McpAuditIssue,
   McpAuditReport,
   McpAuditRule,
   McpAuditSeverity,
   McpAuditToolMetrics,
 } from './audit.ts'
+export {
+  createMockWebhookReceiver,
+  listMcpEvents,
+  pollMcpEvent,
+  subscribeMcpEvent,
+  unsubscribeMcpEvent,
+  verifyMcpWebhookSignature,
+} from './events.ts'
+export type {
+  McpEventPollResult,
+  McpEventSubscribeResult,
+  McpEventTestOptions,
+  McpListedEvent,
+  McpWireEventOccurrence,
+  MockWebhookDelivery,
+  MockWebhookReceiver,
+  MockWebhookReceiverOptions,
+  MockWebhookTermination,
+  PollMcpEventParams,
+  SubscribeMcpEventParams,
+  UnsubscribeMcpEventParams,
+  VerifyMcpWebhookSignatureInput,
+} from './events.ts'
 export { toAiSdkTools } from './ai-sdk.ts'
 export type { McpAiSdkTool, McpAiSdkToolSet, ToAiSdkToolsOptions } from './ai-sdk.ts'
 

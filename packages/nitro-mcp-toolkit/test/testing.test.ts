@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import {
+  createMcpEventLog,
   createMcpHandler,
+  defineMcpEvent,
   defineMcpPrompt,
   defineMcpResource,
   defineMcpTool,
@@ -11,10 +13,16 @@ import { loadMcpClient } from '../src/testing/client.ts'
 import {
   auditMcpHandler,
   createMcpTestClient,
+  createMockWebhookReceiver,
   invokeMcpTool,
+  listMcpEvents,
+  pollMcpEvent,
   structuredOf,
+  subscribeMcpEvent,
   textOf,
   toAiSdkTools,
+  unsubscribeMcpEvent,
+  verifyMcpWebhookSignature,
 } from '../src/testing/index.ts'
 import type { McpFetchHandler } from '../src/testing/index.ts'
 
@@ -723,5 +731,155 @@ describe('toAiSdkTools', () => {
 
     expect(textOf(await tools.ping!.execute({}))).toBe('pong')
     expect(calls).toEqual(['t1'])
+  })
+})
+
+describe('MCP Events testing helpers and audit rules', () => {
+  it('supports list, poll, subscribe, unsubscribe, retries, and client helpers end to end', async () => {
+    const log = createMcpEventLog<{ version: string; kind: 'major' | 'minor' }>()
+    const receiver = createMockWebhookReceiver<{ version: string; kind: 'major' | 'minor' }>()
+    const releasePublished = defineMcpEvent({
+      name: 'release.published',
+      description: 'Fires when a new release is published.',
+      inputSchema: z
+        .object({
+          kind: z.enum(['major', 'minor']).optional().describe('Release semver kind'),
+        })
+        .strict(),
+      payloadSchema: z.object({
+        version: z.string(),
+        kind: z.enum(['major', 'minor']),
+      }),
+      check: (args, position) =>
+        log.poll(position, (occ) => !args.kind || occ.data.kind === args.kind),
+      match: (args, occ) => !args.kind || occ.data.kind === args.kind,
+    })
+
+    const eventsHandler = createMcpHandler({
+      name: 'events-testing',
+      events: [releasePublished],
+      eventsOptions: {
+        webhook: {
+          fetch: receiver.fetch,
+          principal: () => 'tester',
+        },
+      },
+    })
+
+    const listed = await listMcpEvents(eventsHandler)
+    expect(listed).toHaveLength(1)
+    expect(listed[0]?.name).toBe('release.published')
+    expect(listed[0]?.delivery).toEqual(['poll', 'webhook'])
+
+    const initial = await pollMcpEvent<{ version: string; kind: 'major' | 'minor' }>(
+      eventsHandler,
+      { name: 'release.published', arguments: { kind: 'major' }, cursor: null },
+    )
+    expect(initial.events).toEqual([])
+    expect(initial.cursor).toBe('0')
+
+    const sub = await subscribeMcpEvent(eventsHandler, {
+      name: 'release.published',
+      arguments: { kind: 'major' },
+      delivery: { url: receiver.url, secret: receiver.secret },
+    })
+    expect(sub.id).toMatch(/^sub_/)
+    expect(receiver.challenges).toHaveLength(1)
+
+    const minor = await log.append({
+      eventId: 'rel-4.8',
+      data: { version: '4.8.0', kind: 'minor' },
+    })
+    await releasePublished.emit(minor)
+    expect(receiver.deliveries).toHaveLength(0)
+
+    receiver.failNext(1, 503)
+    const major = await log.append({
+      eventId: 'rel-5.0',
+      data: { version: '5.0.0', kind: 'major' },
+    })
+    await releasePublished.emit(major)
+    expect(receiver.deliveries).toHaveLength(0)
+
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 61_000)
+      await eventsHandler.retryEvents()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(receiver.deliveries).toHaveLength(1)
+    expect(receiver.deliveries[0]?.data).toEqual({ version: '5.0.0', kind: 'major' })
+
+    const polled = await pollMcpEvent<{ version: string; kind: 'major' | 'minor' }>(eventsHandler, {
+      name: 'release.published',
+      arguments: { kind: 'major' },
+      cursor: initial.cursor,
+    })
+    expect(polled.events.map((e) => e.eventId)).toEqual(['rel-5.0'])
+
+    // Verify helper on createMcpTestClient as well
+    await using client = await createMcpTestClient(eventsHandler)
+    expect((await client.listEvents()).map((e) => e.name)).toEqual(['release.published'])
+    const clientPoll = await client.pollEvent<{ version: string; kind: 'major' | 'minor' }>({
+      name: 'release.published',
+      cursor: '0',
+    })
+    expect(clientPoll.events).toHaveLength(2)
+
+    await unsubscribeMcpEvent(eventsHandler, {
+      name: 'release.published',
+      arguments: { kind: 'major' },
+      delivery: { url: receiver.url },
+    })
+    const another = await log.append({
+      eventId: 'rel-6.0',
+      data: { version: '6.0.0', kind: 'major' },
+    })
+    await releasePublished.emit(another)
+    expect(receiver.deliveries).toHaveLength(1)
+
+    expect(
+      await verifyMcpWebhookSignature({
+        secret: receiver.secret,
+        webhookId: 'bad',
+        webhookTimestamp: '0',
+        webhookSignature: 'v1,invalid',
+        rawBody: '{}',
+      }),
+    ).toBe(false)
+  })
+
+  it('audits event descriptions, strict input schemas, and undocumented parameters in auditMcpHandler()', async () => {
+    const clean = defineMcpEvent({
+      name: 'clean.event',
+      description: 'Clean well-documented event.',
+      inputSchema: z.object({ repo: z.string().describe('Repository slug') }).strict(),
+      payloadSchema: z.object({ ok: z.boolean() }),
+      check: () => ({ events: [], cursor: '0' }),
+    })
+    const messy = defineMcpEvent({
+      name: 'messy.event',
+      inputSchema: z.object({ repo: z.string() }),
+      payloadSchema: z.object({ ok: z.boolean() }),
+      check: () => ({ events: [], cursor: '0' }),
+    })
+
+    const cleanReport = await auditMcpHandler(createMcpHandler({ events: [clean] }), {
+      strict: true,
+    })
+    expect(cleanReport.ok).toBe(true)
+    expect(cleanReport.catalog.eventCount).toBe(1)
+    expect(cleanReport.catalog.events).toEqual([{ name: 'clean.event', delivery: ['poll'] }])
+
+    const messyReport = await auditMcpHandler(createMcpHandler({ events: [messy] }))
+    expect(messyReport.catalog.eventCount).toBe(1)
+    expect(messyReport.issues.map((i) => i.rule)).toEqual(
+      expect.arrayContaining([
+        'missing-description',
+        'undocumented-parameter',
+        'loose-event-input-schema',
+      ]),
+    )
   })
 })

@@ -1,8 +1,10 @@
 import { isRecord } from '../runtime/errors.ts'
+import { EVENTS_EXTENSION } from '../runtime/events.ts'
 import { textOf } from './helpers.ts'
 import { createFetchRpc, McpRpcError } from './rpc.ts'
 import type { CallToolResult, GetPromptResult, ToolAnnotations } from '../runtime/index.ts'
 import type { McpFetchHandler } from './client.ts'
+import type { McpListedEvent } from './events.ts'
 
 const encoder = new TextEncoder()
 const DEFAULT_MAX_DESCRIPTION_LENGTH = 300
@@ -23,11 +25,13 @@ export type McpAuditRule =
   | 'input-example-failed'
   | 'prompt-render-failed'
   | 'unknown-prompt-tool-ref'
+  | 'event-missing-delivery'
+  | 'loose-event-input-schema'
 
 export interface McpAuditIssue {
   rule: McpAuditRule
   severity: McpAuditSeverity
-  /** Tool or prompt name, or `'catalog'` for server-wide budget issues. */
+  /** Tool, prompt, or event name, or `'catalog'` for server-wide budget issues. */
   target: string
   message: string
 }
@@ -38,6 +42,11 @@ export interface McpAuditToolMetrics {
   estimatedTokens: number
 }
 
+export interface McpAuditEventMetrics {
+  name: string
+  delivery: Array<'poll' | 'webhook'>
+}
+
 export interface McpAuditReport {
   /** `true` when there are no `error`-severity issues (or no issues at all when `strict: true`). */
   ok: boolean
@@ -45,9 +54,11 @@ export interface McpAuditReport {
   catalog: {
     toolCount: number
     promptCount: number
+    eventCount: number
     toolsListBytes: number
     estimatedTokens: number
     tools: McpAuditToolMetrics[]
+    events: McpAuditEventMetrics[]
   }
   examples: {
     found: number
@@ -305,13 +316,20 @@ export async function auditMcpHandler(
     strict = false,
   } = options
 
-  const rpc = createFetchRpc(handler, { era, url, headers })
+  const rpc = createFetchRpc(handler, {
+    era,
+    url,
+    headers,
+    capabilities: { extensions: { [EVENTS_EXTENSION]: {} } },
+  })
   const issues: McpAuditIssue[] = []
   const examples = { found: 0, executed: 0, passed: 0, failed: 0 }
 
   try {
     const tools = await rpc.listAll<ListedTool>('tools/list', 'tools')
     const prompts = await rpc.listAll<ListedPrompt>('prompts/list', 'prompts')
+    const events =
+      era === 'modern' ? await rpc.listAll<McpListedEvent>('events/list', 'events') : []
 
     const toolsListBytes = byteLength({ tools })
     const estimatedTokens = estimateTokens(toolsListBytes)
@@ -501,6 +519,82 @@ export async function auditMcpHandler(
       }
     }
 
+    const eventMetrics: McpAuditEventMetrics[] = []
+    for (const evt of events) {
+      const delivery = Array.isArray(evt.delivery) ? evt.delivery : []
+      eventMetrics.push({ name: evt.name, delivery })
+
+      const description = evt.description?.trim() ?? ''
+      if (description.length === 0) {
+        issues.push({
+          rule: 'missing-description',
+          severity: 'warning',
+          target: evt.name,
+          message: `Event "${evt.name}" has no description.`,
+        })
+      } else if (description.length > maxDescriptionLength) {
+        issues.push({
+          rule: 'description-too-long',
+          severity: 'warning',
+          target: evt.name,
+          message: `Event "${evt.name}" description is ${description.length} characters, exceeding the ${maxDescriptionLength}-character limit.`,
+        })
+      }
+
+      if (delivery.length === 0) {
+        issues.push({
+          rule: 'event-missing-delivery',
+          severity: 'error',
+          target: evt.name,
+          message: `Event "${evt.name}" advertises no delivery mode (neither poll nor webhook).`,
+        })
+      }
+
+      if (!isRecord(evt.inputSchema) || evt.inputSchema.type !== 'object') {
+        issues.push({
+          rule: 'invalid-input-schema-root',
+          severity: 'error',
+          target: evt.name,
+          message: `Event "${evt.name}" inputSchema must declare root type "object".`,
+        })
+      } else {
+        for (const param of findUndocumentedParameters(evt.inputSchema, evt.inputSchema)) {
+          issues.push({
+            rule: 'undocumented-parameter',
+            severity: 'warning',
+            target: evt.name,
+            message: `Event "${evt.name}" parameter "${param}" has no description.`,
+          })
+        }
+        if (
+          isRecord(evt.inputSchema.properties) &&
+          Object.keys(evt.inputSchema.properties).length > 0 &&
+          evt.inputSchema.additionalProperties !== false
+        ) {
+          issues.push({
+            rule: 'loose-event-input-schema',
+            severity: 'warning',
+            target: evt.name,
+            message: `Event "${evt.name}" inputSchema allows unknown properties; use .strict() so misspelled filter keys fail fast instead of matching everything.`,
+          })
+        }
+      }
+
+      for (const key of ['inputSchema', 'payloadSchema'] as const) {
+        const schema = evt[key]
+        if (!isRecord(schema) || (key === 'inputSchema' && schema.type !== 'object')) continue
+        const unused = findUnreferencedDefs(schema)
+        if (unused.length > 0) {
+          issues.push({
+            rule: 'unreferenced-defs',
+            severity: 'warning',
+            target: evt.name,
+            message: `Event "${evt.name}" ${key} has unreferenced $defs: ${unused.join(', ')}.`,
+          })
+        }
+      }
+    }
+
     const ok = strict ? issues.length === 0 : !issues.some((issue) => issue.severity === 'error')
 
     return {
@@ -509,9 +603,11 @@ export async function auditMcpHandler(
       catalog: {
         toolCount: tools.length,
         promptCount: prompts.length,
+        eventCount: events.length,
         toolsListBytes,
         estimatedTokens,
         tools: toolMetrics,
+        events: eventMetrics,
       },
       examples,
     }
