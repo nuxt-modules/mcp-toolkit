@@ -7,7 +7,10 @@ import {
   SEP_3415_ERROR_CODES,
 } from './errors.ts'
 import { defineMcpExtension } from './extension.ts'
+import { OAuthUnavailable } from './oauth.ts'
+import { refusalOptions } from './refusal.ts'
 import { describeIssues, jsonSchema, validate } from './schema.ts'
+import { ScopeRefusal } from './scopes.ts'
 import { sha256 } from './encoding.ts'
 import { eventData, splitEvents } from './stream.ts'
 import { vercelDeadline } from './vercel-telemetry.ts'
@@ -65,6 +68,9 @@ const DEFAULT_HEARTBEAT_MS = 30_000
 const MIN_HEARTBEAT_MS = 1_000
 const MAX_HEARTBEAT_MS = 60_000
 const DEFAULT_MAX_STREAMS = 1024
+const DEFAULT_MAX_STREAMS_PER_PRINCIPAL = 32
+/** Maximum buffered SSE frames before a stalled reader is disconnected. */
+const MAX_STREAM_QUEUE = 128
 /** Time left before a platform deadline (Vercel `maxDuration`) to close a stream cleanly. */
 const STREAM_DEADLINE_MARGIN_MS = 5000
 
@@ -82,6 +88,8 @@ export interface McpStreamOptions {
   maxHeartbeatMs?: number
   /** Maximum concurrent open `events/stream` connections on one endpoint. @default 1024 */
   maxStreams?: number
+  /** Maximum concurrent open `events/stream` connections per principal. @default 32 */
+  maxStreamsPerPrincipal?: number
   /**
    * Identify the subscribing caller for `subscriber.principal` and `terminate()`.
    * Defaults to `webhook.principal` if configured, else `event.context.oauth?.sub`.
@@ -197,14 +205,19 @@ function jsonRpcIdOf(body: Record<string, unknown>): JsonRpcId {
   throw invalidParams('Request id must be a string or integer.')
 }
 
-function jsonRpcResponse(
-  body: Record<string, unknown>,
-  status: number,
-  sessionId?: string,
-): Response {
-  const headers: Record<string, string> = { 'content-type': 'application/json' }
-  if (sessionId) headers['mcp-session-id'] = sessionId
-  return new Response(JSON.stringify(body), { status, headers })
+function isHandlerRefusal(error: unknown): boolean {
+  return (
+    error instanceof ScopeRefusal ||
+    error instanceof OAuthUnavailable ||
+    refusalOptions(error) !== undefined
+  )
+}
+
+function jsonRpcResponse(body: Record<string, unknown>, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
 }
 
 function errorResponse(
@@ -212,7 +225,6 @@ function errorResponse(
   id: JsonRpcId | null,
   isModern: boolean,
   chatgpt: boolean,
-  sessionId?: string,
 ): Response {
   const mapped = (() => {
     try {
@@ -242,7 +254,6 @@ function errorResponse(
       error: { code, message, ...(data ? { data } : {}) },
     },
     status,
-    sessionId,
   )
 }
 
@@ -352,13 +363,27 @@ export function createEventsBinding(
 
   // Live SSE push subscriptions (`events/stream`).
   const activeStreams = new Set<ActiveEventStream>()
-  const minHeartbeatMs = streamOptions?.minHeartbeatMs ?? MIN_HEARTBEAT_MS
+  const reservedByPrincipal = new Map<string, number>()
+  let reservedStreams = 0
+  const minHeartbeatMs = Math.max(10, streamOptions?.minHeartbeatMs ?? MIN_HEARTBEAT_MS)
   const maxHeartbeatMs = Math.max(minHeartbeatMs, streamOptions?.maxHeartbeatMs ?? MAX_HEARTBEAT_MS)
   const defaultHeartbeatMs = Math.min(
     Math.max(streamOptions?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS, minHeartbeatMs),
     maxHeartbeatMs,
   )
-  const maxStreams = streamOptions?.maxStreams ?? DEFAULT_MAX_STREAMS
+  const maxStreams = Math.max(1, streamOptions?.maxStreams ?? DEFAULT_MAX_STREAMS)
+  const maxStreamsPerPrincipal = Math.min(
+    maxStreams,
+    Math.max(1, streamOptions?.maxStreamsPerPrincipal ?? DEFAULT_MAX_STREAMS_PER_PRINCIPAL),
+  )
+
+  function countPrincipalStreams(principal: string): number {
+    let count = reservedByPrincipal.get(principal) ?? 0
+    for (const entry of activeStreams) {
+      if (entry.principal === principal) count++
+    }
+    return count
+  }
 
   async function projectForSubscriber(
     type: McpCatalogEvent,
@@ -402,13 +427,14 @@ export function createEventsBinding(
                 })
                 entry.resetHeartbeat()
               } catch (error) {
+                const protocol = asProtocolError(error)
                 entry.write({
                   jsonrpc: '2.0',
                   method: 'notifications/events/error',
                   params: {
                     error: {
-                      code: INTERNAL_ERROR,
-                      message: error instanceof Error ? error.message : 'Internal error',
+                      code: protocol ? protocol.code : INTERNAL_ERROR,
+                      message: protocol ? protocol.message : 'Internal error',
                     },
                     _meta: entry.meta,
                   },
@@ -419,6 +445,7 @@ export function createEventsBinding(
         )
       })
       type.onTerminate(async ({ principal: who, match }) => {
+        if (!who) return
         const subscribers = [...activeStreams].filter(
           (entry) => entry.name === type.name && entry.principal === who,
         )
@@ -447,12 +474,21 @@ export function createEventsBinding(
     body: Record<string, unknown>,
     isModern: boolean,
   ): Promise<Response> {
-    const sessionId = event.context.mcp?.sessionId
     let id: JsonRpcId
     try {
       id = jsonRpcIdOf(body)
     } catch (error) {
-      return errorResponse(error, null, isModern, chatgpt, sessionId)
+      return errorResponse(error, null, isModern, chatgpt)
+    }
+
+    let reservedPrincipal: string | undefined
+    const releaseReservation = () => {
+      if (reservedPrincipal === undefined) return
+      reservedStreams = Math.max(0, reservedStreams - 1)
+      const next = (reservedByPrincipal.get(reservedPrincipal) ?? 1) - 1
+      if (next <= 0) reservedByPrincipal.delete(reservedPrincipal)
+      else reservedByPrincipal.set(reservedPrincipal, next)
+      reservedPrincipal = undefined
     }
 
     try {
@@ -493,14 +529,6 @@ export function createEventsBinding(
 
       await type.authorize(args, event)
 
-      if (activeStreams.size >= maxStreams)
-        throw new McpError({
-          code: RESOURCE_EXHAUSTED,
-          status: 429,
-          message: 'Too many active event streams.',
-          data: { limit: 'subscriptions', max: maxStreams },
-        })
-
       const streamPrincipalOf =
         streamOptions.principal ??
         webhook?.principal ??
@@ -509,6 +537,27 @@ export function createEventsBinding(
           return typeof sub === 'string' && sub ? sub : undefined
         })
       const streamPrincipal = (await streamPrincipalOf(event)) ?? ''
+
+      // Reserve a slot synchronously before any async replay so concurrent opens cannot bypass caps.
+      if (activeStreams.size + reservedStreams >= maxStreams)
+        throw new McpError({
+          code: RESOURCE_EXHAUSTED,
+          status: 429,
+          message: 'Too many active event streams.',
+          data: { limit: 'subscriptions', max: maxStreams },
+        })
+      if (countPrincipalStreams(streamPrincipal) >= maxStreamsPerPrincipal)
+        throw new McpError({
+          code: RESOURCE_EXHAUSTED,
+          status: 429,
+          message: 'Too many active event streams for this principal.',
+          data: { limit: 'subscriptions', max: maxStreamsPerPrincipal },
+        })
+
+      reservedStreams++
+      reservedByPrincipal.set(streamPrincipal, (reservedByPrincipal.get(streamPrincipal) ?? 0) + 1)
+      reservedPrincipal = streamPrincipal
+
       const streamId = `stream_${randomId()}`
       const subscriber: McpEventSubscriber = {
         id: streamId,
@@ -548,6 +597,7 @@ export function createEventsBinding(
       let onAbort: (() => void) | undefined
 
       const cleanup = () => {
+        releaseReservation()
         if (closed) return
         closed = true
         if (entry) activeStreams.delete(entry)
@@ -556,131 +606,160 @@ export function createEventsBinding(
         if (onAbort) event.req.signal?.removeEventListener('abort', onAbort)
       }
 
-      const readable = new ReadableStream<Uint8Array>({
-        start(controller) {
-          const write = (message: Record<string, unknown>) => {
-            if (closed) return
-            try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify(message)}\n\n`))
-            } catch {
+      const readable = new ReadableStream<Uint8Array>(
+        {
+          start(controller) {
+            const write = (message: Record<string, unknown>, enforceBackpressure = true) => {
+              if (closed) return
+              if (
+                enforceBackpressure &&
+                controller.desiredSize !== null &&
+                controller.desiredSize <= -MAX_STREAM_QUEUE
+              ) {
+                cleanup()
+                try {
+                  controller.close()
+                } catch {
+                  // Stream already closed by peer.
+                }
+                return
+              }
+              try {
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify(message)}\n\n`))
+              } catch {
+                cleanup()
+              }
+            }
+
+            const resetHeartbeat = () => {
+              if (heartbeatTimer) clearTimeout(heartbeatTimer)
+              if (closed) return
+              heartbeatTimer = setTimeout(() => {
+                if (closed || !entry) return
+                write({
+                  jsonrpc: '2.0',
+                  method: 'notifications/events/heartbeat',
+                  params: { cursor: entry.cursor, _meta: meta },
+                })
+                resetHeartbeat()
+              }, heartbeatMs)
+            }
+
+            const closeGracefully = () => {
+              if (closed) return
+              write(
+                {
+                  jsonrpc: '2.0',
+                  id,
+                  result: { resultType: 'complete', _meta: meta },
+                },
+                false,
+              )
               cleanup()
+              try {
+                controller.close()
+              } catch {
+                // Stream already closed by peer.
+              }
             }
-          }
 
-          const resetHeartbeat = () => {
-            if (heartbeatTimer) clearTimeout(heartbeatTimer)
-            if (closed) return
-            heartbeatTimer = setTimeout(() => {
-              if (closed || !entry) return
-              write({
-                jsonrpc: '2.0',
-                method: 'notifications/events/heartbeat',
-                params: { cursor: entry.cursor, _meta: meta },
-              })
-              resetHeartbeat()
-            }, heartbeatMs)
-          }
-
-          const closeGracefully = () => {
-            if (closed) return
-            write({
-              jsonrpc: '2.0',
-              id,
-              result: { resultType: 'complete', _meta: meta },
-            })
-            cleanup()
-            try {
-              controller.close()
-            } catch {
-              // Stream already closed by peer.
+            onAbort = () => {
+              cleanup()
+              try {
+                controller.close()
+              } catch {
+                // Stream already closed by peer.
+              }
             }
-          }
 
-          onAbort = () => {
-            cleanup()
-            try {
-              controller.close()
-            } catch {
-              // Stream already closed by peer.
-            }
-          }
-
-          entry = {
-            id: streamId,
-            requestId: id,
-            name: type.name,
-            principal: streamPrincipal,
-            args: args ?? null,
-            subscriber,
-            cursor: initialCursor,
-            meta,
-            write,
-            resetHeartbeat,
-            closeGracefully,
-          }
-
-          activeStreams.add(entry)
-          if (event.req.signal?.aborted) {
-            onAbort()
-            return
-          }
-          event.req.signal?.addEventListener('abort', onAbort, { once: true })
-
-          // Confirm subscription first, then deliver any replayed backlog.
-          write({
-            jsonrpc: '2.0',
-            method: 'notifications/events/active',
-            params: {
+            entry = {
+              id: streamId,
+              requestId: id,
+              name: type.name,
+              principal: streamPrincipal,
+              args: args ?? null,
+              subscriber,
               cursor: initialCursor,
-              truncated,
-              heartbeatMs,
-              _meta: meta,
-            },
-          })
+              meta,
+              write,
+              resetHeartbeat,
+              closeGracefully,
+            }
 
-          const now = new Date().toISOString()
-          for (const [index, item] of replay.entries()) {
-            const occurrenceCursor =
-              index === replay.length - 1
-                ? afterReplayCursor
-                : (item.occurrence.cursor ?? afterReplayCursor)
-            entry.cursor = occurrenceCursor
-            write({
-              jsonrpc: '2.0',
-              method: 'notifications/events/event',
-              params: {
-                ...wireOccurrence(type.name, { ...item.occurrence, data: item.data }, now),
-                cursor: occurrenceCursor,
-                _meta: meta,
+            activeStreams.add(entry)
+            releaseReservation()
+            if (event.req.signal?.aborted) {
+              onAbort()
+              return
+            }
+            event.req.signal?.addEventListener('abort', onAbort, { once: true })
+
+            // Confirm subscription first, then deliver any replayed backlog.
+            write(
+              {
+                jsonrpc: '2.0',
+                method: 'notifications/events/active',
+                params: {
+                  cursor: initialCursor,
+                  truncated,
+                  heartbeatMs,
+                  _meta: meta,
+                },
               },
-            })
-          }
-          if (afterReplayCursor !== null) entry.cursor = afterReplayCursor
-
-          resetHeartbeat()
-
-          const deadline = vercelDeadline()
-          if (deadline !== undefined) {
-            deadlineTimer = setTimeout(
-              () => closeGracefully(),
-              Math.max(0, deadline - Date.now() - STREAM_DEADLINE_MARGIN_MS),
+              false,
             )
-          }
+
+            const now = new Date().toISOString()
+            for (const [index, item] of replay.entries()) {
+              const occurrenceCursor =
+                index === replay.length - 1
+                  ? afterReplayCursor
+                  : (item.occurrence.cursor ?? afterReplayCursor)
+              entry.cursor = occurrenceCursor
+              write(
+                {
+                  jsonrpc: '2.0',
+                  method: 'notifications/events/event',
+                  params: {
+                    ...wireOccurrence(type.name, { ...item.occurrence, data: item.data }, now),
+                    cursor: occurrenceCursor,
+                    _meta: meta,
+                  },
+                },
+                false,
+              )
+            }
+            if (afterReplayCursor !== null) entry.cursor = afterReplayCursor
+
+            resetHeartbeat()
+
+            const deadline = vercelDeadline()
+            if (deadline !== undefined) {
+              deadlineTimer = setTimeout(
+                () => closeGracefully(),
+                Math.max(0, deadline - Date.now() - STREAM_DEADLINE_MARGIN_MS),
+              )
+            }
+          },
+          cancel() {
+            cleanup()
+          },
         },
-        cancel() {
-          cleanup()
+        new CountQueuingStrategy({ highWaterMark: MAX_STREAM_QUEUE }),
+      )
+
+      return new Response(readable, {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
         },
       })
-
-      const headers: Record<string, string> = {
-        'content-type': 'text/event-stream',
-        'cache-control': 'no-cache, no-transform',
-        connection: 'keep-alive',
-      }
-      if (sessionId) headers['mcp-session-id'] = sessionId
-      return new Response(readable, { status: 200, headers })
     } catch (error) {
-      return errorResponse(error, id, isModern, chatgpt, sessionId)
+      releaseReservation()
+      if (isHandlerRefusal(error)) throw error
+      return errorResponse(error, id, isModern, chatgpt)
     }
   }
 
@@ -716,16 +795,15 @@ export function createEventsBinding(
   )
 
   async function dispatchLegacy(event: H3Event, body: Record<string, unknown>): Promise<Response> {
-    const sessionId = event.context.mcp?.sessionId
     const method = typeof body.method === 'string' ? body.method : ''
     let id: JsonRpcId
     try {
       id = jsonRpcIdOf(body)
     } catch (error) {
-      return errorResponse(error, null, false, chatgpt, sessionId)
+      return errorResponse(error, null, false, chatgpt)
     }
 
-    const run = methods[method]
+    const run = Object.hasOwn(methods, method) ? methods[method] : undefined
     if (!run) {
       return errorResponse(
         new McpError({
@@ -736,16 +814,16 @@ export function createEventsBinding(
         id,
         false,
         chatgpt,
-        sessionId,
       )
     }
 
     try {
       const params = isRecord(body.params) ? body.params : {}
       const result = await run(params, event)
-      return jsonRpcResponse({ jsonrpc: '2.0', id, result }, 200, sessionId)
+      return jsonRpcResponse({ jsonrpc: '2.0', id, result }, 200)
     } catch (error) {
-      return errorResponse(error, id, false, chatgpt, sessionId)
+      if (isHandlerRefusal(error)) throw error
+      return errorResponse(error, id, false, chatgpt)
     }
   }
 

@@ -142,7 +142,14 @@ export interface McpServerOptions {
 export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'> {
   stream?:
     | boolean
-    | Pick<McpStreamOptions, 'heartbeatMs' | 'minHeartbeatMs' | 'maxHeartbeatMs' | 'maxStreams'>
+    | Pick<
+        McpStreamOptions,
+        | 'heartbeatMs'
+        | 'minHeartbeatMs'
+        | 'maxHeartbeatMs'
+        | 'maxStreams'
+        | 'maxStreamsPerPrincipal'
+      >
   webhook?:
     | boolean
     | (Pick<McpWebhookOptions, 'ttlMs' | 'maxTtlMs' | 'allowInsecureCallbacks'> & {

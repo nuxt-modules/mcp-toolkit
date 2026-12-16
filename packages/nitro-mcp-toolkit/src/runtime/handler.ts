@@ -1,5 +1,5 @@
 import { configError, isRecord } from './errors.ts'
-import { H3Event, HTTPError, toResponse } from 'h3'
+import { H3Event, HTTPError, requireContentType, toResponse } from 'h3'
 import type { H3Event as McpRequestEvent, H3EventContext } from 'h3/generic'
 import { h3McpEngine } from './engines/h3-mcp.ts'
 import { authChallenge, constantTimeEqual, createGate, credentialSources } from './engines/gate.ts'
@@ -1078,6 +1078,22 @@ export function serveWithEngine<Plugins>(
   // Origin and auth alone, for a request the endpoint refuses before any engine serves it.
   const accessGate = createGate(spec)
 
+  function hasAcceptedContentType(event: H3Event): boolean {
+    if (limits === false || limits?.contentType === false) return true
+    const allowed =
+      limits?.contentType === undefined
+        ? ['application/json']
+        : typeof limits.contentType === 'string'
+          ? [limits.contentType]
+          : limits.contentType
+    try {
+      requireContentType(event, allowed)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   function buildEventsContext(
     event: H3Event,
     body: Record<string, unknown>,
@@ -1087,7 +1103,6 @@ export function serveWithEngine<Plugins>(
     const params = isRecord(body.params) ? body.params : undefined
     const meta = params && isRecord(params._meta) ? params._meta : undefined
     const reqProtocol = event.req.headers.get('mcp-protocol-version') ?? undefined
-    const reqSession = stateful ? (event.req.headers.get('mcp-session-id') ?? undefined) : undefined
     const clientInfo =
       isModern && meta && isRecord(meta['io.modelcontextprotocol/clientInfo'])
         ? (meta['io.modelcontextprotocol/clientInfo'] as { name: string; version: string })
@@ -1100,7 +1115,6 @@ export function serveWithEngine<Plugins>(
       era: isModern ? 'modern' : 'legacy',
       protocolVersion: isModern ? MODERN_PROTOCOL_VERSION : (reqProtocol ?? '2025-11-25'),
       ...(typeof body.id === 'string' || typeof body.id === 'number' ? { requestId: body.id } : {}),
-      ...(reqSession ? { sessionId: reqSession } : {}),
       ...(clientInfo ? { clientInfo } : {}),
       ...(clientCapabilities ? { clientCapabilities } : {}),
       ...(meta ? { meta } : {}),
@@ -1142,36 +1156,37 @@ export function serveWithEngine<Plugins>(
     }
 
     let legacyInitialize = false
-    if (eventsServed && event.req.method === 'POST') {
-      const isModern = event.req.headers.get('mcp-protocol-version') === MODERN_PROTOCOL_VERSION
-      const eraAllowed = isModern ? era !== 'legacy' : era !== 'modern'
-      if (eraAllowed) {
-        if (isModern) {
-          if (event.req.headers.get('mcp-method') === 'events/stream') {
+    if (eventsServed && event.req.method === 'POST' && hasAcceptedContentType(event)) {
+      const reqVersion = event.req.headers.get('mcp-protocol-version')
+      const isModern = reqVersion === MODERN_PROTOCOL_VERSION
+      const isLegacy =
+        !isModern &&
+        (reqVersion === null || reqVersion.startsWith('2025-') || reqVersion === '2024-11-05')
+      if (isModern && era !== 'legacy') {
+        if (event.req.headers.get('mcp-method') === 'events/stream') {
+          const refused = await accessGate(event)
+          if (refused) return refused
+          const body = await peekBody(event, engineBodyLimit(limits))
+          if (isRecord(body) && body.method === 'events/stream') {
+            buildEventsContext(event, body, true)
+            return eventsServed.stream(event, body, true)
+          }
+        }
+      } else if (isLegacy && era !== 'modern') {
+        const body = await peekBody(event, engineBodyLimit(limits))
+        if (isRecord(body) && typeof body.method === 'string') {
+          if (body.method === 'initialize') {
+            legacyInitialize = true
+          } else if (body.method === 'events/stream') {
             const refused = await accessGate(event)
             if (refused) return refused
-            const body = await peekBody(event, engineBodyLimit(limits))
-            if (isRecord(body) && body.method === 'events/stream') {
-              buildEventsContext(event, body, true)
-              return eventsServed.stream(event, body, true)
-            }
-          }
-        } else {
-          const body = await peekBody(event, engineBodyLimit(limits))
-          if (isRecord(body) && typeof body.method === 'string') {
-            if (body.method === 'initialize') {
-              legacyInitialize = true
-            } else if (body.method === 'events/stream') {
-              const refused = await accessGate(event)
-              if (refused) return refused
-              buildEventsContext(event, body, false)
-              return eventsServed.stream(event, body, false)
-            } else if (body.method.startsWith('events/')) {
-              const refused = await accessGate(event)
-              if (refused) return refused
-              buildEventsContext(event, body, false)
-              return eventsServed.dispatchLegacy(event, body)
-            }
+            buildEventsContext(event, body, false)
+            return eventsServed.stream(event, body, false)
+          } else if (body.method.startsWith('events/')) {
+            const refused = await accessGate(event)
+            if (refused) return refused
+            buildEventsContext(event, body, false)
+            return eventsServed.dispatchLegacy(event, body)
           }
         }
       }
