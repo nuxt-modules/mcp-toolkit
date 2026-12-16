@@ -173,7 +173,7 @@ export const mcpConfigErrorCatalog = {
   'mcp.INVALID_SERVER_CONFIG':
     'Default-export `defineMcpServer({ ... })` from the definitions directory index file.',
   'mcp.INVALID_DEFINITIONS':
-    'Fix each definition the message lists: give every tool, resource and prompt a name, keep names and resource URIs unique per endpoint, and pass complete Standard Schemas, such as `z.object({ ... })` rather than a raw Zod shape.',
+    'Fix each definition the message lists: give every tool, resource and prompt a name, keep names and resource URIs unique per endpoint, pass complete Standard Schemas, such as `z.object({ ... })` rather than a raw Zod shape, and move what the schema library cannot convert to JSON Schema, such as a Valibot `toLowerCase` action, into the handler.',
   'mcp.INVALID_SKILL':
     'Start each `SKILL.md` with YAML frontmatter whose `name` matches its directory and whose `description` says when to use it, and keep a skill within 512 files and 16 MiB.',
   'mcp.INVALID_PROMPT':

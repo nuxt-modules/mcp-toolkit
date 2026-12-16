@@ -1,6 +1,8 @@
 import { definitionSchemas } from './definition.ts'
 import { configError } from './errors.ts'
+import { converterOf, resolveSchema } from './schema.ts'
 import type { McpDefinition, McpDefinitionSummary, McpIdentity, McpResource } from './definition.ts'
+import type { StandardTypedV1 } from './spec.ts'
 
 const KINDS = { tool: 'Tools', resource: 'Resources', prompt: 'Prompts', event: 'Events' } as const
 
@@ -21,10 +23,23 @@ function locate(definition: McpDefinition): string {
 }
 
 // ArkType schemas are functions.
-function isStandardSchema(value: unknown): boolean {
+function isStandardSchema(value: unknown): value is StandardTypedV1 {
   if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return false
   const standard: unknown = Reflect.get(value, '~standard')
   return typeof standard === 'object' && standard !== null
+}
+
+// The engine converts input schemas on the first `tools/list`, where a throw
+// reaches the client as "Internal error" for every tool and is logged nowhere.
+function conversionError(schema: StandardTypedV1, field: string): string | undefined {
+  const resolved = resolveSchema(schema)
+  const converter = resolved && converterOf(resolved)
+  if (!converter) return undefined
+  try {
+    converter[field === 'inputSchema' ? 'input' : 'output']({ target: 'draft-2020-12' })
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
 }
 
 function duplicates(values: string[]): string[] {
@@ -105,12 +120,19 @@ export function resolveDefinitions(definitions: readonly McpDefinition[]): McpRe
     const named = typeof name === 'string' && name.trim() !== ''
 
     for (const [field, schema] of Object.entries(definition[definitionSchemas] ?? {})) {
-      if (schema === undefined || isStandardSchema(schema)) continue
-      problems.push(
+      if (schema === undefined) continue
+      const where =
         `In ${named ? `the ${definition.kind} ${JSON.stringify(name)}` : `a ${definition.kind}`}` +
-          `${locate(definition)}, \`${field}\` is not a Standard Schema.` +
-          ' Wrap a raw shape such as `{ text: z.string() }` in `z.object()`.',
-      )
+        `${locate(definition)}, \`${field}\``
+      if (!isStandardSchema(schema)) {
+        problems.push(
+          `${where} is not a Standard Schema.` +
+            ' Wrap a raw shape such as `{ text: z.string() }` in `z.object()`.',
+        )
+        continue
+      }
+      const reason = conversionError(schema, field)
+      if (reason) problems.push(`${where} cannot become JSON Schema: ${reason}`)
     }
 
     if (!named) {

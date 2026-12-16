@@ -115,8 +115,36 @@ function wrapValibot(schema: GenericSchema): StandardJSONSchemaV1 {
   }
 }
 
+// h3-mcp 0.2.0 converts every tool's input schema again on each `tools/list`;
+// convert it once per side and target, and keep the schema's own validator.
+/** @internal */
+export function convertOnce(schema: StandardTypedV1): StandardTypedV1 | StandardJSONSchemaV1 {
+  const converter = converterOf(schema)
+  if (!converter) return schema
+  const converted = new Map<string, Record<string, unknown>>()
+  const once = (side: 'input' | 'output') => (options: StandardJSONSchemaV1.Options) => {
+    const key = `${side} ${options.target}`
+    let json = converted.get(key)
+    if (!json) converted.set(key, (json = converter[side](options)))
+    return json
+  }
+  return {
+    '~standard': {
+      ...schema['~standard'],
+      jsonSchema: { input: once('input'), output: once('output') },
+    },
+  }
+}
+
+const resolvedSchemas = new WeakMap<StandardTypedV1, StandardTypedV1>()
+
+// The definition check converts each schema before the first request, so the
+// engine has to get the same resolved schema to share that conversion.
 export function resolveSchema(schema: StandardTypedV1 | undefined): StandardTypedV1 | undefined {
   if (!schema) return schema
+  const known = resolvedSchemas.get(schema)
+  if (known) return known
+
   const resolved: StandardTypedV1 = isValibotSchema(schema) ? wrapValibot(schema) : schema
   const converter = converterOf(resolved)
   if (!converter) return resolved
@@ -132,7 +160,9 @@ export function resolveSchema(schema: StandardTypedV1 | undefined): StandardType
       },
     },
   }
-  return compacted
+  const once = convertOnce(compacted)
+  resolvedSchemas.set(schema, once)
+  return once
 }
 
 /** A schema's JSON Schema converter, when its library has one. @internal */

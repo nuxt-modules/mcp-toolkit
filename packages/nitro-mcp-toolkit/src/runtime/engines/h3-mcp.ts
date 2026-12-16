@@ -10,7 +10,7 @@ import {
 } from '../cancellation.ts'
 import { asProtocolError, isRecord, protocolData } from '../errors.ts'
 import { MODERN_PROTOCOL_VERSION } from '../protocol.ts'
-import { converterOf, jsonSchema } from '../schema.ts'
+import { convertOnce, jsonSchema } from '../schema.ts'
 import { eventData, splitEvents } from '../stream.ts'
 import { vercelDeadline } from '../vercel-telemetry.ts'
 import { badRequest, createGate } from './gate.ts'
@@ -19,7 +19,7 @@ import type { ExtensionPlugin, HandlerOptions, PluginOptions, Subscription } fro
 import type { McpNotifier } from '../context.ts'
 import type { McpEngine, McpEngineSpec } from '../engine.ts'
 import type { McpCatalog, McpCatalogTool } from '../definition.ts'
-import type { StandardJSONSchemaV1, StandardTypedV1 } from '../spec.ts'
+import type { StandardJSONSchemaV1 } from '../spec.ts'
 import type { McpExtension } from '../extension.ts'
 
 type EngineTool = Exclude<
@@ -275,26 +275,6 @@ function reservedExpansion(uriTemplate: string) {
         return
       }
       return variables
-    },
-  }
-}
-
-// h3-mcp 0.2.0 converts every tool's input schema again on each `tools/list`;
-// convert it once per side and target, and keep the schema's own validator.
-function convertOnce(schema: StandardTypedV1): StandardTypedV1 | StandardJSONSchemaV1 {
-  const converter = converterOf(schema)
-  if (!converter) return schema
-  const converted = new Map<string, Record<string, unknown>>()
-  const once = (side: 'input' | 'output') => (options: StandardJSONSchemaV1.Options) => {
-    const key = `${side} ${options.target}`
-    let json = converted.get(key)
-    if (!json) converted.set(key, (json = converter[side](options)))
-    return json
-  }
-  return {
-    '~standard': {
-      ...schema['~standard'],
-      jsonSchema: { input: once('input'), output: once('output') },
     },
   }
 }
