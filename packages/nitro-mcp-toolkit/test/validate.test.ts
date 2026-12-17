@@ -132,6 +132,24 @@ describe('createMcpHandler validation', () => {
     expect(build).toThrow(/In the event "closed", `payloadSchema` is not a Standard Schema/)
   })
 
+  it('names the definition whose schema cannot become JSON Schema', () => {
+    const lowered = v.object({ query: v.pipe(v.string(), v.toLowerCase()) })
+    const search = defineMcpTool({ inputSchema: lowered, handler: ({ query }) => query })
+    const build = () =>
+      createMcpHandler({
+        tools: [
+          { ...search, name: 'search', source: { file: 'tools/search.ts' } },
+          defineMcpTool({ name: 'echo', outputSchema: lowered, handler: () => ({ query: 'a' }) }),
+        ],
+      })
+
+    expect(build).toThrow(
+      'Invalid MCP definitions:\n  - In the tool "search" (tools/search.ts), `inputSchema` cannot become JSON Schema:' +
+        ' The "to_lower_case" action cannot be converted to JSON Schema.',
+    )
+    expect(build).toThrow(/In the tool "echo", `outputSchema` cannot become JSON Schema/)
+  })
+
   it('accepts Standard Schemas from any library', () => {
     expect(() =>
       createMcpHandler({
