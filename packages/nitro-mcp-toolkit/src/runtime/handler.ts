@@ -62,6 +62,7 @@ import {
   notifyAuth,
   notifyScopeDenied,
   observeAdded,
+  observeEventPoll,
   rejection,
   safely,
   start,
@@ -817,15 +818,17 @@ export function serveWithEngine<Plugins>(
     resourceUpdated: (uri) => served?.notify.resourceUpdated(uri),
   }
 
+  const eventOwners = new Map<string, { name: string; group?: string; tags?: string[] }>()
   for (const { definition, identity } of registrations) {
+    const owner = {
+      name: identity.name,
+      group: identity.group,
+      tags: definition.tags,
+    }
+    if (definition.kind === 'event') eventOwners.set(identity.name, owner)
     const mark = observers.length ? catalogMark(catalog) : undefined
     definition[buildDefinition](identity, catalog, notify)
-    if (mark)
-      observeAdded(catalog, mark, observers, {
-        name: identity.name,
-        group: identity.group,
-        tags: definition.tags,
-      })
+    if (mark) observeAdded(catalog, mark, observers, owner)
   }
 
   if (anonymous) addSecuritySchemes()
@@ -1015,10 +1018,18 @@ export function serveWithEngine<Plugins>(
   }
 
   const eventsServed = catalog.events.length
-    ? createEventsBinding(catalog.events, eventsOptions, (delivery) => {
-        for (const observer of observers)
-          if (observer.delivery) void safely(observer, () => observer.delivery!(delivery))
-      })
+    ? createEventsBinding(
+        catalog.events,
+        eventsOptions,
+        (delivery) => {
+          for (const observer of observers)
+            if (observer.delivery) void safely(observer, () => observer.delivery!(delivery))
+        },
+        observers.length
+          ? (type, poll) =>
+              observeEventPoll(observers, eventOwners.get(type.name) ?? { name: type.name }, poll)
+          : undefined,
+      )
     : undefined
   const installed = [
     ...extensions,

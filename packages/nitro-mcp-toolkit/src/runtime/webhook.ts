@@ -866,7 +866,10 @@ export function mcpEventsRetryHandler(
 interface RedisClientLike {
   get(key: string): Promise<string | null>
   set(key: string, value: string): Promise<unknown>
-  unlink(key: string): Promise<unknown>
+  unlink(...keys: string[]): Promise<unknown>
+  mget(...keys: string[]): Promise<(string | null)[]>
+  hmget(key: string, ...fields: string[]): Promise<(string | null)[]>
+  eval(script: string, numkeys: number, ...args: (string | number)[]): Promise<unknown>
   scan(
     cursor: string,
     matchToken: 'MATCH',
@@ -876,10 +879,23 @@ interface RedisClientLike {
   ): Promise<[string, string[]]>
 }
 
-function isProductionRuntime(): boolean {
+/** @internal Minimal Redis command surface for atomic event logs. */
+export interface AtomicRedisBackend {
+  eval<T = unknown>(script: string, keys: string[], args: (string | number)[]): Promise<T>
+  mget(keys: string[]): Promise<(string | null)[]>
+  hmget(key: string, fields: string[]): Promise<(string | null)[]>
+  unlink(keys: string[]): Promise<void>
+}
+
+/** @internal */
+export function isProductionRuntime(): boolean {
   const nodeEnv = envValue(['NODE_ENV'])
   const vercel = envValue(['VERCEL'])
   return nodeEnv === 'production' || vercel === '1' || vercel === 'true'
+}
+
+function isTestRuntime(): boolean {
+  return envValue(['NODE_ENV']) === 'test'
 }
 
 function escapeRedisGlob(value: string): string {
@@ -892,14 +908,14 @@ function toPresetKey(key: string): string {
   return `${PRESET_NAMESPACE}${key}`
 }
 
-function createUpstashRestStorage(
+function createUpstashCommand(
   url: string,
   token: string,
   send: typeof globalThis.fetch = globalThis.fetch,
-): McpEventsStorage {
+) {
   const endpoint = url.replace(/\/+$/, '')
 
-  async function command<T>(args: (string | number)[]): Promise<T> {
+  return async function command<T>(args: (string | number)[]): Promise<T> {
     const response = await send(endpoint, {
       method: 'POST',
       headers: {
@@ -917,6 +933,14 @@ function createUpstashRestStorage(
     }
     return body.result as T
   }
+}
+
+function createUpstashRestStorage(
+  url: string,
+  token: string,
+  send: typeof globalThis.fetch = globalThis.fetch,
+): McpEventsStorage {
+  const command = createUpstashCommand(url, token, send)
 
   return {
     async getItem(key) {
@@ -952,10 +976,27 @@ function createUpstashRestStorage(
   }
 }
 
-function createRedisUrlStorage(url: string): McpEventsStorage {
+function createUpstashAtomicBackend(
+  url: string,
+  token: string,
+  send: typeof globalThis.fetch = globalThis.fetch,
+): AtomicRedisBackend {
+  const command = createUpstashCommand(url, token, send)
+  return {
+    eval: <T = unknown>(script: string, keys: string[], args: (string | number)[]) =>
+      command<T>(['EVAL', script, keys.length, ...keys, ...args]),
+    mget: (keys) => command<(string | null)[]>(['MGET', ...keys]),
+    hmget: (key, fields) => command<(string | null)[]>(['HMGET', key, ...fields]),
+    async unlink(keys) {
+      if (keys.length) await command(['UNLINK', ...keys])
+    },
+  }
+}
+
+function createLazyRedisClient(url: string): () => Promise<RedisClientLike> {
   let clientPromise: Promise<RedisClientLike> | undefined
 
-  async function getClient(): Promise<RedisClientLike> {
+  return async function getClient(): Promise<RedisClientLike> {
     if (!clientPromise) {
       clientPromise = (async () => {
         const specifier = 'ioredis'
@@ -969,14 +1010,14 @@ function createRedisUrlStorage(url: string): McpEventsStorage {
         } catch {
           throw configError(
             'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
-            "MCP Events webhook storage preset 'redis' requires the `ioredis` package. Install `ioredis`, or use `storage: 'upstash'`.",
+            "MCP Events storage preset 'redis' requires the `ioredis` package. Install `ioredis`, or use `storage: 'upstash'`.",
           )
         }
         const Redis = mod.default ?? mod.Redis
         if (typeof Redis !== 'function') {
           throw configError(
             'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
-            "MCP Events webhook storage preset 'redis' could not construct an `ioredis` client.",
+            "MCP Events storage preset 'redis' could not construct an `ioredis` client.",
           )
         }
         return new Redis(url)
@@ -987,6 +1028,10 @@ function createRedisUrlStorage(url: string): McpEventsStorage {
     }
     return clientPromise
   }
+}
+
+function createRedisUrlStorage(url: string): McpEventsStorage {
+  const getClient = createLazyRedisClient(url)
 
   return {
     async getItem(key) {
@@ -1019,6 +1064,63 @@ function createRedisUrlStorage(url: string): McpEventsStorage {
   }
 }
 
+function createRedisAtomicBackend(url: string): AtomicRedisBackend {
+  const getClient = createLazyRedisClient(url)
+  return {
+    async eval<T = unknown>(script: string, keys: string[], args: (string | number)[]) {
+      const client = await getClient()
+      return (await client.eval(script, keys.length, ...keys, ...args)) as T
+    },
+    async mget(keys) {
+      const client = await getClient()
+      return client.mget(...keys)
+    },
+    async hmget(key, fields) {
+      const client = await getClient()
+      return client.hmget(key, ...fields)
+    },
+    async unlink(keys) {
+      if (!keys.length) return
+      const client = await getClient()
+      await client.unlink(...keys)
+    },
+  }
+}
+
+type PresetCredentials =
+  | { kind: 'upstash'; url: string; token: string }
+  | { kind: 'redis'; url: string }
+  | { kind: 'memory' }
+
+function resolvePresetCredentials(preset: McpWebhookStoragePreset): PresetCredentials {
+  if (isTestRuntime() && !isProductionRuntime()) return { kind: 'memory' }
+
+  if (preset === 'upstash') {
+    const url = envValue(['UPSTASH_REDIS_REST_URL', 'KV_REST_API_URL'])?.trim()
+    const token = envValue(['UPSTASH_REDIS_REST_TOKEN', 'KV_REST_API_TOKEN'])?.trim()
+    if (url && token) return { kind: 'upstash', url, token }
+    if (isProductionRuntime()) {
+      throw configError(
+        'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+        "MCP Events storage preset 'upstash' requires UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or KV_REST_API_URL and KV_REST_API_TOKEN) in production.",
+      )
+    }
+    return { kind: 'memory' }
+  }
+
+  const redisUrl = envValue(['REDIS_URL'])?.trim()
+  const kvUrl = envValue(['KV_URL'])?.trim()
+  const url = redisUrl || (kvUrl && /^rediss?:\/\//i.test(kvUrl) ? kvUrl : undefined)
+  if (url) return { kind: 'redis', url }
+  if (isProductionRuntime()) {
+    throw configError(
+      'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+      "MCP Events storage preset 'redis' requires REDIS_URL (or a redis:// / rediss:// KV_URL) in production.",
+    )
+  }
+  return { kind: 'memory' }
+}
+
 /**
  * Resolves a string storage preset (`'redis'` or `'upstash'`) lazily at runtime
  * so environment variables are never baked at build time.
@@ -1034,37 +1136,14 @@ export function resolveWebhookStoragePreset(
 
   function resolve(): McpEventsStorage {
     if (resolved) return resolved
-    if (preset === 'upstash') {
-      const url = envValue(['UPSTASH_REDIS_REST_URL', 'KV_REST_API_URL'])?.trim()
-      const token = envValue(['UPSTASH_REDIS_REST_TOKEN', 'KV_REST_API_TOKEN'])?.trim()
-      if (url && token) {
-        resolved = createUpstashRestStorage(url, token, send)
-        return resolved
-      }
-      if (isProductionRuntime()) {
-        throw configError(
-          'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
-          "MCP Events webhook storage preset 'upstash' requires UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or KV_REST_API_URL and KV_REST_API_TOKEN) in production.",
-        )
-      }
+    const creds = resolvePresetCredentials(preset)
+    if (creds.kind === 'upstash') {
+      resolved = createUpstashRestStorage(creds.url, creds.token, send)
+    } else if (creds.kind === 'redis') {
+      resolved = createRedisUrlStorage(creds.url)
+    } else {
       resolved = fallback()
-      return resolved
     }
-
-    const redisUrl = envValue(['REDIS_URL'])?.trim()
-    const kvUrl = envValue(['KV_URL'])?.trim()
-    const url = redisUrl || (kvUrl && /^rediss?:\/\//i.test(kvUrl) ? kvUrl : undefined)
-    if (url) {
-      resolved = createRedisUrlStorage(url)
-      return resolved
-    }
-    if (isProductionRuntime()) {
-      throw configError(
-        'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
-        "MCP Events webhook storage preset 'redis' requires REDIS_URL (or a redis:// / rediss:// KV_URL) in production.",
-      )
-    }
-    resolved = fallback()
     return resolved
   }
 
@@ -1073,5 +1152,31 @@ export function resolveWebhookStoragePreset(
     setItem: (key, value) => resolve().setItem(key, value),
     removeItem: (key) => resolve().removeItem(key),
     getKeys: (base) => resolve().getKeys(base),
+  }
+}
+
+/**
+ * Resolves an atomic Redis/Upstash backend for `createMcpEventLog()` lazily at
+ * runtime, returning `null` when falling back to in-memory storage in dev/test.
+ *
+ * @internal
+ */
+export function resolveAtomicRedisBackend(
+  preset: McpWebhookStoragePreset,
+  send?: typeof globalThis.fetch,
+): () => AtomicRedisBackend | null {
+  let resolved: AtomicRedisBackend | null | undefined
+
+  return () => {
+    if (resolved !== undefined) return resolved
+    const creds = resolvePresetCredentials(preset)
+    if (creds.kind === 'upstash') {
+      resolved = createUpstashAtomicBackend(creds.url, creds.token, send)
+    } else if (creds.kind === 'redis') {
+      resolved = createRedisAtomicBackend(creds.url)
+    } else {
+      resolved = null
+    }
+    return resolved
   }
 }
