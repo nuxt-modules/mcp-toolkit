@@ -1,5 +1,16 @@
 # @nuxtjs/mcp-toolkit
 
+## 1.0.0-beta.15
+
+### Minor Changes
+
+- [#651](https://github.com/nuxt-modules/mcp-toolkit/pull/651) [`dc5127d`](https://github.com/nuxt-modules/mcp-toolkit/commit/dc5127dab876c34591020a10253f9dbc2a22638f) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Add shared `eventsOptions.storage`, automatic `events/poll` logging from `emit()` (`eventsOptions.poll`), dynamic per-caller `pollIntervalMs` / `poll.intervalMs` callbacks and per-response `check().nextPollMs`, atomic Redis/Upstash event logs (`EVAL` + `MGET`/`HMGET`) in `createMcpEventLog()`, and safe `NODE_ENV=test` in-memory fallback for `'upstash'` and `'redis'` storage presets.
+
+### Patch Changes
+
+- Updated dependencies [[`dc5127d`](https://github.com/nuxt-modules/mcp-toolkit/commit/dc5127dab876c34591020a10253f9dbc2a22638f)]:
+  - nitro-mcp-toolkit@1.0.0-beta.15
+
 ## 1.0.0-beta.14
 
 ### Patch Changes
