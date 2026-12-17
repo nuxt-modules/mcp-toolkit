@@ -1,5 +1,13 @@
 # @nuxtjs/mcp-toolkit
 
+## 1.0.0-beta.14
+
+### Patch Changes
+
+- [#649](https://github.com/nuxt-modules/mcp-toolkit/pull/649) [`758f175`](https://github.com/nuxt-modules/mcp-toolkit/commit/758f175c6766e9980c968fe9527faa2d7cc2312c) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Redirect signed-out users to `login` before showing the OAuth consent page in `accounts()`. `authorize` and remembered per-account consent now run right after sign-in, `McpConsentRequest['account']` is always populated on the consent page, and the pre-login `__Host-mcp-oauth-approved` cookie is no longer needed.
+- Updated dependencies [[`758f175`](https://github.com/nuxt-modules/mcp-toolkit/commit/758f175c6766e9980c968fe9527faa2d7cc2312c)]:
+  - nitro-mcp-toolkit@1.0.0-beta.14
+
 ## 1.0.0-beta.13
 
 ### Minor Changes
