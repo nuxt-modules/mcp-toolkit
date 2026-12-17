@@ -71,6 +71,16 @@ export interface McpWebhookOptions {
   ttlMs?: number
   /** Longest lifetime granted, also for a client that asks for no expiry. @default 604_800_000 (7 days) */
   maxTtlMs?: number
+  /** Maximum active webhook subscriptions on one endpoint. @default 1024 */
+  maxSubscriptions?: number
+  /** Maximum active webhook subscriptions per principal on one endpoint. @default 32 */
+  maxSubscriptionsPerPrincipal?: number
+  /**
+   * Maximum cumulative wall-clock milliseconds one principal may spend during a
+   * single `emit()` fanout before its remaining deliveries defer to retry.
+   * @default 5000
+   */
+  deliveryBudgetMsPerPrincipal?: number
   /**
    * Prefix of this endpoint's keys, so endpoints can share one storage: each
    * terminates stored subscriptions to event types it no longer serves. The
@@ -141,6 +151,7 @@ export type McpEventDeliveryFailure =
   | 'payload_too_large'
   | 'challenge_failed'
   | 'forbidden_destination'
+  | 'budget_exceeded'
 
 const MAX_BODY_BYTES = 256 * 1024
 const REQUEST_TIMEOUT_MS = 10_000

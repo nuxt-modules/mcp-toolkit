@@ -27,6 +27,7 @@ import {
   memoryStorage,
   randomId,
   refuseCallbackUrl,
+  resolveAtomicRedisBackend,
   resolveWebhookStoragePreset,
   secretBytes,
   verifyCallback,
@@ -1062,6 +1063,8 @@ interface PendingDelivery {
   subscriptionId: string
   /** Event name of the subscription, allowing direct key lookup on retry. */
   subscriptionName?: string
+  /** Subscriber principal for fair per-principal retry scheduling and budgets. */
+  principal?: string
   target?: Target
   eventId?: string
   webhookId: string
@@ -1070,10 +1073,174 @@ interface PendingDelivery {
   attempts: number
   /** Unix milliseconds. */
   nextAt: number
+  /** Absolute Unix millisecond expiry so deferred or retried deliveries cannot accumulate indefinitely. */
+  expiresAt?: number
 }
 
 /** Caps outbound webhook fanout per call to fit Cloudflare Workers' 6-connection limit. */
 const MAX_DELIVERY_CONCURRENCY = 6
+const MAX_PRINCIPAL_DELIVERY_CONCURRENCY = 2
+const DEFAULT_MAX_SUBSCRIPTIONS = 1024
+const DEFAULT_MAX_SUBSCRIPTIONS_PER_PRINCIPAL = 32
+const DEFAULT_DELIVERY_BUDGET_MS_PER_PRINCIPAL = 5_000
+const VERIFY_RESERVATION_MS = 60_000
+const MAX_PENDING_PER_PRINCIPAL = 128
+const MAX_PENDING_AGE_MS = 20 * 60 * 1000
+
+const RESERVE_SUBSCRIPTION_LUA = `
+local allKey = KEYS[1]
+local principalKey = KEYS[2]
+local subId = ARGV[1]
+local now = tonumber(ARGV[2])
+local expiresAt = tonumber(ARGV[3])
+local maxPerPrincipal = tonumber(ARGV[4])
+local maxTotal = tonumber(ARGV[5])
+
+redis.call('ZREMRANGEBYSCORE', allKey, '-inf', now)
+redis.call('ZREMRANGEBYSCORE', principalKey, '-inf', now)
+
+if redis.call('ZSCORE', allKey, subId) ~= false then
+  redis.call('ZADD', allKey, expiresAt, subId)
+  redis.call('ZADD', principalKey, expiresAt, subId)
+  return {0, 1}
+end
+
+if redis.call('ZCARD', principalKey) >= maxPerPrincipal then
+  return {1, 0}
+end
+
+if redis.call('ZCARD', allKey) >= maxTotal then
+  return {2, 0}
+end
+
+redis.call('ZADD', allKey, expiresAt, subId)
+redis.call('ZADD', principalKey, expiresAt, subId)
+return {0, 0}
+`
+
+const UPDATE_SUBSCRIPTION_EXPIRY_LUA = `
+redis.call('ZADD', KEYS[1], tonumber(ARGV[2]), ARGV[1])
+redis.call('ZADD', KEYS[2], tonumber(ARGV[2]), ARGV[1])
+return 1
+`
+
+const RELEASE_SUBSCRIPTION_LUA = `
+redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
+return 1
+`
+
+interface PrincipalDeliveryLane<T> {
+  principal: string
+  items: T[]
+  nextIndex: number
+  inFlight: number
+  spentMs: number
+  activeStarts: Set<number>
+}
+
+function laneSpentMs(lane: PrincipalDeliveryLane<unknown>): number {
+  const now = performance.now()
+  let total = lane.spentMs
+  for (const started of lane.activeStarts) total += now - started
+  return total
+}
+
+/**
+ * Run `fn` over items grouped by principal with fair round-robin scheduling,
+ * bounding both total concurrency (`maxTotal`) and per-principal concurrency
+ * (`maxPerPrincipal`), so one noisy principal cannot starve others.
+ */
+async function runFairByPrincipal<T>(
+  items: readonly T[],
+  principalOfItem: (item: T) => string,
+  fn: (item: T, lane: PrincipalDeliveryLane<T>) => Promise<void>,
+  maxTotal = MAX_DELIVERY_CONCURRENCY,
+  maxPerPrincipal = MAX_PRINCIPAL_DELIVERY_CONCURRENCY,
+): Promise<{ hasError: boolean; firstError: unknown }> {
+  if (items.length === 0) return { hasError: false, firstError: undefined }
+  const byPrincipal = new Map<string, PrincipalDeliveryLane<T>>()
+  for (const item of items) {
+    const who = principalOfItem(item)
+    let lane = byPrincipal.get(who)
+    if (!lane) {
+      lane = {
+        principal: who,
+        items: [],
+        nextIndex: 0,
+        inFlight: 0,
+        spentMs: 0,
+        activeStarts: new Set(),
+      }
+      byPrincipal.set(who, lane)
+    }
+    lane.items.push(item)
+  }
+  const lanes = [...byPrincipal.values()]
+  let cursor = 0
+  let remaining = items.length
+  let hasError = false
+  let firstError: unknown
+  const waiters: Array<() => void> = []
+
+  function wakeWaiters() {
+    while (waiters.length) waiters.pop()!()
+  }
+
+  function pickLane(): { lane: PrincipalDeliveryLane<T>; item: T } | null {
+    for (let pass = 0; pass < 2; pass++) {
+      const cap = pass === 0 ? 1 : maxPerPrincipal
+      for (let step = 0; step < lanes.length; step++) {
+        const index = (cursor + step) % lanes.length
+        const lane = lanes[index]!
+        if (lane.nextIndex < lane.items.length && lane.inFlight < cap) {
+          cursor = (index + 1) % lanes.length
+          const item = lane.items[lane.nextIndex++]!
+          lane.inFlight++
+          remaining--
+          return { lane, item }
+        }
+      }
+    }
+    return null
+  }
+
+  const workers = Array.from({ length: Math.min(maxTotal, items.length) }, async () => {
+    while (true) {
+      const picked = pickLane()
+      if (!picked) {
+        if (remaining === 0) return
+        await new Promise<void>((resolve) => {
+          waiters.push(resolve)
+        })
+        continue
+      }
+      const { lane, item } = picked
+      try {
+        await fn(item, lane)
+      } catch (error) {
+        if (!hasError) {
+          hasError = true
+          firstError = error
+        }
+      } finally {
+        lane.inFlight--
+        wakeWaiters()
+      }
+    }
+  })
+
+  await Promise.all(workers)
+  return { hasError, firstError }
+}
+
+function pendingBucketOf(key: string): string {
+  const marker = key.indexOf('pending:')
+  if (marker === -1) return key
+  const rest = key.slice(marker + 'pending:'.length)
+  const sep = rest.indexOf(':')
+  return sep === -1 ? rest : rest.slice(0, sep)
+}
 
 /**
  * Run `fn` over `items` with bounded concurrency, isolating failures so every
@@ -1238,14 +1405,226 @@ function webhookMethods(
     typeof rawStorage === 'string'
       ? resolveWebhookStoragePreset(rawStorage, memoryStorage)
       : (rawStorage ?? memoryStorage())
+  const getAtomicRedis =
+    typeof rawStorage === 'string' && !webhook.subscriptions
+      ? resolveAtomicRedisBackend(rawStorage)
+      : undefined
   const allowInsecure = webhook.allowInsecureCallbacks === true
   const send = webhook.fetch ?? createPinnedWebhookFetch(allowInsecure)
   const maxTtlMs = webhook.maxTtlMs ?? MAX_TTL_MS
   const defaultTtlMs = Math.min(webhook.ttlMs ?? DEFAULT_TTL_MS, maxTtlMs)
+  const maxSubscriptions = Math.max(1, webhook.maxSubscriptions ?? DEFAULT_MAX_SUBSCRIPTIONS)
+  const maxSubscriptionsPerPrincipal = Math.min(
+    maxSubscriptions,
+    Math.max(1, webhook.maxSubscriptionsPerPrincipal ?? DEFAULT_MAX_SUBSCRIPTIONS_PER_PRINCIPAL),
+  )
+  const deliveryBudgetMsPerPrincipal = Math.max(
+    1,
+    webhook.deliveryBudgetMsPerPrincipal ?? DEFAULT_DELIVERY_BUDGET_MS_PER_PRINCIPAL,
+  )
   const at = (key: string) => prefix + key
   const customSubscriptions = webhook.subscriptions
   const subscriptions = customSubscriptions ?? storedSubscriptions(storage, at)
   let storageVerified = !webhook.storage
+
+  const quotaTag = webhook.prefix || 'default'
+  const redisAllSubsKey = `{mcp-events:${quotaTag}:subs}:all`
+  const redisPrincipalSubsKey = (principalHash: string) =>
+    `{mcp-events:${quotaTag}:subs}:principal:${principalHash}`
+  const quotaAllKey = at('quota:all')
+  const quotaPrincipalKey = (principalHash: string) => at(`quota:principal:${principalHash}`)
+  const inFlightReservations = new Map<
+    string,
+    { principal: string; count: number; saved: boolean; usedRedis: boolean }
+  >()
+  let quotaTail: Promise<void> = Promise.resolve()
+
+  function withQuotaLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = quotaTail.then(fn, fn)
+    quotaTail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  async function readQuotaMap(key: string, now: number): Promise<Record<string, number>> {
+    const raw = await storage.getItem(key)
+    const pruned: Record<string, number> = {}
+    if (!isRecord(raw)) return pruned
+    for (const [subId, expiresAt] of Object.entries(raw)) {
+      if (typeof expiresAt === 'number' && expiresAt > now) pruned[subId] = expiresAt
+    }
+    return pruned
+  }
+
+  function principalLimitError() {
+    return new McpError({
+      code: RESOURCE_EXHAUSTED,
+      status: 429,
+      message: 'Too many webhook subscriptions for this principal.',
+      data: { limit: 'subscriptions', max: maxSubscriptionsPerPrincipal },
+    })
+  }
+
+  function endpointLimitError() {
+    return new McpError({
+      code: RESOURCE_EXHAUSTED,
+      status: 429,
+      message: 'Too many active webhook subscriptions on this endpoint.',
+      data: { limit: 'subscriptions', max: maxSubscriptions },
+    })
+  }
+
+  async function reserveQuota(
+    id: string,
+    who: string,
+    isLive: boolean,
+    now: number,
+  ): Promise<{ reserved: boolean; usedRedis: boolean }> {
+    const principalHash = (await sha256(who)).slice(0, 32)
+    return withQuotaLock(async () => {
+      if (isLive) return { reserved: false, usedRedis: false }
+      const existingFlight = inFlightReservations.get(id)
+      if (existingFlight) {
+        existingFlight.count++
+        return { reserved: true, usedRedis: existingFlight.usedRedis }
+      }
+      const holdExpiresAt = now + VERIFY_RESERVATION_MS
+      const atomicRedis = getAtomicRedis?.() ?? null
+      if (atomicRedis && !customSubscriptions) {
+        const result = await atomicRedis.eval<[number, number]>(
+          RESERVE_SUBSCRIPTION_LUA,
+          [redisAllSubsKey, redisPrincipalSubsKey(principalHash)],
+          [id, now, holdExpiresAt, maxSubscriptionsPerPrincipal, maxSubscriptions],
+        )
+        const code = Number(result?.[0] ?? 0)
+        const isRefresh = Number(result?.[1] ?? 0) === 1
+        if (code === 1) throw principalLimitError()
+        if (code === 2) throw endpointLimitError()
+        if (isRefresh) return { reserved: false, usedRedis: true }
+        inFlightReservations.set(id, { principal: who, count: 1, saved: false, usedRedis: true })
+        return { reserved: true, usedRedis: true }
+      }
+      if (!customSubscriptions) {
+        const [allMap, principalMap] = await Promise.all([
+          readQuotaMap(quotaAllKey, now),
+          readQuotaMap(quotaPrincipalKey(principalHash), now),
+        ])
+        if (id in allMap) return { reserved: false, usedRedis: false }
+        if (Object.keys(principalMap).length >= maxSubscriptionsPerPrincipal)
+          throw principalLimitError()
+        if (Object.keys(allMap).length >= maxSubscriptions) throw endpointLimitError()
+        allMap[id] = holdExpiresAt
+        principalMap[id] = holdExpiresAt
+        await Promise.all([
+          storage.setItem(quotaAllKey, allMap),
+          storage.setItem(quotaPrincipalKey(principalHash), principalMap),
+        ])
+        inFlightReservations.set(id, { principal: who, count: 1, saved: false, usedRedis: false })
+        return { reserved: true, usedRedis: false }
+      }
+      const all = await subscriptions.list({})
+      const activeIds = new Set<string>()
+      let activeTotal = 0
+      let activeForPrincipal = 0
+      for (const sub of all) {
+        if (sub.expiresAt <= now || sub.id === id) continue
+        activeIds.add(sub.id)
+        activeTotal++
+        if (sub.principal === who) activeForPrincipal++
+      }
+      for (const [resId, entry] of inFlightReservations) {
+        if (resId === id || activeIds.has(resId)) continue
+        activeTotal++
+        if (entry.principal === who) activeForPrincipal++
+      }
+      if (activeForPrincipal >= maxSubscriptionsPerPrincipal) throw principalLimitError()
+      if (activeTotal >= maxSubscriptions) throw endpointLimitError()
+      inFlightReservations.set(id, { principal: who, count: 1, saved: false, usedRedis: false })
+      return { reserved: true, usedRedis: false }
+    })
+  }
+
+  async function confirmQuota(id: string, who: string, expiresAt: number): Promise<void> {
+    const principalHash = (await sha256(who)).slice(0, 32)
+    await withQuotaLock(async () => {
+      const entry = inFlightReservations.get(id)
+      if (entry) entry.saved = true
+      const atomicRedis = getAtomicRedis?.() ?? null
+      if (atomicRedis && !customSubscriptions) {
+        await atomicRedis.eval(
+          UPDATE_SUBSCRIPTION_EXPIRY_LUA,
+          [redisAllSubsKey, redisPrincipalSubsKey(principalHash)],
+          [id, expiresAt],
+        )
+        return
+      }
+      if (!customSubscriptions) {
+        const now = Date.now()
+        const [allMap, principalMap] = await Promise.all([
+          readQuotaMap(quotaAllKey, now),
+          readQuotaMap(quotaPrincipalKey(principalHash), now),
+        ])
+        allMap[id] = expiresAt
+        principalMap[id] = expiresAt
+        await Promise.all([
+          storage.setItem(quotaAllKey, allMap),
+          storage.setItem(quotaPrincipalKey(principalHash), principalMap),
+        ])
+      }
+    })
+  }
+
+  async function releaseQuotaEntry(id: string, who: string, usedRedis: boolean): Promise<void> {
+    const principalHash = (await sha256(who)).slice(0, 32)
+    if (usedRedis) {
+      const atomicRedis = getAtomicRedis?.() ?? null
+      if (atomicRedis) {
+        await atomicRedis.eval(
+          RELEASE_SUBSCRIPTION_LUA,
+          [redisAllSubsKey, redisPrincipalSubsKey(principalHash)],
+          [id],
+        )
+      }
+      return
+    }
+    if (!customSubscriptions) {
+      const now = Date.now()
+      const [allMap, principalMap] = await Promise.all([
+        readQuotaMap(quotaAllKey, now),
+        readQuotaMap(quotaPrincipalKey(principalHash), now),
+      ])
+      if (id in allMap || id in principalMap) {
+        delete allMap[id]
+        delete principalMap[id]
+        await Promise.all([
+          storage.setItem(quotaAllKey, allMap),
+          storage.setItem(quotaPrincipalKey(principalHash), principalMap),
+        ])
+      }
+    }
+  }
+
+  async function finishReservation(id: string, who: string, reserved: boolean): Promise<void> {
+    if (!reserved) return
+    await withQuotaLock(async () => {
+      const entry = inFlightReservations.get(id)
+      if (!entry) return
+      entry.count--
+      if (entry.count > 0) return
+      inFlightReservations.delete(id)
+      if (!entry.saved) await releaseQuotaEntry(id, who, entry.usedRedis)
+    })
+  }
+
+  async function releaseQuota(id: string, who: string | undefined): Promise<void> {
+    if (!who || customSubscriptions) return
+    await withQuotaLock(async () => {
+      const atomicRedis = getAtomicRedis?.() ?? null
+      await releaseQuotaEntry(id, who, atomicRedis !== null)
+    })
+  }
 
   /** Verify once per handler that custom storage actually returns written keys via `getKeys()`. */
   async function assertStorageListable(): Promise<void> {
@@ -1285,12 +1664,14 @@ function webhookMethods(
     return subscriptions.get(id)
   }
 
-  async function removeSubscription(id: string, name?: string): Promise<void> {
+  async function removeSubscription(id: string, name?: string, who?: string): Promise<void> {
     if (!customSubscriptions && name !== undefined) {
       await storage.removeItem(at(subscriptionKey(name, id)))
+      await releaseQuota(id, who)
       return
     }
     await subscriptions.remove(id)
+    await releaseQuota(id, who)
   }
 
   async function principal(event: H3Event): Promise<string> {
@@ -1324,8 +1705,53 @@ function webhookMethods(
     return { type, args, url: url as string, secret, principal: who, id }
   }
 
-  async function pendingFor(id: string): Promise<boolean> {
-    return (await storage.getKeys(at(`pending:${id}:`))).length > 0
+  let pendingTail: Promise<void> = Promise.resolve()
+
+  function withPendingLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = pendingTail.then(fn, fn)
+    pendingTail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  async function principalTagOf(who: string): Promise<string> {
+    return `p_${(await sha256(who)).slice(0, 16)}`
+  }
+
+  function pendingKeyOf(
+    principalTag: string,
+    kind: PendingDelivery['kind'],
+    subscriptionId: string,
+    wid: string,
+  ): string {
+    const id = encodeURIComponent(wid)
+    return at(
+      kind === 'terminated'
+        ? `pending:${principalTag}:terminated:${id}`
+        : `pending:${principalTag}:${subscriptionId}:${id}`,
+    )
+  }
+
+  async function reservePendingSlot(
+    principalTag: string,
+    key: string,
+    record: PendingDelivery,
+  ): Promise<boolean> {
+    return withPendingLock(async () => {
+      const existing = await storage.getKeys(at(`pending:${principalTag}:`))
+      if (!existing.includes(key) && existing.length >= MAX_PENDING_PER_PRINCIPAL) return false
+      await storage.setItem(key, record)
+      return true
+    })
+  }
+
+  async function pendingFor(
+    subscription: Pick<McpWebhookSubscription, 'id' | 'principal'>,
+  ): Promise<boolean> {
+    const tag = await principalTagOf(subscription.principal)
+    return (await storage.getKeys(at(`pending:${tag}:${subscription.id}:`))).length > 0
   }
 
   /**
@@ -1336,18 +1762,21 @@ function webhookMethods(
   async function attempt(
     target: Target,
     pending: PendingDelivery,
+    existingKey?: string,
   ): Promise<'delivered' | 'retrying' | 'failed'> {
     const startedAt = performance.now()
-    const id = encodeURIComponent(pending.webhookId)
-    const key = at(
-      pending.kind === 'terminated' ? `pending:terminated:${id}` : `pending:${target.id}:${id}`,
-    )
+    const tag = await principalTagOf(pending.principal ?? target.id)
+    const key = existingKey ?? pendingKeyOf(tag, pending.kind, target.id, pending.webhookId)
+    const now = Date.now()
+    const expiresAt = pending.expiresAt ?? now + MAX_PENDING_AGE_MS
+    let persisted = existingKey !== undefined
     // Write ahead on attempt 0 with a 60s grace window so a timeout/kill during fetch still retries.
-    if (pending.attempts === 0 && RETRY_SCHEDULE_MS[0] !== undefined) {
-      await storage.setItem(key, {
+    if (pending.attempts === 0 && !persisted && RETRY_SCHEDULE_MS[0] !== undefined) {
+      persisted = await reservePendingSlot(tag, key, {
         ...pending,
+        expiresAt,
         attempts: 1,
-        nextAt: Date.now() + RETRY_SCHEDULE_MS[0],
+        nextAt: now + RETRY_SCHEDULE_MS[0],
       })
     }
     const result = await attemptDelivery(
@@ -1359,9 +1788,10 @@ function webhookMethods(
     )
     const attempts = pending.attempts + 1
     const delay = RETRY_SCHEDULE_MS[attempts - 1]
-    const retrying = !result.final && delay !== undefined
-    if (retrying) await storage.setItem(key, { ...pending, attempts, nextAt: Date.now() + delay })
-    else await storage.removeItem(key)
+    const nextAt = Date.now() + (delay ?? 0)
+    const retrying = !result.final && delay !== undefined && persisted && nextAt <= expiresAt
+    if (retrying) await storage.setItem(key, { ...pending, expiresAt, attempts, nextAt })
+    else if (persisted) await storage.removeItem(key)
     const outcome = !result.reason ? 'delivered' : retrying ? 'retrying' : 'failed'
     report({
       kind: pending.kind,
@@ -1408,7 +1838,7 @@ function webhookMethods(
   ) {
     const startedAt = performance.now()
     const data = await project(type, subscription, occurrence)
-    const advance = position !== undefined && !(await pendingFor(subscription.id))
+    const advance = position !== undefined && !(await pendingFor(subscription))
     let pending = false
     if (data === null)
       report({
@@ -1426,6 +1856,7 @@ function webhookMethods(
           kind: 'occurrence',
           subscriptionId: subscription.id,
           subscriptionName: subscription.name,
+          principal: subscription.principal,
           eventId: occurrence.eventId,
           webhookId: webhookId(occurrence),
           body: JSON.stringify({
@@ -1446,9 +1877,80 @@ function webhookMethods(
 
   /** Once its last pending delivery settles, a subscription's cursor catches up. */
   async function catchUp(subscription: McpWebhookSubscription) {
-    if (subscription.latest === subscription.cursor || (await pendingFor(subscription.id))) return
+    if (subscription.latest === subscription.cursor || (await pendingFor(subscription))) return
     await subscriptions.update(subscription.id, {
       cursor: subscription.latest,
+      latest: subscription.latest,
+    })
+  }
+
+  /**
+   * Queue a delivery for `retryEvents()` without calling `fetch()` when a
+   * principal has already consumed its per-emit execution budget.
+   */
+  async function deferDelivery(
+    type: McpCatalogEvent,
+    subscription: McpWebhookSubscription,
+    occurrence: McpEventOccurrence,
+    position: string | undefined,
+  ) {
+    const startedAt = performance.now()
+    const data = await project(type, subscription, occurrence)
+    if (data === null) {
+      report({
+        kind: 'occurrence',
+        name: subscription.name,
+        eventId: occurrence.eventId,
+        subscriptionId: subscription.id,
+        outcome: 'skipped',
+        attempts: 0,
+        durationMs: performance.now() - startedAt,
+      })
+      if (position !== undefined) {
+        const advance = !(await pendingFor(subscription))
+        subscription.latest = position
+        if (advance) subscription.cursor = position
+        await subscriptions.update(subscription.id, {
+          cursor: subscription.cursor,
+          latest: subscription.latest,
+        })
+      }
+      return
+    }
+    const wid = webhookId(occurrence)
+    const tag = await principalTagOf(subscription.principal)
+    const key = pendingKeyOf(tag, 'occurrence', subscription.id, wid)
+    const delay = RETRY_SCHEDULE_MS[0] ?? 60_000
+    const now = Date.now()
+    const queued = await reservePendingSlot(tag, key, {
+      kind: 'occurrence',
+      subscriptionId: subscription.id,
+      subscriptionName: subscription.name,
+      principal: subscription.principal,
+      eventId: occurrence.eventId,
+      webhookId: wid,
+      body: JSON.stringify({
+        ...wireOccurrence(subscription.name, { ...occurrence, data }, new Date().toISOString()),
+        cursor: subscription.cursor,
+      }),
+      attempts: 0,
+      nextAt: now + delay,
+      expiresAt: now + MAX_PENDING_AGE_MS,
+    })
+    report({
+      kind: 'occurrence',
+      name: subscription.name,
+      eventId: occurrence.eventId,
+      subscriptionId: subscription.id,
+      outcome: queued ? 'retrying' : 'failed',
+      reason: 'budget_exceeded',
+      attempts: 0,
+      durationMs: performance.now() - startedAt,
+    })
+    if (position === undefined) return
+    subscription.latest = position
+    await subscriptions.update(subscription.id, {
+      cursor: subscription.cursor,
       latest: subscription.latest,
     })
   }
@@ -1458,7 +1960,10 @@ function webhookMethods(
     subscription: McpWebhookSubscription,
     error: { code: number; message: string; data: Record<string, unknown> },
   ) {
-    await removeSubscription(subscription.id, subscription.name)
+    await removeSubscription(subscription.id, subscription.name, subscription.principal)
+    const tag = await principalTagOf(subscription.principal)
+    for (const pendingKey of await storage.getKeys(at(`pending:${tag}:${subscription.id}:`)))
+      await storage.removeItem(pendingKey)
     for (const pendingKey of await storage.getKeys(at(`pending:${subscription.id}:`)))
       await storage.removeItem(pendingKey)
     const { id, name, url, secret } = subscription
@@ -1467,6 +1972,7 @@ function webhookMethods(
       kind: 'terminated',
       subscriptionId: id,
       subscriptionName: name,
+      principal: subscription.principal,
       target,
       webhookId: `msg_terminated_${randomId()}`,
       body: JSON.stringify({
@@ -1484,21 +1990,37 @@ function webhookMethods(
     onEmit.set(type.name, async (occurrences) => {
       const now = Date.now()
       const list = await subscriptions.list({ name: type.name })
-      const { hasError, firstError } = await runBounded(list, async (subscription) => {
-        if (subscription.expiresAt <= now) {
-          await removeSubscription(subscription.id, subscription.name)
-          return
-        }
-        for (const occurrence of occurrences) {
-          if (
-            type.match &&
-            !(await type.match(subscription.arguments, occurrence, subscriberOf(subscription)))
-          )
-            continue
-          // Only an event type that can replay has positions to persist.
-          await deliver(type, subscription, occurrence, type.poll ? occurrence.cursor : undefined)
-        }
-      })
+      const { hasError, firstError } = await runFairByPrincipal(
+        list,
+        (subscription) => subscription.principal,
+        async (subscription, lane) => {
+          if (subscription.expiresAt <= now) {
+            await removeSubscription(subscription.id, subscription.name, subscription.principal)
+            return
+          }
+          for (const occurrence of occurrences) {
+            if (
+              type.match &&
+              !(await type.match(subscription.arguments, occurrence, subscriberOf(subscription)))
+            )
+              continue
+            // Only an event type that can replay has positions to persist.
+            const position = type.poll ? occurrence.cursor : undefined
+            if (laneSpentMs(lane) >= deliveryBudgetMsPerPrincipal) {
+              await deferDelivery(type, subscription, occurrence, position)
+              continue
+            }
+            const started = performance.now()
+            lane.activeStarts.add(started)
+            try {
+              await deliver(type, subscription, occurrence, position)
+            } finally {
+              lane.activeStarts.delete(started)
+              lane.spentMs += performance.now() - started
+            }
+          }
+        },
+      )
       if (hasError) throw firstError
     })
     type.onTerminate(async ({ principal: who, match }) => {
@@ -1519,14 +2041,34 @@ function webhookMethods(
     const stats: McpEventsRetryResult = { ...EMPTY_RETRY_RESULT }
 
     const pendingKeys = await storage.getKeys(at('pending:'))
-    await runBounded(pendingKeys, async (key) => {
+    await runFairByPrincipal(pendingKeys, pendingBucketOf, async (key, lane) => {
+      if (laneSpentMs(lane) >= deliveryBudgetMsPerPrincipal) return
       const pending = (await storage.getItem(key)) as PendingDelivery | null
-      if (!pending || pending.nextAt > now) return
+      if (!pending) return
+      if (pending.expiresAt !== undefined && pending.expiresAt <= now) {
+        await storage.removeItem(key)
+        if (!pending.target) {
+          const subscription = await getSubscription(
+            pending.subscriptionId,
+            pending.subscriptionName,
+          )
+          if (subscription && subscription.expiresAt > now) await catchUp(subscription)
+        }
+        return
+      }
+      if (pending.nextAt > now) return
       if (pending.target) {
-        stats.retried++
-        const outcome = await attempt(pending.target, pending)
-        if (outcome === 'delivered') stats.delivered++
-        else stats.failed++
+        const started = performance.now()
+        lane.activeStarts.add(started)
+        try {
+          stats.retried++
+          const outcome = await attempt(pending.target, pending, key)
+          if (outcome === 'delivered') stats.delivered++
+          else stats.failed++
+        } finally {
+          lane.activeStarts.delete(started)
+          lane.spentMs += performance.now() - started
+        }
         return
       }
       const subscription = await getSubscription(pending.subscriptionId, pending.subscriptionName)
@@ -1535,14 +2077,21 @@ function webhookMethods(
         await storage.removeItem(key)
         return
       }
-      stats.retried++
-      const outcome = await attempt(subscription, pending)
-      if (outcome === 'delivered') {
-        stats.delivered++
-        await catchUp(subscription)
-      } else {
-        stats.failed++
-        if (outcome === 'failed') await catchUp(subscription)
+      const started = performance.now()
+      lane.activeStarts.add(started)
+      try {
+        stats.retried++
+        const outcome = await attempt(subscription, pending, key)
+        if (outcome === 'delivered') {
+          stats.delivered++
+          await catchUp(subscription)
+        } else {
+          stats.failed++
+          if (outcome === 'failed') await catchUp(subscription)
+        }
+      } finally {
+        lane.activeStarts.delete(started)
+        lane.spentMs += performance.now() - started
       }
     })
 
@@ -1550,7 +2099,7 @@ function webhookMethods(
     const active = await subscriptions.list({})
     await runBounded(active, async (subscription) => {
       if (subscription.expiresAt <= now) {
-        await removeSubscription(subscription.id, subscription.name)
+        await removeSubscription(subscription.id, subscription.name, subscription.principal)
         stats.expired++
         return
       }
@@ -1596,9 +2145,10 @@ function webhookMethods(
         const position = positionOf(params)
         await type.authorize(args, event)
 
+        const now = Date.now()
         const existing = await getSubscription(id, type.name)
         // Refreshing a live subscription keeps its position: the supplied cursor is a no-op.
-        const live = existing && existing.expiresAt > Date.now() ? existing : undefined
+        const live = existing && existing.expiresAt > now ? existing : undefined
         const subscription: McpWebhookSubscription = {
           id,
           principal: who,
@@ -1607,47 +2157,54 @@ function webhookMethods(
           url,
           secret: secret as string,
           expiresAt:
-            Date.now() +
+            now +
             (ttl === undefined ? defaultTtlMs : ttl === null ? maxTtlMs : Math.min(ttl, maxTtlMs)),
           cursor: live?.cursor ?? null,
           latest: live?.latest ?? null,
           shapes: live?.shapes ?? shapes.get(type.name)!,
         }
 
-        const verifiedKey = at(`verified:${await sha256(canonicalJson([who, url, secret]))}`)
-        const verifiedUntil = (await storage.getItem(verifiedKey)) as number | null
-        if (!verifiedUntil || verifiedUntil <= Date.now()) {
-          const failure = await verifyCallback(send, subscription, allowInsecure)
-          if (failure)
-            throw new McpError({
-              code: CALLBACK_ENDPOINT_ERROR,
-              message: `The callback URL did not accept verification (${failure}).`,
-              data: { reason: failure },
-            })
-          await storage.setItem(verifiedKey, Date.now() + VERIFIED_FOR_MS)
-        }
-
-        // A new or lapsed subscription to an event type with `check` starts at the
-        // supplied cursor, or at the current position for `null`.
+        const { reserved } = await reserveQuota(id, who, Boolean(live), now)
         let replay: McpEventOccurrence[] = []
         let truncated = false
-        if (!live && type.poll) {
-          const checked = await read(
-            type,
-            args,
-            { ...position, maxEvents: MAX_REPLAY },
-            event,
-            'events/subscribe',
-          )
-          replay = checked.events
-          // Occurrences past the replay ceiling are skipped as well.
-          truncated =
-            checked.cursor !== null && (checked.truncated === true || checked.hasMore === true)
-          subscription.cursor = replay.length ? position.cursor : checked.cursor
-          subscription.latest = checked.cursor
+        try {
+          const verifiedKey = at(`verified:${await sha256(canonicalJson([who, url, secret]))}`)
+          const verifiedUntil = (await storage.getItem(verifiedKey)) as number | null
+          if (!verifiedUntil || verifiedUntil <= Date.now()) {
+            const failure = await verifyCallback(send, subscription, allowInsecure)
+            if (failure)
+              throw new McpError({
+                code: CALLBACK_ENDPOINT_ERROR,
+                message: `The callback URL did not accept verification (${failure}).`,
+                data: { reason: failure },
+              })
+            await storage.setItem(verifiedKey, Date.now() + VERIFIED_FOR_MS)
+          }
+
+          // A new or lapsed subscription to an event type with `check` starts at the
+          // supplied cursor, or at the current position for `null`.
+          if (!live && type.poll) {
+            const checked = await read(
+              type,
+              args,
+              { ...position, maxEvents: MAX_REPLAY },
+              event,
+              'events/subscribe',
+            )
+            replay = checked.events
+            // Occurrences past the replay ceiling are skipped as well.
+            truncated =
+              checked.cursor !== null && (checked.truncated === true || checked.hasMore === true)
+            subscription.cursor = replay.length ? position.cursor : checked.cursor
+            subscription.latest = checked.cursor
+          }
+
+          await subscriptions.save(subscription, event)
+          await confirmQuota(id, who, subscription.expiresAt)
+        } finally {
+          await finishReservation(id, who, reserved)
         }
 
-        await subscriptions.save(subscription, event)
         for (const [index, occurrence] of replay.entries())
           await deliver(
             type,
@@ -1664,7 +2221,7 @@ function webhookMethods(
         }
       },
       async 'events/unsubscribe'(params, event) {
-        const { type, id } = await identify(params, event)
+        const { type, id, principal: who } = await identify(params, event)
         if (!(await getSubscription(id, type.name)))
           throw new McpError({
             code: NOT_FOUND,
@@ -1672,7 +2229,7 @@ function webhookMethods(
             message: 'No subscription matches this event, these arguments and this URL.',
             data: { kind: 'subscription' },
           })
-        await removeSubscription(id, type.name)
+        await removeSubscription(id, type.name, who)
         return { resultType: 'complete' }
       },
     },

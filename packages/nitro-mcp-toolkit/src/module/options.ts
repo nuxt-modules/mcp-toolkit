@@ -176,7 +176,15 @@ export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'
       >
   webhook?:
     | boolean
-    | (Pick<McpWebhookOptions, 'ttlMs' | 'maxTtlMs' | 'allowInsecureCallbacks'> & {
+    | (Pick<
+        McpWebhookOptions,
+        | 'ttlMs'
+        | 'maxTtlMs'
+        | 'maxSubscriptions'
+        | 'maxSubscriptionsPerPrincipal'
+        | 'deliveryBudgetMsPerPrincipal'
+        | 'allowInsecureCallbacks'
+      > & {
         /**
          * Built-in runtime storage preset (`'redis'` reads `REDIS_URL`/`KV_URL`; `'upstash'` reads
          * `UPSTASH_REDIS_REST_URL`+`UPSTASH_REDIS_REST_TOKEN` or `KV_REST_API_URL`+`KV_REST_API_TOKEN`).
