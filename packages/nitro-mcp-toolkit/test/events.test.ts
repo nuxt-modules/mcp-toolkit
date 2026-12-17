@@ -92,8 +92,13 @@ function serve(options: McpHandlerOptions = {}) {
   return createMcpHandler({ events: [ticketUpdated, broken, scoped], ...options })
 }
 
-async function rpc(handler: McpHandler, method: string, params: Record<string, unknown> = {}) {
-  const response = await handler.fetch(mcpRequest(method, params))
+async function rpc(
+  handler: McpHandler,
+  method: string,
+  params: Record<string, unknown> = {},
+  options?: Parameters<typeof mcpRequest>[2],
+) {
+  const response = await handler.fetch(mcpRequest(method, params, options))
   return (await response.json()) as {
     result?: Record<string, unknown>
     error?: { code: number; message: string; data?: Record<string, unknown> }
@@ -2350,6 +2355,143 @@ describe('webhook resilience and DX', () => {
     ])
     expect(payloadCalls).toEqual([':rel-1', ':rel-3'])
     expect(observedOps).toContainEqual({ method: 'events/poll', name: 'release.published' })
+  })
+
+  it('supports dynamic pollIntervalMs per caller, endpoint poll.intervalMs callback, and check() nextPollMs override', async () => {
+    const perEventCalls = vi.fn<
+      (args: { priority?: 'normal' | 'high' }, event: H3Event) => Promise<number>
+    >(async (args, event) => {
+      const plan = event.req.headers.get('x-plan')
+      if (plan === 'pro') return args.priority === 'high' ? 10_000 : 60_000
+      return 3_600_000
+    })
+    const endpointFallbackCalls = vi.fn<
+      (event: H3Event, ctx: { name: string; arguments: unknown }) => number
+    >((event, ctx) =>
+      event.req.headers.get('x-plan') === 'pro'
+        ? ctx.name === 'release.default'
+          ? 30_000
+          : 45_000
+        : 1_800_000,
+    )
+    const overriddenCallback = vi.fn<() => number>(() => 99_000)
+
+    const tieredEvent = defineMcpEvent({
+      name: 'release.tiered',
+      inputSchema: z.object({ priority: z.enum(['normal', 'high']).optional() }),
+      payloadSchema: z.object({ version: z.string() }),
+      authorize: (_args, event) => event.req.headers.get('x-plan') !== 'blocked',
+      pollIntervalMs: perEventCalls,
+    })
+    const defaultEvent = defineMcpEvent({
+      name: 'release.default',
+      inputSchema: z.object({ channel: z.string().optional() }),
+      payloadSchema: z.object({ version: z.string() }),
+    })
+    const dynamicCheckEvent = defineMcpEvent({
+      name: 'release.backoff',
+      inputSchema: z.object({ busy: z.boolean().optional() }),
+      payloadSchema: z.object({ ok: z.boolean() }),
+      pollIntervalMs: overriddenCallback,
+      check: (args) => ({
+        events: [],
+        cursor: 'c-1',
+        ...(args.busy ? { nextPollMs: 5_000.6 } : {}),
+      }),
+    })
+
+    const handler = createMcpHandler({
+      events: [tieredEvent, defaultEvent, dynamicCheckEvent],
+      eventsOptions: {
+        poll: { intervalMs: endpointFallbackCalls },
+      },
+    })
+
+    // Unauthorized caller fails authorize() before pollIntervalMs() runs.
+    const blocked = await rpc(
+      handler,
+      'events/poll',
+      { name: 'release.tiered' },
+      { headers: { 'x-plan': 'blocked' } },
+    )
+    expect(blocked.error?.code).toBe(-32012)
+    expect(perEventCalls).not.toHaveBeenCalled()
+
+    // Per-event dynamic pollIntervalMs adapts to caller plan and validated arguments.
+    const freeTier = await pollMcpEvent(
+      handler,
+      { name: 'release.tiered', arguments: { priority: 'normal' } },
+      { headers: { 'x-plan': 'free' } },
+    )
+    expect(freeTier.nextPollMs).toBe(3_600_000)
+
+    const proHigh = await pollMcpEvent(
+      handler,
+      { name: 'release.tiered', arguments: { priority: 'high' } },
+      { headers: { 'x-plan': 'pro' } },
+    )
+    expect(proHigh.nextPollMs).toBe(10_000)
+    expect(endpointFallbackCalls).not.toHaveBeenCalled()
+
+    // Events without pollIntervalMs inherit endpoint poll.intervalMs(event, { name, arguments }).
+    const freeDefault = await pollMcpEvent(
+      handler,
+      { name: 'release.default', arguments: { channel: 'stable' } },
+      { headers: { 'x-plan': 'free' } },
+    )
+    expect(freeDefault.nextPollMs).toBe(1_800_000)
+
+    const proDefault = await pollMcpEvent(
+      handler,
+      { name: 'release.default', arguments: { channel: 'stable' } },
+      { headers: { 'x-plan': 'pro' } },
+    )
+    expect(proDefault.nextPollMs).toBe(30_000)
+    expect(endpointFallbackCalls).toHaveBeenLastCalledWith(expect.anything(), {
+      name: 'release.default',
+      arguments: { channel: 'stable' },
+    })
+
+    // check() nextPollMs overrides pollIntervalMs without invoking the callback, and rounds fractions.
+    const busy = await pollMcpEvent(handler, {
+      name: 'release.backoff',
+      arguments: { busy: true },
+    })
+    expect(busy.nextPollMs).toBe(5_001)
+    expect(overriddenCallback).not.toHaveBeenCalled()
+
+    // When check() omits nextPollMs, the event's pollIntervalMs callback runs.
+    const idle = await pollMcpEvent(handler, {
+      name: 'release.backoff',
+      arguments: { busy: false },
+    })
+    expect(idle.nextPollMs).toBe(99_000)
+    expect(overriddenCallback).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects non-positive or non-finite nextPollMs values from dynamic resolvers and check()', async () => {
+    for (const bad of [0, -100, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const badResolver = defineMcpEvent({
+        name: 'release.bad-resolver',
+        payloadSchema: z.object({ ok: z.boolean() }),
+        pollIntervalMs: () => bad,
+      })
+      const badCheck = defineMcpEvent({
+        name: 'release.bad-check',
+        payloadSchema: z.object({ ok: z.boolean() }),
+        check: () => ({ events: [], cursor: 'c-1', nextPollMs: bad }),
+      })
+      const handler = createMcpHandler({
+        events: [badResolver, badCheck],
+        eventsOptions: { poll: true },
+      })
+      expect(
+        (await rpc(handler, 'events/poll', { name: 'release.bad-resolver' })).error?.code,
+      ).toBe(-32603)
+      expect((await rpc(handler, 'events/poll', { name: 'release.bad-check' })).error?.code).toBe(
+        -32603,
+      )
+    }
   })
 
   it('shares eventsOptions.storage across poll, webhook, and stream, and isolates poll-log failures', async () => {

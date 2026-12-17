@@ -87,8 +87,18 @@ export interface McpEventDefinition<Input extends Schema | undefined, Payload ex
       Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
     >,
   ) => Awaitable<StandardTypedV1.InferInput<Payload> | null>
-  /** Recommended delay before a client polls again. @default 30000 */
-  pollIntervalMs?: number
+  /**
+   * Recommended delay before a client polls again, in milliseconds.
+   * Pass a function to vary the delay per caller or subscription arguments
+   * (for example, faster polling for paid plans).
+   * @default 30000
+   */
+  pollIntervalMs?:
+    | number
+    | ((
+        args: Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined,
+        event: McpEvent,
+      ) => Awaitable<number>)
 }
 
 /**
@@ -135,7 +145,6 @@ export function defineMcpEvent<
     match,
     payload,
   } = definition
-  const pollIntervalMs = definition.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
   const { payloadSchema } = definition
   type Args = Input extends Schema ? StandardTypedV1.InferOutput<Input> : undefined
   // One per endpoint serving this event type with webhook delivery.
@@ -184,13 +193,22 @@ export function defineMcpEvent<
         return mcpEvent
       }
 
+      const catalogPollIntervalMs =
+        typeof definition.pollIntervalMs === 'function'
+          ? (args: unknown, event: H3Event) =>
+              (definition.pollIntervalMs as (args: Args, event: McpEvent) => Awaitable<number>)(
+                args as Args,
+                attachNotify(event, notify),
+              )
+          : (definition.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS)
+
       const catalogEvent = {
         name: identity.name,
         title: identity.title,
         description,
         inputSchema: resolveSchema(definition.inputSchema),
         payloadSchema: resolveSchema(payloadSchema)!,
-        pollIntervalMs,
+        pollIntervalMs: catalogPollIntervalMs,
         ...(definition.pollIntervalMs !== undefined ? { [explicitPollInterval]: true } : {}),
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
         async authorize(args: Args, event: H3Event) {

@@ -81,8 +81,8 @@ export interface McpCatalogPrompt extends McpCatalogEntry {
 export interface McpCatalogEvent extends McpCatalogEntry {
   inputSchema?: StandardTypedV1
   payloadSchema: StandardTypedV1
-  /** Recommended delay before the next poll, in milliseconds. */
-  pollIntervalMs: number
+  /** Recommended delay before the next poll, in milliseconds, or a per-request resolver. */
+  pollIntervalMs: number | ((args: unknown, event: H3Event) => number | Promise<number>)
   /** Throw when the caller may not subscribe with these arguments. */
   authorize(args: unknown, event: H3Event): Promise<void>
   /** Absent for an event type that only the application emits. */
@@ -159,6 +159,8 @@ export interface McpEventCheckResult<Data = unknown> {
   hasMore?: boolean
   /** The supplied cursor was older than the upstream retains, so events were skipped. */
   truncated?: boolean
+  /** Override `nextPollMs` for this poll response (for example, dynamic backoff or per-plan cadence). */
+  nextPollMs?: number
 }
 
 /**

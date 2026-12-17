@@ -153,11 +153,16 @@ export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'
    */
   poll?:
     | boolean
-    | (Pick<McpPollOptions, 'maxEntries' | 'intervalMs'> & {
+    | (Pick<McpPollOptions, 'maxEntries'> & {
         /**
          * Built-in runtime storage preset overriding `eventsOptions.storage` for auto-poll logs.
          */
         storage?: McpWebhookStoragePreset
+        /**
+         * Static default `nextPollMs` hint for events without their own `pollIntervalMs`.
+         * Pass a function in `server/mcp/index.ts` for per-caller intervals.
+         */
+        intervalMs?: number
       })
   stream?:
     | boolean

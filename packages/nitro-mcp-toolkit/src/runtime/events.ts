@@ -118,8 +118,13 @@ export interface McpPollOptions {
   prefix?: string
   /** Maximum occurrences retained per event type before oldest entries are trimmed. @default 1000 */
   maxEntries?: number
-  /** Default `nextPollMs` hint for events that do not declare their own `pollIntervalMs`. */
-  intervalMs?: number
+  /**
+   * Default `nextPollMs` hint for events that do not declare their own `pollIntervalMs`.
+   * Pass a function to compute the interval per caller or event (for example, by user plan).
+   */
+  intervalMs?:
+    | number
+    | ((event: H3Event, context: { name: string; arguments: unknown }) => number | Promise<number>)
 }
 
 /** Options for MCP Events on one endpoint. @experimental */
@@ -414,9 +419,12 @@ export function createEventsBinding(
   }
 
   const boundEvents: McpCatalogEvent[] = events.map((type) => {
-    const pollIntervalMs =
-      !(explicitPollInterval in type) && pollOptions?.intervalMs !== undefined
-        ? pollOptions.intervalMs
+    const fallbackInterval = pollOptions?.intervalMs
+    const pollIntervalMs: McpCatalogEvent['pollIntervalMs'] =
+      !(explicitPollInterval in type) && fallbackInterval !== undefined
+        ? typeof fallbackInterval === 'function'
+          ? (args, event) => fallbackInterval(event, { name: type.name, arguments: args })
+          : fallbackInterval
         : type.pollIntervalMs
     if (!pollOptions || type.poll) {
       return pollIntervalMs === type.pollIntervalMs ? type : { ...type, pollIntervalMs }
@@ -519,6 +527,22 @@ export function createEventsBinding(
     )
     const checked = await read(type, args, { ...positionOf(params), maxEvents }, event)
 
+    const resolvedInterval =
+      checked.nextPollMs !== undefined
+        ? checked.nextPollMs
+        : typeof type.pollIntervalMs === 'function'
+          ? await type.pollIntervalMs(args, event)
+          : type.pollIntervalMs
+    if (
+      typeof resolvedInterval !== 'number' ||
+      !Number.isFinite(resolvedInterval) ||
+      resolvedInterval <= 0
+    )
+      throw new McpError({
+        message: `The event ${JSON.stringify(type.name)} returned an invalid nextPollMs: ${String(resolvedInterval)}.`,
+      })
+    const nextPollMs = Math.max(1, Math.round(resolvedInterval))
+
     const now = new Date().toISOString()
     return {
       resultType: 'complete',
@@ -527,7 +551,7 @@ export function createEventsBinding(
       // An event type that cannot replay has no position to have skipped past.
       truncated: checked.cursor !== null && checked.truncated === true,
       hasMore: checked.hasMore === true,
-      nextPollMs: type.pollIntervalMs,
+      nextPollMs,
     }
   }
 
