@@ -1883,6 +1883,304 @@ describe('webhook resilience and DX', () => {
     expect(received.size).toBe(9)
   })
 
+  it('enforces atomic per-principal and endpoint webhook subscription quotas under concurrent bursts', async () => {
+    const eventType = defineMcpEvent({
+      name: 'release.quota',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+    let verifications = 0
+    const secret = `whsec_${randomBytes(32).toString('base64')}`
+    const verifyFetch: typeof globalThis.fetch = async (input, init) => {
+      const target =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string; challenge?: string }
+      if (body.type === 'verification') {
+        verifications++
+        if (target.includes('reject-verify')) return new Response('nope', { status: 403 })
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return Response.json({ challenge: body.challenge })
+      }
+      return new Response(null, { status: 204 })
+    }
+
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: {
+          storage: memoryStorage(),
+          fetch: verifyFetch,
+          maxSubscriptions: 5,
+          maxSubscriptionsPerPrincipal: 3,
+          principal: (event) => event.req.headers.get('x-user') ?? undefined,
+        },
+      },
+    })
+
+    // 10 concurrent registrations for alice: exactly 3 succeed, 7 fail with RESOURCE_EXHAUSTED (-32025).
+    const burst = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        rpc(
+          handler,
+          'events/subscribe',
+          {
+            name: 'release.quota',
+            delivery: { mode: 'webhook', url: `https://alice.example/cb?i=${i}`, secret },
+          },
+          { headers: { 'x-user': 'alice' } },
+        ),
+      ),
+    )
+    const ok = burst.filter((res) => res.result)
+    const limited = burst.filter((res) => res.error?.code === -32025)
+    expect(ok).toHaveLength(3)
+    expect(limited).toHaveLength(7)
+    expect(verifications).toBe(3)
+
+    // Refreshing an existing live subscription while at 3/3 succeeds without consuming a new slot.
+    const refresh = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.quota',
+        delivery: { mode: 'webhook', url: 'https://alice.example/cb?i=0', secret },
+      },
+      { headers: { 'x-user': 'alice' } },
+    )
+    expect(refresh.result?.id).toMatch(/^sub_/)
+
+    // Bob can still register up to endpoint cap (total 5 -> bob gets 2, 3rd hits endpoint cap).
+    const bob1 = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.quota',
+        delivery: { mode: 'webhook', url: 'https://bob.example/cb?i=1', secret },
+      },
+      { headers: { 'x-user': 'bob' } },
+    )
+    expect(bob1.result?.id).toMatch(/^sub_/)
+
+    // A failed callback verification rolls back the reserved slot so it does not leak quota.
+    const bobFail = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.quota',
+        delivery: { mode: 'webhook', url: 'https://bob.example/reject-verify', secret },
+      },
+      { headers: { 'x-user': 'bob' } },
+    )
+    expect(bobFail.error?.code).toBe(-32027)
+
+    const bob2 = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.quota',
+        delivery: { mode: 'webhook', url: 'https://bob.example/cb?i=2', secret },
+      },
+      { headers: { 'x-user': 'bob' } },
+    )
+    expect(bob2.result?.id).toMatch(/^sub_/)
+
+    const bob3 = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.quota',
+        delivery: { mode: 'webhook', url: 'https://bob.example/cb?i=3', secret },
+      },
+      { headers: { 'x-user': 'bob' } },
+    )
+    expect(bob3.error?.code).toBe(-32025)
+
+    // Unsubscribing frees a slot for alice.
+    const unsub = await rpc(
+      handler,
+      'events/unsubscribe',
+      {
+        name: 'release.quota',
+        delivery: { mode: 'webhook', url: 'https://alice.example/cb?i=0' },
+      },
+      { headers: { 'x-user': 'alice' } },
+    )
+    expect(unsub.result).toMatchObject({ resultType: 'complete' })
+
+    const aliceReplacement = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.quota',
+        delivery: { mode: 'webhook', url: 'https://alice.example/cb?i=replacement', secret },
+      },
+      { headers: { 'x-user': 'alice' } },
+    )
+    expect(aliceReplacement.result?.id).toMatch(/^sub_/)
+
+    // Custom McpEventSubscriptionStore also enforces quotas atomically under concurrency.
+    const table = new Map<string, McpWebhookSubscription>()
+    const customStore: McpEventSubscriptionStore = {
+      get: (id) => table.get(id),
+      list: ({ name, principal }) =>
+        [...table.values()].filter(
+          (s) =>
+            (name === undefined || s.name === name) &&
+            (principal === undefined || s.principal === principal),
+        ),
+      save: (sub) => {
+        table.set(sub.id, sub)
+      },
+      update: (id, cursors) => {
+        const cur = table.get(id)
+        if (cur) table.set(id, { ...cur, ...cursors })
+      },
+      remove: (id) => {
+        table.delete(id)
+      },
+    }
+    const customHandler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: {
+          subscriptions: customStore,
+          fetch: verifyFetch,
+          maxSubscriptions: 3,
+          maxSubscriptionsPerPrincipal: 2,
+          principal: (event) => event.req.headers.get('x-user') ?? undefined,
+        },
+      },
+    })
+    const customBurst = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        rpc(
+          customHandler,
+          'events/subscribe',
+          {
+            name: 'release.quota',
+            delivery: { mode: 'webhook', url: `https://custom.example/cb?i=${i}`, secret },
+          },
+          { headers: { 'x-user': 'carol' } },
+        ),
+      ),
+    )
+    expect(customBurst.filter((res) => res.result)).toHaveLength(2)
+    expect(customBurst.filter((res) => res.error?.code === -32025)).toHaveLength(4)
+  })
+
+  it('isolates honest subscribers from noisy principals and defers deliveries past per-principal execution budget', async () => {
+    const eventType = defineMcpEvent({
+      name: 'release.fair',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+    const secret = `whsec_${randomBytes(32).toString('base64')}`
+    let emitStartedAt = 0
+    let honestDeliveredAt = 0
+    let noisyFetchAttempts = 0
+    let failNoisy = true
+    const deliveredOutcomes: Array<{ subscriptionId: string; outcome: string; reason?: string }> =
+      []
+
+    const fairFetch: typeof globalThis.fetch = async (input, init) => {
+      const target =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string; challenge?: string }
+      if (body.type === 'verification') return Response.json({ challenge: body.challenge })
+      if (target.includes('honest.example')) {
+        honestDeliveredAt = performance.now()
+        return new Response(null, { status: 204 })
+      }
+      noisyFetchAttempts++
+      if (failNoisy) {
+        await new Promise((resolve) => setTimeout(resolve, 35))
+        return new Response('slow error', { status: 503 })
+      }
+      return new Response(null, { status: 204 })
+    }
+
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: {
+          storage: memoryStorage(),
+          fetch: fairFetch,
+          maxSubscriptionsPerPrincipal: 20,
+          deliveryBudgetMsPerPrincipal: 60,
+          principal: (event) => event.req.headers.get('x-user') ?? undefined,
+        },
+      },
+      observers: [
+        defineMcpObserver({
+          name: 'delivery-budget-observer',
+          delivery(d) {
+            deliveredOutcomes.push({
+              subscriptionId: d.subscriptionId,
+              outcome: d.outcome,
+              ...(d.reason ? { reason: d.reason } : {}),
+            })
+          },
+        }),
+      ],
+    })
+
+    // Register 12 slow failing callbacks for noisy principal BEFORE registering honest principal.
+    for (let i = 0; i < 12; i++) {
+      const res = await rpc(
+        handler,
+        'events/subscribe',
+        {
+          name: 'release.fair',
+          delivery: { mode: 'webhook', url: `https://noisy.example/cb?i=${i}`, secret },
+        },
+        { headers: { 'x-user': 'noisy' } },
+      )
+      expect(res.result?.id).toMatch(/^sub_/)
+    }
+    const honestSub = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.fair',
+        delivery: { mode: 'webhook', url: 'https://honest.example/cb', secret },
+      },
+      { headers: { 'x-user': 'honest' } },
+    )
+    expect(honestSub.result?.id).toMatch(/^sub_/)
+
+    emitStartedAt = performance.now()
+    await eventType.emit({ eventId: 'evt-fair-1', data: { version: '5.0.0' } })
+    const totalEmitMs = performance.now() - emitStartedAt
+
+    // Honest subscriber is served immediately on its own lane without waiting behind noisy callbacks.
+    expect(honestDeliveredAt - emitStartedAt).toBeLessThan(30)
+    // Noisy principal stopped making outbound fetch calls once its 60ms budget elapsed.
+    expect(noisyFetchAttempts).toBeLessThan(12)
+    expect(totalEmitMs).toBeLessThan(180)
+    expect(
+      deliveredOutcomes.some((d) => d.outcome === 'retrying' && d.reason === 'budget_exceeded'),
+    ).toBe(true)
+
+    // Retry ticks also enforce the per-principal budget while noisy callbacks stay slow,
+    // then drain all deferred deliveries once the endpoint recovers.
+    const baseNow = Date.now()
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow + 120_000)
+    try {
+      const budgetedRetry = await handler.retryEvents()
+      expect(budgetedRetry.retried).toBeGreaterThan(0)
+      expect(budgetedRetry.retried).toBeLessThan(12)
+
+      failNoisy = false
+      nowSpy.mockReturnValue(baseNow + 600_000)
+      const retried = await handler.retryEvents()
+      expect(retried.delivered).toBe(12)
+      expect(retried.failed).toBe(0)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
   it('uses direct subscription key lookup on subscribe and unsubscribe without scanning all keys', async () => {
     const eventType = defineMcpEvent({
       name: 'release.direct',
@@ -2049,6 +2347,7 @@ describe('webhook resilience and DX', () => {
 
     // In-memory Upstash REST emulator to verify GET / SET / UNLINK / multi-page SCAN.
     const store = new Map<string, string>()
+    const zsets = new Map<string, Map<string, number>>()
     const authHeaders: string[] = []
     const upstashFetch: typeof globalThis.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -2068,6 +2367,54 @@ describe('webhook resilience and DX', () => {
       if (cmd === 'UNLINK') {
         store.delete(String(args[0]))
         return Response.json({ result: 1 })
+      }
+      if (cmd === 'EVAL') {
+        const script = String(args[0])
+        const numKeys = Number(args[1])
+        const keys = args.slice(2, 2 + numKeys).map(String)
+        const argv = args.slice(2 + numKeys)
+        const getZ = (key: string) => {
+          let z = zsets.get(key)
+          if (!z) {
+            z = new Map()
+            zsets.set(key, z)
+          }
+          return z
+        }
+        if (script.includes('ZCARD')) {
+          const allZ = getZ(keys[0]!)
+          const principalZ = getZ(keys[1]!)
+          const subId = String(argv[0])
+          const now = Number(argv[1])
+          const expiresAt = Number(argv[2])
+          const maxPerPrincipal = Number(argv[3])
+          const maxTotal = Number(argv[4])
+          for (const [m, s] of allZ.entries()) if (s <= now) allZ.delete(m)
+          for (const [m, s] of principalZ.entries()) if (s <= now) principalZ.delete(m)
+          if (allZ.has(subId)) {
+            allZ.set(subId, expiresAt)
+            principalZ.set(subId, expiresAt)
+            return Response.json({ result: [0, 1] })
+          }
+          if (principalZ.size >= maxPerPrincipal) return Response.json({ result: [1, 0] })
+          if (allZ.size >= maxTotal) return Response.json({ result: [2, 0] })
+          allZ.set(subId, expiresAt)
+          principalZ.set(subId, expiresAt)
+          return Response.json({ result: [0, 0] })
+        }
+        if (script.includes('ZREM')) {
+          const subId = String(argv[0])
+          getZ(keys[0]!).delete(subId)
+          getZ(keys[1]!).delete(subId)
+          return Response.json({ result: 1 })
+        }
+        if (script.includes('ZADD')) {
+          const subId = String(argv[0])
+          const expiresAt = Number(argv[1])
+          getZ(keys[0]!).set(subId, expiresAt)
+          getZ(keys[1]!).set(subId, expiresAt)
+          return Response.json({ result: 1 })
+        }
       }
       if (cmd === 'SCAN') {
         const cursor = Number(args[0])
@@ -2114,6 +2461,58 @@ describe('webhook resilience and DX', () => {
     expect(receiver.deliveries.map((d) => ({ eventId: d.eventId, data: d.data }))).toEqual([
       { eventId: 'evt-upstash-1', data: { version: '5.0.0' } },
     ])
+
+    // Atomic Redis/Upstash ZSET quota enforces per-principal limit and releases on unsubscribe.
+    const receiver2 = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://receiver.example/upstash-2',
+    })
+    const cappedHandler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: {
+          storage: 'upstash',
+          prefix: 'capped',
+          maxSubscriptions: 2,
+          maxSubscriptionsPerPrincipal: 1,
+          principal: () => 'user-upstash',
+          fetch: (input, init) => {
+            const url =
+              typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+            return url === receiver2.url
+              ? receiver2.fetch(input, init)
+              : receiver.fetch(input, init)
+          },
+        },
+      },
+    })
+    const firstCapped = await rpc(cappedHandler, 'events/subscribe', {
+      name: 'release.upstash',
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+    expect(firstCapped.result?.id).toMatch(/^sub_/)
+    const secondCapped = await rpc(cappedHandler, 'events/subscribe', {
+      name: 'release.upstash',
+      delivery: {
+        mode: 'webhook',
+        url: receiver2.url,
+        secret: receiver2.secret,
+      },
+    })
+    expect(secondCapped.error?.code).toBe(-32025)
+    await rpc(cappedHandler, 'events/unsubscribe', {
+      name: 'release.upstash',
+      delivery: { mode: 'webhook', url: receiver.url },
+    })
+    const afterUnsub = await rpc(cappedHandler, 'events/subscribe', {
+      name: 'release.upstash',
+      delivery: {
+        mode: 'webhook',
+        url: receiver2.url,
+        secret: receiver2.secret,
+      },
+    })
+    expect(afterUnsub.result?.id).toMatch(/^sub_/)
 
     // Missing env vars in production fail lazily on first storage call (not at startup).
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
