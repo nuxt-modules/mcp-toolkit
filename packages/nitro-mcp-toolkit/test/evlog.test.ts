@@ -420,4 +420,98 @@ describe('evlog()', () => {
       },
     })
   })
+
+  it('emits structured wide events for webhook deliveries (delivered, retrying, and failed)', async () => {
+    const events: WideEvent[] = []
+    const release = defineMcpEvent({
+      name: 'release.delivered',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+
+    let mode: 'ok' | 'retry' | 'gone' = 'ok'
+    const receiver = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://hooks.example/evlog-delivery',
+    })
+    const routedFetch: typeof globalThis.fetch = async (input, init) => {
+      const body = String(init?.body ?? '')
+      if (body.includes('"type":"verification"')) return receiver.fetch(input, init)
+      if (mode === 'retry') return new Response('try again', { status: 503 })
+      if (mode === 'gone') return new Response('gone', { status: 410 })
+      return receiver.fetch(input, init)
+    }
+
+    const handler = createMcpHandler({
+      name: 'billing',
+      version: '1.0.0',
+      events: [release],
+      eventsOptions: {
+        webhook: {
+          principal: () => 'user-1',
+          fetch: routedFetch,
+        },
+      },
+      observers: [evlog({ drain: ({ event }) => void events.push(event) })],
+    })
+
+    await subscribeMcpEvent(handler, {
+      name: 'release.delivered',
+      delivery: { url: receiver.url, secret: receiver.secret },
+    })
+
+    mode = 'ok'
+    await release.emit({ eventId: 'rel-1', data: { version: '5.0.0' } })
+    mode = 'retry'
+    await release.emit({ eventId: 'rel-2', data: { version: '5.0.1' } })
+    mode = 'gone'
+    await release.emit({ eventId: 'rel-3', data: { version: '5.0.2' } })
+
+    const deliveryEvents = () =>
+      events.filter((e) => e.method === 'WEBHOOK' && e.path === '/mcp/events/release.delivered')
+    await expect.poll(() => deliveryEvents().length).toBe(3)
+
+    const recorded = deliveryEvents()
+    expect(recorded[0]).toMatchObject({
+      level: 'info',
+      status: 200,
+      mcp: {
+        event: {
+          kind: 'occurrence',
+          name: 'release.delivered',
+          id: 'rel-1',
+          outcome: 'delivered',
+          attempts: 1,
+        },
+      },
+    })
+    expect(recorded[1]).toMatchObject({
+      level: 'warn',
+      status: 503,
+      mcp: {
+        event: {
+          kind: 'occurrence',
+          name: 'release.delivered',
+          id: 'rel-2',
+          outcome: 'retrying',
+          status: 503,
+          reason: 'http_5xx',
+          attempts: 1,
+        },
+      },
+    })
+    expect(recorded[2]).toMatchObject({
+      level: 'error',
+      status: 410,
+      mcp: {
+        event: {
+          kind: 'occurrence',
+          name: 'release.delivered',
+          id: 'rel-3',
+          outcome: 'failed',
+          status: 410,
+          reason: 'http_4xx',
+          attempts: 1,
+        },
+      },
+    })
+  })
 })

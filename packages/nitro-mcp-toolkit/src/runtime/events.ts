@@ -977,6 +977,23 @@ function changedSchema(
   return undefined
 }
 
+/** Cache drivers that evict entries and/or return `[]` from `getKeys()`, silently dropping webhooks. */
+const UNSUPPORTED_STORAGE_DRIVERS = new Set(['vercel-runtime-cache', 'lru-cache'])
+
+interface MountableStorage {
+  getMount?: (key?: string) => { driver?: { name?: string } } | undefined
+}
+
+function unsupportedDriverName(storage: McpEventsStorage, prefix: string): string | undefined {
+  const getMount = (storage as MountableStorage).getMount
+  if (typeof getMount !== 'function') return undefined
+  for (const base of ['', prefix]) {
+    const name = getMount.call(storage, base)?.driver?.name
+    if (name && UNSUPPORTED_STORAGE_DRIVERS.has(name)) return name
+  }
+  return undefined
+}
+
 function webhookMethods(
   events: readonly McpCatalogEvent[],
   webhook: McpWebhookOptions,
@@ -991,15 +1008,47 @@ function webhookMethods(
       '[nitro-mcp-toolkit] MCP Events webhook delivery is using in-memory storage in production. Subscriptions and pending retries are lost on restart and are not shared across serverless instances. Pass `eventsOptions.webhook.storage` (for example `useStorage("mcp-events")`) to persist them.',
     )
   }
+  const prefix = webhook.prefix ? `${webhook.prefix}:` : ''
+  if (webhook.storage) {
+    const badDriver = unsupportedDriverName(webhook.storage, prefix)
+    if (badDriver) {
+      throw configError(
+        'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+        `MCP Events webhook storage cannot use the ${JSON.stringify(badDriver)} cache driver: it evicts entries or returns an empty list from getKeys(), which silently drops subscriptions and retries.`,
+      )
+    }
+  }
   const storage = webhook.storage ?? memoryStorage()
   const send = webhook.fetch ?? globalThis.fetch
   const allowInsecure = webhook.allowInsecureCallbacks === true
   const maxTtlMs = webhook.maxTtlMs ?? MAX_TTL_MS
   const defaultTtlMs = Math.min(webhook.ttlMs ?? DEFAULT_TTL_MS, maxTtlMs)
-  const prefix = webhook.prefix ? `${webhook.prefix}:` : ''
   const at = (key: string) => prefix + key
   const customSubscriptions = webhook.subscriptions
   const subscriptions = customSubscriptions ?? storedSubscriptions(storage, at)
+  let storageVerified = !webhook.storage
+
+  /** Verify once per handler that custom storage actually returns written keys via `getKeys()`. */
+  async function assertStorageListable(): Promise<void> {
+    if (storageVerified) return
+    const probeBase = at('__probe__:')
+    const probeKey = at(`__probe__:${randomId()}`)
+    await storage.setItem(probeKey, 1)
+    try {
+      const keys = await storage.getKeys(probeBase)
+      if (!keys.includes(probeKey)) {
+        const err = configError(
+          'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+          'MCP Events webhook storage did not return a newly written key from getKeys(). Subscriptions and pending retries cannot be delivered reliably.',
+        )
+        console.error(err.message)
+        throw err
+      }
+      storageVerified = true
+    } finally {
+      await storage.removeItem(probeKey)
+    }
+  }
   const principalOf =
     webhook.principal ??
     ((event: H3Event) => {
@@ -1314,6 +1363,7 @@ function webhookMethods(
     retry,
     methods: {
       async 'events/subscribe'(params, event) {
+        await assertStorageListable()
         const { type, args, url, secret, principal: who, id } = await identify(params, event)
         if (!secretBytes(secret))
           throw invalidParams(

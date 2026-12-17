@@ -227,6 +227,8 @@ export const mcpConfigErrorCatalog = {
     'Pass `defineRequestState` a key of at least 32 bytes and a positive `ttlMs`, on a runtime with the Web Crypto API.',
   'mcp.EVENT_NOT_DELIVERABLE':
     'Give each listed event type a `check` function, or set `eventsOptions.stream` or `eventsOptions.webhook` so emitted occurrences reach subscribers.',
+  'mcp.WEBHOOK_STORAGE_UNSUPPORTED':
+    'Pass a durable `eventsOptions.webhook.storage` whose `getKeys()` lists stored keys (such as Redis, Upstash, Cloudflare KV, Netlify Blobs, Deno KV, or a database), not a cache driver like `vercel-runtime-cache` or `lru-cache`.',
 } satisfies Record<string, string>
 
 type McpConfigErrorId = keyof typeof mcpConfigErrorCatalog

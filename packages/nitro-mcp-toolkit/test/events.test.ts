@@ -1947,4 +1947,52 @@ describe('webhook resilience and DX', () => {
     })
     expect(warn).not.toHaveBeenCalled()
   })
+
+  it('rejects cache drivers at startup and non-listable custom storage on first subscribe', async () => {
+    const eventType = defineMcpEvent({
+      name: 'release.guarded',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+
+    for (const driverName of ['vercel-runtime-cache', 'lru-cache']) {
+      const cacheStorage = Object.assign(memoryStorage(), {
+        getMount: () => ({ driver: { name: driverName } }),
+      })
+      expect(() =>
+        createMcpHandler({
+          events: [eventType],
+          eventsOptions: { webhook: { storage: cacheStorage } },
+        }),
+      ).toThrow(/WEBHOOK_STORAGE_UNSUPPORTED|cache driver/)
+    }
+
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const nonListable: McpEventsStorage = {
+      getItem: async () => null,
+      setItem: async () => {},
+      removeItem: async () => {},
+      getKeys: async () => [],
+    }
+    const receiver = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://receiver.example/non-listable',
+    })
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        webhook: {
+          storage: nonListable,
+          principal: () => 'user-1',
+          fetch: receiver.fetch,
+        },
+      },
+    })
+
+    await expect(
+      subscribeMcpEvent(handler, {
+        name: 'release.guarded',
+        delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+      }),
+    ).rejects.toThrow()
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('getKeys()'))
+  })
 })
