@@ -355,6 +355,40 @@ describe('the mcp() module', () => {
     await rm(root, { recursive: true, force: true })
   })
 
+  it('injects distinct route-scoped eventsOptions.prefix for implicit webhooks sharing storage', async () => {
+    const root = await tempApp('nitro-mcp-implicit-prefix-')
+    await mkdir(join(root, 'server/mcp-admin'), { recursive: true })
+    await writeFile(
+      join(root, 'server/mcp-admin/index.ts'),
+      'export default { eventsOptions: { storage: "upstash" } }',
+    )
+    const app = await createNitro({
+      rootDir: root,
+      dev: false,
+      preset: 'standard',
+      modules: [
+        mcp({ route: '/mcp', eventsOptions: { storage: 'upstash' } }),
+        mcp({
+          route: '/admin/mcp',
+          dir: 'server/mcp-admin',
+          eventsOptions: { storage: 'upstash' },
+        }),
+      ],
+    })
+
+    const publicCode = await render(app, '#mcp/mcp/handler')
+    const adminCode = await render(app, '#mcp/admin-mcp/handler')
+
+    // Each endpoint gets its own route-scoped prefix without forcing webhook/poll on.
+    expect(publicCode).toContain('eventsOptions: {"prefix":"mcp","storage":"upstash"}')
+    expect(publicCode).not.toContain('"webhook":')
+    expect(adminCode).toContain('eventsOptions: {"prefix":"admin-mcp","storage":"upstash"}')
+    expect(adminCode).toContain('prefix: server.eventsOptions.prefix || "admin-mcp"')
+
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+
   it('passes a static auth config through, tokens and all', async () => {
     const guarded = await standard([mcp({ route: '/guarded', auth: { tokens: ['secret'] } })])
 

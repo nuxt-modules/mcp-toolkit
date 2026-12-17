@@ -195,18 +195,19 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
   const poll = eventsOpts?.poll
   const { retryCron, ...handlerWebhook } = typeof webhook === 'object' ? webhook : {}
   const handlerPoll = typeof poll === 'object' ? poll : {}
-  // Each endpoint keeps its own keys, so endpoints can share one storage mount.
-  const served =
-    webhook || poll
-      ? {
-          ...resolved.server,
-          eventsOptions: {
-            ...eventsOpts,
-            ...(webhook ? { webhook: { prefix: slug, ...handlerWebhook } } : {}),
-            ...(poll ? { poll: { prefix: `${slug}:event-log`, ...handlerPoll } } : {}),
-          },
-        }
-      : resolved.server
+  // Each endpoint keeps its own route-scoped key prefix (including implicit
+  // auto-enabled webhooks) so endpoints sharing one storage backend stay isolated.
+  const served = eventsOpts
+    ? {
+        ...resolved.server,
+        eventsOptions: {
+          prefix: slug,
+          ...eventsOpts,
+          ...(webhook ? { webhook: { prefix: slug, ...handlerWebhook } } : {}),
+          ...(poll ? { poll: { prefix: `${slug}:event-log`, ...handlerPoll } } : {}),
+        },
+      }
+    : resolved.server
   // Each endpoint reports under its own route, such as `admin/mcp`.
   const server =
     served.tracing === false

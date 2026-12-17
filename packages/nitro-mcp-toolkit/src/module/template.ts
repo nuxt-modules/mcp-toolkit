@@ -169,7 +169,7 @@ export function renderHandler(
     )
   if (configPath && slug) {
     const moduleEvents = server.eventsOptions
-    const moduleEventsJson = moduleEvents ? JSON.stringify(moduleEvents) : '{}'
+    const moduleEventsJson = JSON.stringify({ prefix: slug, ...moduleEvents })
     const moduleWebhook =
       typeof moduleEvents?.webhook === 'object' ? moduleEvents.webhook : undefined
     const baseWebhook = moduleWebhook
@@ -180,7 +180,7 @@ export function renderHandler(
       ? `...${JSON.stringify(modulePoll)}, `
       : `prefix: ${JSON.stringify(`${slug}:event-log`)}, `
     options.push(
-      `  ...(server.eventsOptions ? { eventsOptions: { ...${moduleEventsJson}, ...server.eventsOptions, ...(server.eventsOptions.webhook ? { webhook: { ${baseWebhook}...(server.eventsOptions.webhook === true ? {} : server.eventsOptions.webhook) } } : {}), ...(server.eventsOptions.poll ? { poll: { ${basePoll}...(server.eventsOptions.poll === true ? {} : server.eventsOptions.poll) } } : {}) } } : {}),`,
+      `  ...(server.eventsOptions ? { eventsOptions: { ...${moduleEventsJson}, ...server.eventsOptions, prefix: server.eventsOptions.prefix || ${JSON.stringify(slug)}, ...(server.eventsOptions.webhook ? { webhook: { ${baseWebhook}...(server.eventsOptions.webhook === true ? {} : server.eventsOptions.webhook) } } : {}), ...(server.eventsOptions.poll ? { poll: { ${basePoll}...(server.eventsOptions.poll === true ? {} : server.eventsOptions.poll) } } : {}) } } : {}),`,
     )
   }
   // Plain index options default `resource` to the route; a prepared server already has one.

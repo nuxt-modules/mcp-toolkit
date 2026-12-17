@@ -133,6 +133,13 @@ export interface McpEventsOptions {
    */
   chatgpt?: boolean
   /**
+   * Key namespace prefix applied to webhook subscriptions, retry queues, and
+   * auto-poll event logs when their own `prefix` is omitted. Set automatically
+   * from the endpoint route slug by the Nuxt and Nitro modules so multiple
+   * endpoints sharing one storage backend stay isolated.
+   */
+  prefix?: string
+  /**
    * Shared persistence backend for MCP Events (webhook subscriptions, retry
    * queues, and auto-poll event logs). Pass an `McpEventsStorage` (such as
    * Nitro's `useStorage('mcp-events')`), or `'redis'` / `'upstash'` to read
@@ -352,6 +359,9 @@ export function createEventsBinding(
   const webhook = rawWebhook
     ? {
         ...rawWebhook,
+        ...(rawWebhook.prefix === undefined && options.prefix !== undefined
+          ? { prefix: options.prefix }
+          : {}),
         ...(rawWebhook.storage === undefined && options.storage !== undefined
           ? { storage: options.storage }
           : {}),
@@ -385,7 +395,12 @@ export function createEventsBinding(
 
   const autoLogs = new Map<string, McpEventLog>()
   const basePollPrefix =
-    pollOptions?.prefix ?? (webhook?.prefix ? `${webhook.prefix}:event-log` : 'event-log')
+    pollOptions?.prefix ??
+    (webhook?.prefix
+      ? `${webhook.prefix}:event-log`
+      : options.prefix
+        ? `${options.prefix}:event-log`
+        : 'event-log')
 
   if (
     pollOptions &&

@@ -2695,6 +2695,154 @@ describe('webhook resilience and DX', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  it('isolates implicit auto-enabled webhook subscriptions across endpoints sharing eventsOptions.storage', async () => {
+    const shared = memoryStorage()
+    const queriedBases: string[] = []
+    const trackedShared: McpEventsStorage = {
+      getItem: (key) => shared.getItem(key),
+      setItem: (key, value) => shared.setItem(key, value),
+      removeItem: (key) => shared.removeItem(key),
+      getKeys: (base) => {
+        queriedBases.push(base)
+        return shared.getKeys(base)
+      },
+    }
+    const customerEvent = defineMcpEvent({
+      name: 'ticket.updated',
+      payloadSchema: z.object({ ticketId: z.string(), secret: z.string() }),
+    })
+    const adminEvent = defineMcpEvent({
+      name: 'ticket.updated',
+      payloadSchema: z.object({ ticketId: z.string(), secret: z.string() }),
+    })
+
+    // 1. Implicit autoWebhook (`webhook` omitted, only `prefix` + `storage` set):
+    //    each endpoint namespaces its own keys and never scans the other endpoint's subscriptions.
+    const implicitCustomer = createMcpHandler({
+      events: [customerEvent],
+      eventsOptions: { prefix: 'mcp', storage: trackedShared },
+    })
+    const implicitAdmin = createMcpHandler({
+      events: [adminEvent],
+      eventsOptions: { prefix: 'admin-mcp', storage: trackedShared },
+    })
+    expect(implicitCustomer.definitions).toHaveLength(1)
+    expect(implicitAdmin.definitions).toHaveLength(1)
+
+    await shared.setItem('mcp:subscriptions:ticket.updated:sub_cust', {
+      id: 'sub_cust',
+      principal: 'cust-1',
+      name: 'ticket.updated',
+      arguments: null,
+      url: 'https://customer.example/hook',
+      secret: `whsec_${randomBytes(32).toString('base64')}`,
+      expiresAt: Date.now() + 60_000,
+      cursor: null,
+      latest: null,
+      shapes: {
+        input: { required: [], types: {} },
+        payload: { required: [], types: {} },
+      },
+    })
+
+    // Admin emit must only query `admin-mcp:subscriptions:ticket.updated:` and never touch `mcp:`.
+    queriedBases.length = 0
+    await adminEvent.emit({
+      eventId: 'adm-implicit-1',
+      data: { ticketId: 'T-99', secret: 'admin-only' },
+    })
+    expect(queriedBases).toEqual(['admin-mcp:subscriptions:ticket.updated:'])
+
+    // 2. Full subscribe + emit isolation when inheriting `eventsOptions.prefix` without `webhook.prefix`.
+    const isolatedStorage = memoryStorage()
+    const customerEvent2 = defineMcpEvent({
+      name: 'ticket.updated',
+      payloadSchema: z.object({ ticketId: z.string(), secret: z.string() }),
+    })
+    const adminEvent2 = defineMcpEvent({
+      name: 'ticket.updated',
+      payloadSchema: z.object({ ticketId: z.string(), secret: z.string() }),
+    })
+    const customerReceiver = createMockWebhookReceiver<{ ticketId: string; secret: string }>({
+      url: 'https://customer.example/hook',
+    })
+    const adminReceiver = createMockWebhookReceiver<{ ticketId: string; secret: string }>({
+      url: 'https://admin.example/hook',
+    })
+
+    const customerHandler = createMcpHandler({
+      auth: { validate: ({ token }) => (token === 'customer-token' ? { sub: 'cust-1' } : false) },
+      events: [customerEvent2],
+      eventsOptions: {
+        prefix: 'mcp',
+        storage: isolatedStorage,
+        webhook: { fetch: customerReceiver.fetch },
+      },
+    })
+    const adminHandler = createMcpHandler({
+      auth: { validate: ({ token }) => (token === 'admin-token' ? { sub: 'admin-1' } : false) },
+      events: [adminEvent2],
+      eventsOptions: {
+        prefix: 'admin-mcp',
+        storage: isolatedStorage,
+        webhook: { fetch: adminReceiver.fetch },
+      },
+    })
+
+    await subscribeMcpEvent(
+      customerHandler,
+      {
+        name: 'ticket.updated',
+        delivery: {
+          mode: 'webhook',
+          url: customerReceiver.url,
+          secret: customerReceiver.secret,
+        },
+      },
+      { headers: { authorization: 'Bearer customer-token' } },
+    )
+    await subscribeMcpEvent(
+      adminHandler,
+      {
+        name: 'ticket.updated',
+        delivery: {
+          mode: 'webhook',
+          url: adminReceiver.url,
+          secret: adminReceiver.secret,
+        },
+      },
+      { headers: { authorization: 'Bearer admin-token' } },
+    )
+
+    // Protected admin emission must never leak to the customer endpoint's subscriber.
+    await adminEvent2.emit({
+      eventId: 'adm-1',
+      data: { ticketId: 'T-99', secret: 'admin-only' },
+    })
+    expect(customerReceiver.deliveries).toEqual([])
+    expect(adminReceiver.deliveries.map((d) => d.data)).toEqual([
+      { ticketId: 'T-99', secret: 'admin-only' },
+    ])
+
+    // Customer emission reaches only the customer subscriber.
+    await customerEvent2.emit({
+      eventId: 'cust-1',
+      data: { ticketId: 'T-1', secret: 'customer-visible' },
+    })
+    expect(customerReceiver.deliveries.map((d) => d.data)).toEqual([
+      { ticketId: 'T-1', secret: 'customer-visible' },
+    ])
+    expect(adminReceiver.deliveries).toHaveLength(1)
+
+    // Passing `prefix` does not force webhooks on when `webhook: false`.
+    expect(() =>
+      createMcpHandler({
+        events: [customerEvent2],
+        eventsOptions: { prefix: 'mcp', storage: isolatedStorage, webhook: false },
+      }),
+    ).toThrow(/event_not_deliverable/i)
+  })
+
   it('pins the resolved IP while preserving the Host header for verification and delivery', async () => {
     const secret = `whsec_${randomBytes(32).toString('base64')}`
     const seenHosts: string[] = []
