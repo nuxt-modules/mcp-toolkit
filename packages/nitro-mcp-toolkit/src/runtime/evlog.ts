@@ -357,5 +357,43 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
         log.warn(`MCP call to hidden tool ${decision.name}`, fields)
       else log.set(fields)
     },
+    async delivery(delivery) {
+      const { logger, finish } = createMiddlewareLogger({
+        ...middleware,
+        method: 'WEBHOOK',
+        path: `/mcp/events/${delivery.name}`,
+      })
+      const fields: Fields = {
+        mcp: {
+          event: {
+            kind: delivery.kind,
+            name: delivery.name,
+            ...(delivery.eventId !== undefined ? { id: delivery.eventId } : {}),
+            subscriptionId: delivery.subscriptionId,
+            outcome: delivery.outcome,
+            attempts: delivery.attempts,
+            duration_ms: Math.round(delivery.durationMs * 100) / 100,
+            ...(delivery.status !== undefined ? { status: delivery.status } : {}),
+            ...(delivery.reason ? { reason: delivery.reason } : {}),
+          },
+        },
+      }
+      if (delivery.outcome === 'failed') {
+        logger.error(
+          new Error(
+            `MCP webhook delivery failed for ${delivery.name} (${delivery.reason ?? 'unknown'})`,
+          ),
+          fields,
+        )
+      } else if (delivery.outcome === 'retrying') {
+        logger.warn(
+          `MCP webhook delivery retrying for ${delivery.name} (attempt ${delivery.attempts})`,
+          fields,
+        )
+      } else {
+        logger.set(fields)
+      }
+      await finish({ status: delivery.status ?? (delivery.outcome === 'failed' ? 500 : 200) })
+    },
   }
 }

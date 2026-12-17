@@ -43,6 +43,7 @@ describe('public exports', () => {
         "isMcpExtension",
         "mcpElicit",
         "mcpElicitUrl",
+        "mcpEventsRetryHandler",
         "mcpHooksObserver",
         "mcpRefusal",
         "mcpTask",
