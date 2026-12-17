@@ -459,7 +459,7 @@ interface NodeHttpTransport {
 }
 
 const MAX_CALLBACK_RESPONSE_BYTES = 64 * 1024
-const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+const NULL_BODY_STATUSES = new Set([204, 205, 304])
 
 let nodeTransportPromise: Promise<NodeHttpTransport | null> | undefined
 
@@ -563,80 +563,107 @@ export function createPinnedWebhookFetch(
     const requestFn = isHttps ? transport.httpsRequest : transport.httpRequest
 
     return await new Promise<Response>((resolve, reject) => {
-      const req = requestFn(
-        {
-          hostname: host,
-          port,
-          path: `${url.pathname}${url.search}`,
-          method: init?.method ?? 'POST',
-          headers,
-          signal: init?.signal ?? undefined,
-          ...(isHttps && !isIpLiteral ? { servername: host } : {}),
-          lookup: (_hostname, opts, cb) => {
-            if (typeof opts === 'function') {
-              opts(null, pinned.address, pinned.family)
-              return
-            }
-            if (!cb) return
-            if (opts?.all) {
-              cb(null, [{ address: pinned.address, family: pinned.family }])
-              return
-            }
-            cb(null, pinned.address, pinned.family)
-          },
-        },
-        (res) => {
-          const status = res.statusCode ?? 500
-          const responseHeaders = new Headers()
-          for (const [key, value] of Object.entries(res.headers)) {
-            if (Array.isArray(value)) {
-              for (const item of value) responseHeaders.append(key, item)
-            } else if (value !== undefined) {
-              responseHeaders.set(key, value)
-            }
-          }
-          const chunks: Uint8Array[] = []
-          let total = 0
-          let settled = false
-          const finish = () => {
-            if (settled) return
-            settled = true
-            if (NULL_BODY_STATUSES.has(status)) {
-              resolve(new Response(null, { status, headers: responseHeaders }))
-              return
-            }
-            const merged = new Uint8Array(total)
-            let offset = 0
-            for (const chunk of chunks) {
-              merged.set(chunk, offset)
-              offset += chunk.byteLength
-            }
-            resolve(new Response(merged, { status, headers: responseHeaders }))
-          }
-          res.on('data', (chunk) => {
-            if (settled) return
-            const remaining = MAX_CALLBACK_RESPONSE_BYTES - total
-            if (remaining <= 0) {
-              res.destroy()
-              finish()
-              return
-            }
-            const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
-            chunks.push(slice)
-            total += slice.byteLength
-          })
-          res.on('end', finish)
-          res.on('error', (error) => {
-            if (settled) return
-            settled = true
-            reject(error)
-          })
-        },
-      )
+      let settled = false
+      let req: NodeClientRequestLike | undefined
+      const fail = (error: unknown, res?: NodeHttpMessageLike) => {
+        if (settled) return
+        settled = true
+        res?.destroy()
+        req?.destroy()
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
 
-      req.on('error', reject)
-      if (bodyBytes !== undefined) req.write(bodyBytes)
-      req.end()
+      try {
+        req = requestFn(
+          {
+            hostname: host,
+            port,
+            path: `${url.pathname}${url.search}`,
+            method: init?.method ?? 'POST',
+            headers,
+            signal: init?.signal ?? undefined,
+            ...(isHttps && !isIpLiteral ? { servername: host } : {}),
+            lookup: (_hostname, opts, cb) => {
+              if (typeof opts === 'function') {
+                opts(null, pinned.address, pinned.family)
+                return
+              }
+              if (!cb) return
+              if (opts?.all) {
+                cb(null, [{ address: pinned.address, family: pinned.family }])
+                return
+              }
+              cb(null, pinned.address, pinned.family)
+            },
+          },
+          (res) => {
+            try {
+              const status = res.statusCode ?? 500
+              if (!Number.isInteger(status) || status < 200 || status > 599) {
+                fail(new RangeError(`Callback returned unsupported HTTP status ${status}.`), res)
+                return
+              }
+              const responseHeaders = new Headers()
+              for (const [key, value] of Object.entries(res.headers)) {
+                if (Array.isArray(value)) {
+                  for (const item of value) responseHeaders.append(key, item)
+                } else if (value !== undefined) {
+                  responseHeaders.set(key, value)
+                }
+              }
+              const chunks: Uint8Array[] = []
+              let total = 0
+              const finish = () => {
+                if (settled) return
+                try {
+                  let response: Response
+                  if (NULL_BODY_STATUSES.has(status)) {
+                    response = new Response(null, { status, headers: responseHeaders })
+                  } else {
+                    const merged = new Uint8Array(total)
+                    let offset = 0
+                    for (const chunk of chunks) {
+                      merged.set(chunk, offset)
+                      offset += chunk.byteLength
+                    }
+                    response = new Response(merged, { status, headers: responseHeaders })
+                  }
+                  settled = true
+                  resolve(response)
+                } catch (error) {
+                  fail(error, res)
+                }
+              }
+              res.on('data', (chunk) => {
+                if (settled) return
+                try {
+                  const remaining = MAX_CALLBACK_RESPONSE_BYTES - total
+                  if (remaining <= 0) {
+                    res.destroy()
+                    finish()
+                    return
+                  }
+                  const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
+                  chunks.push(slice)
+                  total += slice.byteLength
+                } catch (error) {
+                  fail(error, res)
+                }
+              })
+              res.on('end', finish)
+              res.on('error', (error) => fail(error, res))
+            } catch (error) {
+              fail(error, res)
+            }
+          },
+        )
+
+        req.on('error', (error) => fail(error))
+        if (bodyBytes !== undefined) req.write(bodyBytes)
+        req.end()
+      } catch (error) {
+        fail(error)
+      }
     })
   }
 }

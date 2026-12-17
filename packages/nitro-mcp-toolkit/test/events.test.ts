@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHmac, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
+import { createServer as createTcpServer } from 'node:net'
 import { H3Event } from 'h3'
 import { z } from 'zod'
 import {
@@ -2299,6 +2300,44 @@ describe('webhook resilience and DX', () => {
       expect(receivedBodies).toHaveLength(2)
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('rejects out-of-range callback HTTP statuses cleanly without throwing from response listeners', async () => {
+    const secret = `whsec_${randomBytes(32).toString('base64')}`
+    for (const badStatus of [600, 777, 199]) {
+      const tcpServer = createTcpServer((socket) => {
+        socket.once('data', () => {
+          socket.end(
+            `HTTP/1.1 ${badStatus} Weird\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok`,
+          )
+        })
+      })
+      await new Promise<void>((resolve) => tcpServer.listen(0, '127.0.0.1', resolve))
+      const addr = tcpServer.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+
+      try {
+        const send = createPinnedWebhookFetch(true, async () => [
+          { address: '127.0.0.1', family: 4 },
+        ])
+        const subscription = {
+          id: `sub_bad_${badStatus}`,
+          url: `http://bad-status.example:${port}/webhook`,
+          secret,
+        }
+        expect(await verifyCallback(send, subscription, true)).toBe('connection_refused')
+        const delivery = await attemptDelivery(
+          send,
+          subscription,
+          JSON.stringify({ type: 'event', eventId: `evt-${badStatus}`, data: { ok: true } }),
+          `msg_${badStatus}`,
+          true,
+        )
+        expect(delivery).toEqual({ reason: 'connection_refused', final: false })
+      } finally {
+        await new Promise<void>((resolve) => tcpServer.close(() => resolve()))
+      }
     }
   })
 })
