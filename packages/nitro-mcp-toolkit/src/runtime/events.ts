@@ -1073,6 +1073,8 @@ interface PendingDelivery {
   attempts: number
   /** Unix milliseconds. */
   nextAt: number
+  /** Absolute Unix millisecond expiry so deferred or retried deliveries cannot accumulate indefinitely. */
+  expiresAt?: number
 }
 
 /** Caps outbound webhook fanout per call to fit Cloudflare Workers' 6-connection limit. */
@@ -1082,6 +1084,8 @@ const DEFAULT_MAX_SUBSCRIPTIONS = 1024
 const DEFAULT_MAX_SUBSCRIPTIONS_PER_PRINCIPAL = 32
 const DEFAULT_DELIVERY_BUDGET_MS_PER_PRINCIPAL = 5_000
 const VERIFY_RESERVATION_MS = 60_000
+const MAX_PENDING_PER_PRINCIPAL = 128
+const MAX_PENDING_AGE_MS = 20 * 60 * 1000
 
 const RESERVE_SUBSCRIPTION_LUA = `
 local allKey = KEYS[1]
@@ -1701,8 +1705,53 @@ function webhookMethods(
     return { type, args, url: url as string, secret, principal: who, id }
   }
 
-  async function pendingFor(id: string): Promise<boolean> {
-    return (await storage.getKeys(at(`pending:${id}:`))).length > 0
+  let pendingTail: Promise<void> = Promise.resolve()
+
+  function withPendingLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = pendingTail.then(fn, fn)
+    pendingTail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  async function principalTagOf(who: string): Promise<string> {
+    return `p_${(await sha256(who)).slice(0, 16)}`
+  }
+
+  function pendingKeyOf(
+    principalTag: string,
+    kind: PendingDelivery['kind'],
+    subscriptionId: string,
+    wid: string,
+  ): string {
+    const id = encodeURIComponent(wid)
+    return at(
+      kind === 'terminated'
+        ? `pending:${principalTag}:terminated:${id}`
+        : `pending:${principalTag}:${subscriptionId}:${id}`,
+    )
+  }
+
+  async function reservePendingSlot(
+    principalTag: string,
+    key: string,
+    record: PendingDelivery,
+  ): Promise<boolean> {
+    return withPendingLock(async () => {
+      const existing = await storage.getKeys(at(`pending:${principalTag}:`))
+      if (!existing.includes(key) && existing.length >= MAX_PENDING_PER_PRINCIPAL) return false
+      await storage.setItem(key, record)
+      return true
+    })
+  }
+
+  async function pendingFor(
+    subscription: Pick<McpWebhookSubscription, 'id' | 'principal'>,
+  ): Promise<boolean> {
+    const tag = await principalTagOf(subscription.principal)
+    return (await storage.getKeys(at(`pending:${tag}:${subscription.id}:`))).length > 0
   }
 
   /**
@@ -1713,18 +1762,21 @@ function webhookMethods(
   async function attempt(
     target: Target,
     pending: PendingDelivery,
+    existingKey?: string,
   ): Promise<'delivered' | 'retrying' | 'failed'> {
     const startedAt = performance.now()
-    const id = encodeURIComponent(pending.webhookId)
-    const key = at(
-      pending.kind === 'terminated' ? `pending:terminated:${id}` : `pending:${target.id}:${id}`,
-    )
+    const tag = await principalTagOf(pending.principal ?? target.id)
+    const key = existingKey ?? pendingKeyOf(tag, pending.kind, target.id, pending.webhookId)
+    const now = Date.now()
+    const expiresAt = pending.expiresAt ?? now + MAX_PENDING_AGE_MS
+    let persisted = existingKey !== undefined
     // Write ahead on attempt 0 with a 60s grace window so a timeout/kill during fetch still retries.
-    if (pending.attempts === 0 && RETRY_SCHEDULE_MS[0] !== undefined) {
-      await storage.setItem(key, {
+    if (pending.attempts === 0 && !persisted && RETRY_SCHEDULE_MS[0] !== undefined) {
+      persisted = await reservePendingSlot(tag, key, {
         ...pending,
+        expiresAt,
         attempts: 1,
-        nextAt: Date.now() + RETRY_SCHEDULE_MS[0],
+        nextAt: now + RETRY_SCHEDULE_MS[0],
       })
     }
     const result = await attemptDelivery(
@@ -1736,9 +1788,10 @@ function webhookMethods(
     )
     const attempts = pending.attempts + 1
     const delay = RETRY_SCHEDULE_MS[attempts - 1]
-    const retrying = !result.final && delay !== undefined
-    if (retrying) await storage.setItem(key, { ...pending, attempts, nextAt: Date.now() + delay })
-    else await storage.removeItem(key)
+    const nextAt = Date.now() + (delay ?? 0)
+    const retrying = !result.final && delay !== undefined && persisted && nextAt <= expiresAt
+    if (retrying) await storage.setItem(key, { ...pending, expiresAt, attempts, nextAt })
+    else if (persisted) await storage.removeItem(key)
     const outcome = !result.reason ? 'delivered' : retrying ? 'retrying' : 'failed'
     report({
       kind: pending.kind,
@@ -1785,7 +1838,7 @@ function webhookMethods(
   ) {
     const startedAt = performance.now()
     const data = await project(type, subscription, occurrence)
-    const advance = position !== undefined && !(await pendingFor(subscription.id))
+    const advance = position !== undefined && !(await pendingFor(subscription))
     let pending = false
     if (data === null)
       report({
@@ -1824,7 +1877,7 @@ function webhookMethods(
 
   /** Once its last pending delivery settles, a subscription's cursor catches up. */
   async function catchUp(subscription: McpWebhookSubscription) {
-    if (subscription.latest === subscription.cursor || (await pendingFor(subscription.id))) return
+    if (subscription.latest === subscription.cursor || (await pendingFor(subscription))) return
     await subscriptions.update(subscription.id, {
       cursor: subscription.latest,
       latest: subscription.latest,
@@ -1854,7 +1907,7 @@ function webhookMethods(
         durationMs: performance.now() - startedAt,
       })
       if (position !== undefined) {
-        const advance = !(await pendingFor(subscription.id))
+        const advance = !(await pendingFor(subscription))
         subscription.latest = position
         if (advance) subscription.cursor = position
         await subscriptions.update(subscription.id, {
@@ -1865,9 +1918,11 @@ function webhookMethods(
       return
     }
     const wid = webhookId(occurrence)
-    const key = at(`pending:${subscription.id}:${encodeURIComponent(wid)}`)
+    const tag = await principalTagOf(subscription.principal)
+    const key = pendingKeyOf(tag, 'occurrence', subscription.id, wid)
     const delay = RETRY_SCHEDULE_MS[0] ?? 60_000
-    await storage.setItem(key, {
+    const now = Date.now()
+    const queued = await reservePendingSlot(tag, key, {
       kind: 'occurrence',
       subscriptionId: subscription.id,
       subscriptionName: subscription.name,
@@ -1879,14 +1934,15 @@ function webhookMethods(
         cursor: subscription.cursor,
       }),
       attempts: 0,
-      nextAt: Date.now() + delay,
+      nextAt: now + delay,
+      expiresAt: now + MAX_PENDING_AGE_MS,
     })
     report({
       kind: 'occurrence',
       name: subscription.name,
       eventId: occurrence.eventId,
       subscriptionId: subscription.id,
-      outcome: 'retrying',
+      outcome: queued ? 'retrying' : 'failed',
       reason: 'budget_exceeded',
       attempts: 0,
       durationMs: performance.now() - startedAt,
@@ -1905,6 +1961,9 @@ function webhookMethods(
     error: { code: number; message: string; data: Record<string, unknown> },
   ) {
     await removeSubscription(subscription.id, subscription.name, subscription.principal)
+    const tag = await principalTagOf(subscription.principal)
+    for (const pendingKey of await storage.getKeys(at(`pending:${tag}:${subscription.id}:`)))
+      await storage.removeItem(pendingKey)
     for (const pendingKey of await storage.getKeys(at(`pending:${subscription.id}:`)))
       await storage.removeItem(pendingKey)
     const { id, name, url, secret } = subscription
@@ -1982,55 +2041,59 @@ function webhookMethods(
     const stats: McpEventsRetryResult = { ...EMPTY_RETRY_RESULT }
 
     const pendingKeys = await storage.getKeys(at('pending:'))
-    const duePending: Array<{ key: string; pending: PendingDelivery }> = []
-    await runBounded(pendingKeys, async (key) => {
+    await runFairByPrincipal(pendingKeys, pendingBucketOf, async (key, lane) => {
+      if (laneSpentMs(lane) >= deliveryBudgetMsPerPrincipal) return
       const pending = (await storage.getItem(key)) as PendingDelivery | null
-      if (!pending || pending.nextAt > now) return
-      duePending.push({ key, pending })
-    })
-    await runFairByPrincipal(
-      duePending,
-      (item) => item.pending.principal ?? pendingBucketOf(item.key),
-      async ({ key, pending }, lane) => {
-        if (laneSpentMs(lane) >= deliveryBudgetMsPerPrincipal) return
-        if (pending.target) {
-          const started = performance.now()
-          lane.activeStarts.add(started)
-          try {
-            stats.retried++
-            const outcome = await attempt(pending.target, pending)
-            if (outcome === 'delivered') stats.delivered++
-            else stats.failed++
-          } finally {
-            lane.activeStarts.delete(started)
-            lane.spentMs += performance.now() - started
-          }
-          return
+      if (!pending) return
+      if (pending.expiresAt !== undefined && pending.expiresAt <= now) {
+        await storage.removeItem(key)
+        if (!pending.target) {
+          const subscription = await getSubscription(
+            pending.subscriptionId,
+            pending.subscriptionName,
+          )
+          if (subscription && subscription.expiresAt > now) await catchUp(subscription)
         }
-        const subscription = await getSubscription(pending.subscriptionId, pending.subscriptionName)
-        // An unsubscribed or expired subscription takes its pending deliveries with it.
-        if (!subscription || subscription.expiresAt <= now) {
-          await storage.removeItem(key)
-          return
-        }
+        return
+      }
+      if (pending.nextAt > now) return
+      if (pending.target) {
         const started = performance.now()
         lane.activeStarts.add(started)
         try {
           stats.retried++
-          const outcome = await attempt(subscription, pending)
-          if (outcome === 'delivered') {
-            stats.delivered++
-            await catchUp(subscription)
-          } else {
-            stats.failed++
-            if (outcome === 'failed') await catchUp(subscription)
-          }
+          const outcome = await attempt(pending.target, pending, key)
+          if (outcome === 'delivered') stats.delivered++
+          else stats.failed++
         } finally {
           lane.activeStarts.delete(started)
           lane.spentMs += performance.now() - started
         }
-      },
-    )
+        return
+      }
+      const subscription = await getSubscription(pending.subscriptionId, pending.subscriptionName)
+      // An unsubscribed or expired subscription takes its pending deliveries with it.
+      if (!subscription || subscription.expiresAt <= now) {
+        await storage.removeItem(key)
+        return
+      }
+      const started = performance.now()
+      lane.activeStarts.add(started)
+      try {
+        stats.retried++
+        const outcome = await attempt(subscription, pending, key)
+        if (outcome === 'delivered') {
+          stats.delivered++
+          await catchUp(subscription)
+        } else {
+          stats.failed++
+          if (outcome === 'failed') await catchUp(subscription)
+        }
+      } finally {
+        lane.activeStarts.delete(started)
+        lane.spentMs += performance.now() - started
+      }
+    })
 
     // End subscriptions whose contract no longer holds on this endpoint.
     const active = await subscriptions.list({})

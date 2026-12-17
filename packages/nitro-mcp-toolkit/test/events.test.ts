@@ -2181,6 +2181,90 @@ describe('webhook resilience and DX', () => {
     }
   })
 
+  it('streams retries lazily by principal key, caps per-principal pending queues, and prunes expired pending records', async () => {
+    const eventType = defineMcpEvent({
+      name: 'release.pending.bounds',
+      payloadSchema: z.object({ seq: z.number() }),
+    })
+    const secret = `whsec_${randomBytes(32).toString('base64')}`
+    const base = memoryStorage()
+    let pendingGetItemCalls = 0
+    const storage: McpEventsStorage = {
+      getItem: (key) => {
+        if (key.includes('pending:')) pendingGetItemCalls++
+        return base.getItem(key)
+      },
+      setItem: (key, value) => base.setItem(key, value),
+      removeItem: (key) => base.removeItem(key),
+      getKeys: (prefix) => base.getKeys(prefix),
+    }
+
+    let slowFail = false
+    let retryFetchCalls = 0
+    const boundedFetch: typeof globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string; challenge?: string }
+      if (body.type === 'verification') return Response.json({ challenge: body.challenge })
+      retryFetchCalls++
+      if (slowFail) await new Promise((resolve) => setTimeout(resolve, 40))
+      return new Response('unavailable', { status: 503 })
+    }
+
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        chatgpt: false,
+        webhook: {
+          storage,
+          fetch: boundedFetch,
+          deliveryBudgetMsPerPrincipal: 50,
+          principal: (event) => event.req.headers.get('x-user') ?? undefined,
+        },
+      },
+    })
+
+    const sub = await rpc(
+      handler,
+      'events/subscribe',
+      {
+        name: 'release.pending.bounds',
+        delivery: { mode: 'webhook', url: 'https://backlog.example/cb', secret },
+      },
+      { headers: { 'x-user': 'backlog-user' } },
+    )
+    expect(sub.result?.id).toMatch(/^sub_/)
+
+    // Emit 140 failing occurrences: per-principal pending queue caps at 128 records.
+    for (let seq = 0; seq < 140; seq++) {
+      await eventType.emit({ eventId: `evt-cap-${seq}`, data: { seq } })
+    }
+    const pendingKeysAfterEmit = await base.getKeys('pending:')
+    expect(pendingKeysAfterEmit).toHaveLength(128)
+
+    // During a budgeted retry tick, workers load bodies lazily and stop reading storage
+    // once the principal's 50ms budget is exhausted (never preloading all 128 payloads).
+    slowFail = true
+    pendingGetItemCalls = 0
+    const baseNow = Date.now()
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow + 120_000)
+    try {
+      const partial = await handler.retryEvents()
+      expect(partial.retried).toBeGreaterThan(0)
+      expect(partial.retried).toBeLessThan(10)
+      expect(pendingGetItemCalls).toBeLessThan(20)
+
+      // Once past the absolute 20-minute pending expiry, retryEvents() prunes all stale
+      // records without issuing outbound fetch calls.
+      retryFetchCalls = 0
+      nowSpy.mockReturnValue(baseNow + 25 * 60 * 1000)
+      const pruned = await handler.retryEvents()
+      expect(pruned.retried).toBe(0)
+      expect(retryFetchCalls).toBe(0)
+      expect(await base.getKeys('pending:')).toEqual([])
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
   it('uses direct subscription key lookup on subscribe and unsubscribe without scanning all keys', async () => {
     const eventType = defineMcpEvent({
       name: 'release.direct',
