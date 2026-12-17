@@ -194,10 +194,23 @@ async function sign(secret: string, id: string, timestamp: string, body: string)
   return `v1,${toBase64(new Uint8Array(mac))}`
 }
 
+function parseIPv4(host: string): [number, number, number, number] | undefined {
+  const parts = host.split('.')
+  if (parts.length !== 4) return undefined
+  const nums: number[] = []
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d*)$/.test(part)) return undefined
+    const num = Number(part)
+    if (!Number.isInteger(num) || num < 0 || num > 255) return undefined
+    nums.push(num)
+  }
+  return nums as [number, number, number, number]
+}
+
 function isPrivateIPv4(host: string): boolean {
-  const parts = host.split('.').map(Number)
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part))) return false
-  const [a, b] = parts as [number, number]
+  const parts = parseIPv4(host)
+  if (!parts) return false
+  const [a, b, c] = parts
   return (
     a === 0 ||
     a === 10 ||
@@ -205,29 +218,131 @@ function isPrivateIPv4(host: string): boolean {
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0 && c === 0) ||
     (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
     a >= 224
   )
 }
 
-function isPrivateIPv6(host: string): boolean {
-  const address = host.replace(/^\[|\]$/g, '').toLowerCase()
-  if (address === '::' || address === '::1') return true
-  // An IPv4 address inside IPv6 (mapped, compatible, translated or NAT64), which
-  // `URL` always writes in hex: `[::ffff:127.0.0.1]` becomes `[::ffff:7f00:1]`.
-  const embedded = /^(?:::(?:ffff:(?:0:)?)?|64:ff9b::)([\da-f]{1,4}):([\da-f]{1,4})$/.exec(address)
-  if (embedded) {
-    const [high, low] = [Number.parseInt(embedded[1]!, 16), Number.parseInt(embedded[2]!, 16)]
-    return isPrivateIPv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`)
+function parseIPv6Groups(host: string): number[] | undefined {
+  let address = host.replace(/^\[|\]$/g, '').toLowerCase()
+  const zoneIndex = address.indexOf('%')
+  if (zoneIndex !== -1) address = address.slice(0, zoneIndex)
+  if (!address.includes(':')) return undefined
+
+  // Normalize trailing dotted-quad IPv4 (for example `::ffff:127.0.0.1`) to two 16-bit hex groups.
+  const lastColon = address.lastIndexOf(':')
+  const tail = address.slice(lastColon + 1)
+  if (tail.includes('.')) {
+    const v4 = parseIPv4(tail)
+    if (!v4) return undefined
+    const hi = ((v4[0] << 8) | v4[1]).toString(16)
+    const lo = ((v4[2] << 8) | v4[3]).toString(16)
+    address = `${address.slice(0, lastColon + 1)}${hi}:${lo}`
   }
-  return /^(fc|fd|fe[89ab])/.test(address)
+
+  const halves = address.split('::')
+  if (halves.length > 2) return undefined
+  const parsePart = (part: string): number[] | undefined => {
+    if (!part) return []
+    const segments = part.split(':')
+    const out: number[] = []
+    for (const seg of segments) {
+      if (!/^[\da-f]{1,4}$/.test(seg)) return undefined
+      out.push(Number.parseInt(seg, 16))
+    }
+    return out
+  }
+  const left = parsePart(halves[0]!)
+  const right = halves.length === 2 ? parsePart(halves[1]!) : undefined
+  if (!left || (halves.length === 2 && !right)) return undefined
+  if (halves.length === 1) return left.length === 8 ? left : undefined
+  const missing = 8 - left.length - right!.length
+  if (missing < 1) return undefined
+  return [...left, ...Array.from<number>({ length: missing }).fill(0), ...right!]
+}
+
+function ipv4FromGroups(high: number, low: number): string {
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+}
+
+function isPrivateIPv6(host: string): boolean {
+  const groups = parseIPv6Groups(host)
+  if (!groups) return false
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ]
+  const firstFourZero = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0
+  // Unspecified (::) and loopback (::1)
+  if (firstFourZero && g4 === 0 && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) return true
+  // IPv4-compatible (::a.b.c.d)
+  if (firstFourZero && g4 === 0 && g5 === 0) return isPrivateIPv4(ipv4FromGroups(g6, g7))
+  // IPv4-mapped (::ffff:a.b.c.d)
+  if (firstFourZero && g4 === 0 && g5 === 0xffff) return isPrivateIPv4(ipv4FromGroups(g6, g7))
+  // IPv4-translated (::ffff:0:a.b.c.d)
+  if (firstFourZero && g4 === 0xffff && g5 === 0) return isPrivateIPv4(ipv4FromGroups(g6, g7))
+  // NAT64 well-known prefix (64:ff9b::/96)
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0)
+    return isPrivateIPv4(ipv4FromGroups(g6, g7))
+  // NAT64 local-use prefix (64:ff9b:1::/48)
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true
+  // Discard prefix (100::/64)
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true
+  // Documentation prefix (2001:db8::/32)
+  if (g0 === 0x2001 && g1 === 0x0db8) return true
+  // Unique local (fc00::/7), link-local (fe80::/10), site-local (fec0::/10), multicast (ff00::/8)
+  return (
+    (g0 & 0xfe00) === 0xfc00 ||
+    (g0 & 0xffc0) === 0xfe80 ||
+    (g0 & 0xffc0) === 0xfec0 ||
+    (g0 & 0xff00) === 0xff00
+  )
+}
+
+function isLoopbackIp(ip: string): boolean {
+  const v4 = parseIPv4(ip)
+  if (v4) return v4[0] === 127
+  const groups = parseIPv6Groups(ip)
+  if (!groups) return false
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ]
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && g7 === 1)
+    return true
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff)
+    return g6 >> 8 === 127
+  return false
+}
+
+function isDisallowedIp(ip: string, allowInsecure: boolean): boolean {
+  if (allowInsecure && isLoopbackIp(ip)) return false
+  if (ip.includes(':')) {
+    const groups = parseIPv6Groups(ip)
+    return !groups || isPrivateIPv6(ip)
+  }
+  const v4 = parseIPv4(ip)
+  return !v4 || isPrivateIPv4(ip)
 }
 
 function isLoopbackHost(host: string): boolean {
   if (host === 'localhost' || host.endsWith('.localhost')) return true
   if (host === '[::1]') return true
-  const parts = host.split('.').map(Number)
-  return parts.length === 4 && parts.every((part) => Number.isInteger(part)) && parts[0] === 127
+  return isLoopbackIp(host)
 }
 
 /**
@@ -235,7 +350,7 @@ function isLoopbackHost(host: string): boolean {
  * no credentials or fragment, and not a local or private address literal.
  * When `allowInsecure` is `true`, `http:` and loopback addresses (`localhost`,
  * `127.0.0.1`, `[::1]`) are also accepted for local development and testing.
- * Hostnames are not resolved here; a pinning `fetch` covers DNS.
+ * DNS resolution and IP pinning run in `createPinnedWebhookFetch`.
  */
 export function refuseCallbackUrl(value: unknown, allowInsecure = false): string | undefined {
   if (typeof value !== 'string') return 'delivery.url must be a string.'
@@ -277,6 +392,255 @@ interface Post {
   response?: Response
 }
 
+class ForbiddenDestinationError extends Error {
+  constructor(message = 'Callback resolved to a non-public address.') {
+    super(message)
+    this.name = 'ForbiddenDestinationError'
+  }
+}
+
+interface LookupAddress {
+  address: string
+  family: number
+}
+
+export type WebhookDnsLookup = (
+  hostname: string,
+  options: { all: true; verbatim: true },
+) => Promise<LookupAddress[]>
+
+interface NodeHttpMessageLike {
+  statusCode?: number
+  headers: Record<string, string | string[] | undefined>
+  on(event: 'data', listener: (chunk: Uint8Array) => void): void
+  on(event: 'end', listener: () => void): void
+  on(event: 'error', listener: (error: Error) => void): void
+  destroy(): void
+}
+
+interface NodeClientRequestLike {
+  on(event: 'error', listener: (error: Error) => void): void
+  write(chunk: string | Uint8Array): void
+  end(): void
+  destroy(error?: Error): void
+}
+
+type NodeLookupCallback = (
+  err: Error | null,
+  address: string | LookupAddress[],
+  family?: number,
+) => void
+
+interface NodeRequestOptionsLike {
+  hostname: string
+  port: number
+  path: string
+  method: string
+  headers: Record<string, string>
+  signal?: AbortSignal
+  servername?: string
+  lookup: (
+    hostname: string,
+    options: { all?: boolean } | NodeLookupCallback,
+    callback?: NodeLookupCallback,
+  ) => void
+}
+
+interface NodeHttpTransport {
+  lookup: WebhookDnsLookup
+  httpRequest: (
+    options: NodeRequestOptionsLike,
+    callback: (res: NodeHttpMessageLike) => void,
+  ) => NodeClientRequestLike
+  httpsRequest: (
+    options: NodeRequestOptionsLike,
+    callback: (res: NodeHttpMessageLike) => void,
+  ) => NodeClientRequestLike
+}
+
+const MAX_CALLBACK_RESPONSE_BYTES = 64 * 1024
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
+let nodeTransportPromise: Promise<NodeHttpTransport | null> | undefined
+
+function loadNodeTransport(): Promise<NodeHttpTransport | null> {
+  if (!nodeTransportPromise) {
+    nodeTransportPromise = (async () => {
+      try {
+        const dnsSpec = 'node:dns/promises'
+        const httpSpec = 'node:http'
+        const httpsSpec = 'node:https'
+        const [dnsMod, httpMod, httpsMod] = await Promise.all([
+          import(/* @vite-ignore */ dnsSpec) as Promise<{ lookup?: WebhookDnsLookup }>,
+          import(/* @vite-ignore */ httpSpec) as Promise<{
+            request?: NodeHttpTransport['httpRequest']
+          }>,
+          import(/* @vite-ignore */ httpsSpec) as Promise<{
+            request?: NodeHttpTransport['httpsRequest']
+          }>,
+        ])
+        if (
+          typeof dnsMod.lookup !== 'function' ||
+          typeof httpMod.request !== 'function' ||
+          typeof httpsMod.request !== 'function'
+        ) {
+          return null
+        }
+        return {
+          lookup: dnsMod.lookup,
+          httpRequest: httpMod.request,
+          httpsRequest: httpsMod.request,
+        }
+      } catch {
+        return null
+      }
+    })()
+  }
+  return nodeTransportPromise
+}
+
+/**
+ * Default webhook sender: resolves callback hostnames, rejects non-public IPs
+ * (including private IPv4/IPv6, link-local, loopback, and IPv4-mapped IPv6),
+ * and pins the validated IP on the socket while keeping original `Host` and TLS
+ * SNI/hostname verification. Falls back to `globalThis.fetch` on runtimes
+ * without Node networking modules.
+ *
+ * @internal
+ */
+export function createPinnedWebhookFetch(
+  allowInsecure = false,
+  lookupOverride?: WebhookDnsLookup,
+): typeof globalThis.fetch {
+  return async (input, init) => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (refuseCallbackUrl(rawUrl, allowInsecure)) {
+      throw new ForbiddenDestinationError()
+    }
+    const url = new URL(rawUrl)
+    const transport = await loadNodeTransport()
+    if (!transport) {
+      return globalThis.fetch(input, init)
+    }
+
+    const host = url.hostname.replace(/^\[|\]$/g, '')
+    const isIpLiteral = Boolean(parseIPv4(host) || parseIPv6Groups(host))
+    let pinned: LookupAddress
+    if (isIpLiteral) {
+      if (isDisallowedIp(host, allowInsecure)) {
+        throw new ForbiddenDestinationError()
+      }
+      pinned = { address: host, family: host.includes(':') ? 6 : 4 }
+    } else {
+      const dnsLookup = lookupOverride ?? transport.lookup
+      const resolved = await dnsLookup(host, { all: true, verbatim: true })
+      if (!resolved.length) {
+        throw new Error(`DNS lookup for ${host} returned no addresses.`)
+      }
+      for (const entry of resolved) {
+        if (isDisallowedIp(entry.address, allowInsecure)) {
+          throw new ForbiddenDestinationError()
+        }
+      }
+      pinned = resolved[0]!
+    }
+
+    const headers: Record<string, string> = {}
+    new Headers(init?.headers).forEach((value, key) => {
+      headers[key] = value
+    })
+    const bodyBytes =
+      typeof init?.body === 'string'
+        ? encoder.encode(init.body)
+        : init?.body instanceof Uint8Array
+          ? init.body
+          : undefined
+    if (bodyBytes !== undefined && !headers['content-length']) {
+      headers['content-length'] = String(bodyBytes.byteLength)
+    }
+    const isHttps = url.protocol === 'https:'
+    const port = url.port ? Number(url.port) : isHttps ? 443 : 80
+    const requestFn = isHttps ? transport.httpsRequest : transport.httpRequest
+
+    return await new Promise<Response>((resolve, reject) => {
+      const req = requestFn(
+        {
+          hostname: host,
+          port,
+          path: `${url.pathname}${url.search}`,
+          method: init?.method ?? 'POST',
+          headers,
+          signal: init?.signal ?? undefined,
+          ...(isHttps && !isIpLiteral ? { servername: host } : {}),
+          lookup: (_hostname, opts, cb) => {
+            if (typeof opts === 'function') {
+              opts(null, pinned.address, pinned.family)
+              return
+            }
+            if (!cb) return
+            if (opts?.all) {
+              cb(null, [{ address: pinned.address, family: pinned.family }])
+              return
+            }
+            cb(null, pinned.address, pinned.family)
+          },
+        },
+        (res) => {
+          const status = res.statusCode ?? 500
+          const responseHeaders = new Headers()
+          for (const [key, value] of Object.entries(res.headers)) {
+            if (Array.isArray(value)) {
+              for (const item of value) responseHeaders.append(key, item)
+            } else if (value !== undefined) {
+              responseHeaders.set(key, value)
+            }
+          }
+          const chunks: Uint8Array[] = []
+          let total = 0
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            if (NULL_BODY_STATUSES.has(status)) {
+              resolve(new Response(null, { status, headers: responseHeaders }))
+              return
+            }
+            const merged = new Uint8Array(total)
+            let offset = 0
+            for (const chunk of chunks) {
+              merged.set(chunk, offset)
+              offset += chunk.byteLength
+            }
+            resolve(new Response(merged, { status, headers: responseHeaders }))
+          }
+          res.on('data', (chunk) => {
+            if (settled) return
+            const remaining = MAX_CALLBACK_RESPONSE_BYTES - total
+            if (remaining <= 0) {
+              res.destroy()
+              finish()
+              return
+            }
+            const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
+            chunks.push(slice)
+            total += slice.byteLength
+          })
+          res.on('end', finish)
+          res.on('error', (error) => {
+            if (settled) return
+            settled = true
+            reject(error)
+          })
+        },
+      )
+
+      req.on('error', reject)
+      if (bodyBytes !== undefined) req.write(bodyBytes)
+      req.end()
+    })
+  }
+}
+
 async function post(
   send: typeof globalThis.fetch,
   subscription: Pick<McpWebhookSubscription, 'id' | 'url' | 'secret'>,
@@ -302,6 +666,7 @@ async function post(
       body,
     })
   } catch (error) {
+    if (error instanceof ForbiddenDestinationError) return { reason: 'forbidden_destination' }
     return {
       reason:
         error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')

@@ -21,6 +21,7 @@ import {
   canonicalJson,
   RETRY_SCHEDULE_MS,
   attemptDelivery,
+  createPinnedWebhookFetch,
   memoryStorage,
   randomId,
   refuseCallbackUrl,
@@ -1026,8 +1027,8 @@ function webhookMethods(
     typeof rawStorage === 'string'
       ? resolveWebhookStoragePreset(rawStorage, memoryStorage)
       : (rawStorage ?? memoryStorage())
-  const send = webhook.fetch ?? globalThis.fetch
   const allowInsecure = webhook.allowInsecureCallbacks === true
+  const send = webhook.fetch ?? createPinnedWebhookFetch(allowInsecure)
   const maxTtlMs = webhook.maxTtlMs ?? MAX_TTL_MS
   const defaultTtlMs = Math.min(webhook.ttlMs ?? DEFAULT_TTL_MS, maxTtlMs)
   const at = (key: string) => prefix + key
