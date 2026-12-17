@@ -1,3 +1,5 @@
+import { createMcpEventLog } from './event-log.ts'
+import { explicitPollInterval } from './event.ts'
 import {
   asProtocolError,
   configError,
@@ -30,6 +32,7 @@ import {
   verifyCallback,
 } from './webhook.ts'
 import type { H3Event } from 'h3'
+import type { McpEventLog } from './event-log.ts'
 import type { McpExtension } from './extension.ts'
 import type {
   McpCatalogEvent,
@@ -45,6 +48,7 @@ import type {
   McpEventSubscriptionStore,
   McpSchemaShape,
   McpWebhookOptions,
+  McpWebhookStoragePreset,
   McpWebhookSubscription,
 } from './webhook.ts'
 
@@ -102,6 +106,22 @@ export interface McpStreamOptions {
   principal?: (event: H3Event) => string | undefined | Promise<string | undefined>
 }
 
+/** Options for automatic `events/poll` delivery from `emit()`. @experimental */
+export interface McpPollOptions {
+  /**
+   * Where auto-logged occurrences are kept. Inherits `eventsOptions.storage`
+   * (or `eventsOptions.webhook.storage`) when omitted. Pass an `McpEventsStorage`
+   * or `'redis'` / `'upstash'` for an atomic Redis-backed cursor log.
+   */
+  storage?: McpEventsStorage | McpWebhookStoragePreset
+  /** Key prefix for auto-logged event streams (each event appends `:<eventName>`). @default 'event-log' */
+  prefix?: string
+  /** Maximum occurrences retained per event type before oldest entries are trimmed. @default 1000 */
+  maxEntries?: number
+  /** Default `nextPollMs` hint for events that do not declare their own `pollIntervalMs`. */
+  intervalMs?: number
+}
+
 /** Options for MCP Events on one endpoint. @experimental */
 export interface McpEventsOptions {
   /**
@@ -112,6 +132,21 @@ export interface McpEventsOptions {
    * @default true
    */
   chatgpt?: boolean
+  /**
+   * Shared persistence backend for MCP Events (webhook subscriptions, retry
+   * queues, and auto-poll event logs). Pass an `McpEventsStorage` (such as
+   * Nitro's `useStorage('mcp-events')`), or `'redis'` / `'upstash'` to read
+   * credentials lazily from environment variables at runtime.
+   * Individual `webhook.storage` or `poll.storage` options override this.
+   */
+  storage?: McpEventsStorage | McpWebhookStoragePreset
+  /**
+   * Automatically serve `events/poll` (and cursor-based replay on
+   * `events/subscribe` and `events/stream`) for event types that omit a custom
+   * `check` function, by recording each `emit()` into a per-event cursor log
+   * backed by `poll.storage ?? storage ?? webhook.storage`.
+   */
+  poll?: boolean | McpPollOptions
   /**
    * Serve SSE push delivery (`events/stream`): a long-lived POST returning
    * `text/event-stream` notifications (`notifications/events/active`,
@@ -300,21 +335,134 @@ export function createEventsBinding(
   events: readonly McpCatalogEvent[],
   options: McpEventsOptions = {},
   report: (delivery: McpEventDelivery) => void,
+  observePoll?: (
+    type: McpCatalogEvent,
+    poll: NonNullable<McpCatalogEvent['poll']>,
+  ) => NonNullable<McpCatalogEvent['poll']>,
 ): McpEventsBinding {
   const chatgpt = options.chatgpt ?? true
+  const pollOptions = options.poll === true ? {} : options.poll || undefined
   const streamOptions = options.stream === true ? {} : options.stream || undefined
   const autoWebhook =
-    options.webhook === undefined && !streamOptions && events.some((type) => !type.poll)
-  const webhook = options.webhook === true || autoWebhook ? {} : options.webhook || undefined
-  const undeliverable = webhook || streamOptions ? [] : events.filter((type) => !type.poll)
+    options.webhook === undefined &&
+    !streamOptions &&
+    !pollOptions &&
+    events.some((type) => !type.poll)
+  const rawWebhook = options.webhook === true || autoWebhook ? {} : options.webhook || undefined
+  const webhook = rawWebhook
+    ? {
+        ...rawWebhook,
+        ...(rawWebhook.storage === undefined && options.storage !== undefined
+          ? { storage: options.storage }
+          : {}),
+      }
+    : undefined
+  const pollStorage = pollOptions?.storage ?? options.storage ?? webhook?.storage
+
+  async function projectForSubscriber(
+    type: McpCatalogEvent,
+    subscriber: McpEventSubscriber,
+    occurrence: McpEventOccurrence,
+  ): Promise<unknown> {
+    if (!type.payload) return occurrence.data
+    const data = await type.payload(occurrence, subscriber)
+    if (data === null) return null
+    const { issues } = await validate(type.payloadSchema, data)
+    if (issues)
+      throw new TypeError(
+        `The payload of ${JSON.stringify(type.name)} for a subscriber does not match its payloadSchema: ${describeIssues(issues)}.`,
+      )
+    return data
+  }
+
+  const defaultPrincipalOf =
+    streamOptions?.principal ??
+    webhook?.principal ??
+    ((e: H3Event) => {
+      const sub = e.context.oauth?.sub
+      return typeof sub === 'string' && sub ? sub : undefined
+    })
+
+  const autoLogs = new Map<string, McpEventLog>()
+  const basePollPrefix =
+    pollOptions?.prefix ?? (webhook?.prefix ? `${webhook.prefix}:event-log` : 'event-log')
+
+  if (
+    pollOptions &&
+    !pollStorage &&
+    envValue(['NODE_ENV']) === 'production' &&
+    events.some((type) => !type.poll)
+  ) {
+    console.warn(
+      "[nitro-mcp-toolkit] MCP Events auto-poll is using in-memory storage in production. Event history and cursors are lost on restart and are not shared across serverless instances. Pass `eventsOptions.storage` (for example `'redis'`, `'upstash'`, or `useStorage('mcp-events')`) to persist them.",
+    )
+  }
+
+  const boundEvents: McpCatalogEvent[] = events.map((type) => {
+    const pollIntervalMs =
+      !(explicitPollInterval in type) && pollOptions?.intervalMs !== undefined
+        ? pollOptions.intervalMs
+        : type.pollIntervalMs
+    if (!pollOptions || type.poll) {
+      return pollIntervalMs === type.pollIntervalMs ? type : { ...type, pollIntervalMs }
+    }
+
+    const autoLog = createMcpEventLog({
+      ...(pollStorage !== undefined ? { storage: pollStorage } : {}),
+      prefix: `${basePollPrefix}:${type.name}`,
+      ...(pollOptions.maxEntries !== undefined ? { maxEntries: pollOptions.maxEntries } : {}),
+    })
+    autoLogs.set(type.name, autoLog)
+
+    const syntheticPoll: NonNullable<McpCatalogEvent['poll']> = async (
+      args,
+      position,
+      event,
+      method = 'events/poll',
+    ) => {
+      await type.authorize(args, event)
+      const principal = (await defaultPrincipalOf(event)) ?? ''
+      const subscriber: McpEventSubscriber = {
+        id: `poll:${principal || 'anonymous'}`,
+        principal,
+        name: type.name,
+        arguments: args ?? null,
+      }
+      const checked = await autoLog.poll(
+        position,
+        type.match ? (occurrence) => type.match!(args, occurrence, subscriber) : undefined,
+      )
+      if (
+        method !== 'events/poll' ||
+        !type.payload ||
+        position.cursor === null ||
+        checked.events.length === 0
+      )
+        return checked
+      const projected: McpEventOccurrence[] = []
+      for (const occurrence of checked.events) {
+        const data = await projectForSubscriber(type, subscriber, occurrence)
+        if (data !== null) projected.push({ ...occurrence, data })
+      }
+      return { ...checked, events: projected }
+    }
+
+    return {
+      ...type,
+      pollIntervalMs,
+      poll: observePoll ? observePoll(type, syntheticPoll) : syntheticPoll,
+    }
+  })
+
+  const undeliverable = webhook || streamOptions ? [] : boundEvents.filter((type) => !type.poll)
   if (undeliverable.length)
     throw configError(
       'mcp.EVENT_NOT_DELIVERABLE',
-      `The event types ${undeliverable.map((type) => JSON.stringify(type.name)).join(', ')} have no check function, and the endpoint does not serve stream or webhook delivery.`,
+      `The event types ${undeliverable.map((type) => JSON.stringify(type.name)).join(', ')} have no check function, and the endpoint does not serve poll, stream, or webhook delivery.`,
     )
-  const byName = new Map(events.map((type) => [type.name, type]))
+  const byName = new Map(boundEvents.map((type) => [type.name, type]))
   // Converted once, so a schema that cannot be advertised fails at startup.
-  const listed = events.map((type) => ({
+  const listed = boundEvents.map((type) => ({
     name: type.name,
     ...(type.title ? { title: type.title } : {}),
     ...(type.description ? { description: type.description } : {}),
@@ -392,65 +540,54 @@ export function createEventsBinding(
     return count
   }
 
-  async function projectForSubscriber(
+  async function deliverToStreams(
     type: McpCatalogEvent,
-    subscriber: McpEventSubscriber,
-    occurrence: McpEventOccurrence,
-  ): Promise<unknown> {
-    if (!type.payload) return occurrence.data
-    const data = await type.payload(occurrence, subscriber)
-    if (data === null) return null
-    const { issues } = await validate(type.payloadSchema, data)
-    if (issues)
-      throw new TypeError(
-        `The payload of ${JSON.stringify(type.name)} for a subscriber does not match its payloadSchema: ${describeIssues(issues)}.`,
-      )
-    return data
+    occurrences: McpEventOccurrence[],
+  ): Promise<void> {
+    if (!streamOptions) return
+    const subscribers = [...activeStreams].filter((entry) => entry.name === type.name)
+    if (!subscribers.length) return
+    await Promise.all(
+      subscribers.map(async (entry) => {
+        for (const occurrence of occurrences) {
+          try {
+            if (type.match && !(await type.match(entry.args, occurrence, entry.subscriber)))
+              continue
+            const data = await projectForSubscriber(type, entry.subscriber, occurrence)
+            if (data === null) continue
+            const nextCursor = type.poll ? (occurrence.cursor ?? entry.cursor) : null
+            entry.cursor = nextCursor
+            entry.write({
+              jsonrpc: '2.0',
+              method: 'notifications/events/event',
+              params: {
+                ...wireOccurrence(type.name, { ...occurrence, data }, new Date().toISOString()),
+                cursor: nextCursor,
+                _meta: entry.meta,
+              },
+            })
+            entry.resetHeartbeat()
+          } catch (error) {
+            const protocol = asProtocolError(error)
+            entry.write({
+              jsonrpc: '2.0',
+              method: 'notifications/events/error',
+              params: {
+                error: {
+                  code: protocol ? protocol.code : INTERNAL_ERROR,
+                  message: protocol ? protocol.message : 'Internal error',
+                },
+                _meta: entry.meta,
+              },
+            })
+          }
+        }
+      }),
+    )
   }
 
   if (streamOptions) {
-    for (const type of events) {
-      type.onEmit(async (occurrences) => {
-        const subscribers = [...activeStreams].filter((entry) => entry.name === type.name)
-        if (!subscribers.length) return
-        await Promise.all(
-          subscribers.map(async (entry) => {
-            for (const occurrence of occurrences) {
-              try {
-                if (type.match && !(await type.match(entry.args, occurrence, entry.subscriber)))
-                  continue
-                const data = await projectForSubscriber(type, entry.subscriber, occurrence)
-                if (data === null) continue
-                const nextCursor = type.poll ? (occurrence.cursor ?? entry.cursor) : null
-                entry.cursor = nextCursor
-                entry.write({
-                  jsonrpc: '2.0',
-                  method: 'notifications/events/event',
-                  params: {
-                    ...wireOccurrence(type.name, { ...occurrence, data }, new Date().toISOString()),
-                    cursor: nextCursor,
-                    _meta: entry.meta,
-                  },
-                })
-                entry.resetHeartbeat()
-              } catch (error) {
-                const protocol = asProtocolError(error)
-                entry.write({
-                  jsonrpc: '2.0',
-                  method: 'notifications/events/error',
-                  params: {
-                    error: {
-                      code: protocol ? protocol.code : INTERNAL_ERROR,
-                      message: protocol ? protocol.message : 'Internal error',
-                    },
-                    _meta: entry.meta,
-                  },
-                })
-              }
-            }
-          }),
-        )
-      })
+    for (const type of boundEvents) {
       type.onTerminate(async ({ principal: who, match }) => {
         if (!who) return
         const subscribers = [...activeStreams].filter(
@@ -776,7 +913,7 @@ export function createEventsBinding(
   }
   const served = webhook
     ? webhookMethods(
-        events,
+        boundEvents,
         webhook,
         chatgpt,
         report,
@@ -790,6 +927,37 @@ export function createEventsBinding(
       )
     : undefined
   if (served) Object.assign(methods, served.methods)
+
+  // Coordinate per-event emit order: append to auto-poll log first so streams
+  // and webhooks receive cursor-stamped occurrences, while isolating log write
+  // failures so push and webhook delivery never stall.
+  for (const type of boundEvents) {
+    const autoLog = autoLogs.get(type.name)
+    const deliverWebhooks = served?.onEmit.get(type.name)
+    if (!autoLog && !streamOptions && !deliverWebhooks) continue
+    type.onEmit(async (occurrences) => {
+      let recorded = occurrences
+      if (autoLog) {
+        const appended: McpEventOccurrence[] = []
+        for (const occurrence of occurrences) {
+          try {
+            appended.push(await autoLog.append(occurrence))
+          } catch (error) {
+            console.error(
+              `[nitro-mcp-toolkit] Failed to record ${JSON.stringify(type.name)} occurrence ${JSON.stringify(occurrence.eventId)} for events/poll:`,
+              error,
+            )
+            appended.push(occurrence)
+          }
+        }
+        recorded = appended
+      }
+      await Promise.all([
+        streamOptions ? deliverToStreams(type, recorded) : undefined,
+        deliverWebhooks ? deliverWebhooks(recorded) : undefined,
+      ])
+    })
+  }
 
   const wrappedMethods = Object.fromEntries(
     Object.entries(methods).map(([name, run]) => [
@@ -1006,7 +1174,11 @@ function webhookMethods(
   typeOf: (params: Params) => McpCatalogEvent,
   /** The shape each event type's schemas have now. */
   shapes: Map<string, McpWebhookSubscription['shapes']>,
-): { methods: Record<string, EventsMethod>; retry: () => Promise<McpEventsRetryResult> } {
+): {
+  methods: Record<string, EventsMethod>
+  retry: () => Promise<McpEventsRetryResult>
+  onEmit: Map<string, (occurrences: McpEventOccurrence[]) => Promise<void>>
+} {
   if (!webhook.storage && !webhook.subscriptions && envValue(['NODE_ENV']) === 'production') {
     console.warn(
       "[nitro-mcp-toolkit] MCP Events webhook delivery is using in-memory storage in production. Subscriptions and pending retries are lost on restart and are not shared across serverless instances. Pass `eventsOptions.webhook.storage` (for example `'redis'`, `'upstash'`, or `useStorage('mcp-events')`) to persist them.",
@@ -1268,8 +1440,9 @@ function webhookMethods(
   }
 
   // Each endpoint delivers what is emitted to the subscriptions in its own storage.
+  const onEmit = new Map<string, (occurrences: McpEventOccurrence[]) => Promise<void>>()
   for (const type of events) {
-    type.onEmit(async (occurrences) => {
+    onEmit.set(type.name, async (occurrences) => {
       const now = Date.now()
       const list = await subscriptions.list({ name: type.name })
       const { hasError, firstError } = await runBounded(list, async (subscription) => {
@@ -1369,6 +1542,7 @@ function webhookMethods(
 
   return {
     retry,
+    onEmit,
     methods: {
       async 'events/subscribe'(params, event) {
         await assertStorageListable()

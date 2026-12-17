@@ -190,18 +190,23 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
   const { route, dir, skills, auth, oauth, include, engine, evlog, feedback, discovery } = resolved
   const slug = slugify(route)
   // `retryCron` schedules the module's task; the handler never sees it.
-  const webhook = resolved.server.eventsOptions?.webhook
+  const eventsOpts = resolved.server.eventsOptions
+  const webhook = eventsOpts?.webhook
+  const poll = eventsOpts?.poll
   const { retryCron, ...handlerWebhook } = typeof webhook === 'object' ? webhook : {}
+  const handlerPoll = typeof poll === 'object' ? poll : {}
   // Each endpoint keeps its own keys, so endpoints can share one storage mount.
-  const served = webhook
-    ? {
-        ...resolved.server,
-        eventsOptions: {
-          ...resolved.server.eventsOptions,
-          webhook: { prefix: slug, ...handlerWebhook },
-        },
-      }
-    : resolved.server
+  const served =
+    webhook || poll
+      ? {
+          ...resolved.server,
+          eventsOptions: {
+            ...eventsOpts,
+            ...(webhook ? { webhook: { prefix: slug, ...handlerWebhook } } : {}),
+            ...(poll ? { poll: { prefix: `${slug}:event-log`, ...handlerPoll } } : {}),
+          },
+        }
+      : resolved.server
   // Each endpoint reports under its own route, such as `admin/mcp`.
   const server =
     served.tracing === false
@@ -316,7 +321,9 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
       const eventsBootId = `#mcp/${slug}/events-boot`
       nitro.options.virtual[eventsBootId] = async () => {
         const definitions = await discoverDefinitions(definitionsDir, include)
-        return Boolean(webhook) || definitions.some((entry) => entry.dir === 'events')
+        return Boolean(webhook) ||
+          Boolean(poll) ||
+          definitions.some((entry) => entry.dir === 'events')
           ? renderEventsBootPlugin(handlerId)
           : 'export default () => {}\n'
       }

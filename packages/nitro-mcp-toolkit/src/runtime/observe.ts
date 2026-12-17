@@ -505,6 +505,30 @@ export function catalogMark(catalog: McpCatalog) {
   }
 }
 
+/** Wrap an event `poll` callback with operation observers. @internal */
+export function observeEventPoll(
+  observers: readonly McpObserver[],
+  owner: Owner,
+  poll: NonNullable<McpCatalog['events'][number]['poll']>,
+): NonNullable<McpCatalog['events'][number]['poll']> {
+  const base = { name: owner.name, group: owner.group, tags: owner.tags }
+  const polling: Operation = { ...base, kind: 'event', method: 'events/poll' }
+  const subscribing: Operation = { ...base, kind: 'event', method: 'events/subscribe' }
+  const streaming: Operation = { ...base, kind: 'event', method: 'events/stream' }
+  return (args, position, event, method = 'events/poll') =>
+    observe(
+      observers,
+      method === 'events/subscribe'
+        ? subscribing
+        : method === 'events/stream'
+          ? streaming
+          : polling,
+      event,
+      { arguments: args },
+      () => poll(args, position, event, method),
+    )
+}
+
 /**
  * Wrap the entries one definition added since `mark`, so every engine reports
  * them the same way.
@@ -577,25 +601,11 @@ export function observeAdded(
 
   for (let index = mark.events; index < catalog.events.length; index++) {
     const type = catalog.events[index]!
-    const polling: Operation = { ...base, kind: 'event', method: 'events/poll' }
-    const subscribing: Operation = { ...base, kind: 'event', method: 'events/subscribe' }
-    const streaming: Operation = { ...base, kind: 'event', method: 'events/stream' }
     const { poll } = type
     if (!poll) continue
     catalog.events[index] = {
       ...type,
-      poll: (args, position, event, method = 'events/poll') =>
-        observe(
-          observers,
-          method === 'events/subscribe'
-            ? subscribing
-            : method === 'events/stream'
-              ? streaming
-              : polling,
-          event,
-          { arguments: args },
-          () => poll(args, position, event, method),
-        ),
+      poll: observeEventPoll(observers, owner, poll),
     }
   }
 

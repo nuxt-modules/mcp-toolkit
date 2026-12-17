@@ -319,6 +319,42 @@ describe('the mcp() module', () => {
     await rm(root, { recursive: true, force: true })
   })
 
+  it('serializes shared eventsOptions.storage and auto-poll options and merges them with an index file', async () => {
+    const root = await tempApp('nitro-mcp-events-shared-')
+    await mkdir(join(root, 'server/mcp'), { recursive: true })
+    await writeFile(
+      join(root, 'server/mcp/index.ts'),
+      'export default { eventsOptions: { poll: { intervalMs: 15000 }, webhook: true } }',
+    )
+    const app = await createNitro({
+      rootDir: root,
+      dev: false,
+      preset: 'standard',
+      modules: [
+        mcp({
+          route: '/mcp',
+          eventsOptions: {
+            storage: 'upstash',
+            poll: { maxEntries: 500 },
+            webhook: true,
+          },
+        }),
+      ],
+    })
+
+    const code = await render(app, '#mcp/mcp/handler')
+    expect(code).toContain('"storage":"upstash"')
+    expect(code).toContain('poll: { ...{"prefix":"mcp:event-log","maxEntries":500}, ...(')
+    expect(code).toContain('webhook: { ...{"prefix":"mcp"}, ...(')
+
+    // Boot plugin is active for poll-only endpoints as well.
+    const boot = await render(app, '#mcp/mcp/events-boot')
+    expect(boot).toContain('#mcp/mcp/handler')
+
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+
   it('passes a static auth config through, tokens and all', async () => {
     const guarded = await standard([mcp({ route: '/guarded', auth: { tokens: ['secret'] } })])
 

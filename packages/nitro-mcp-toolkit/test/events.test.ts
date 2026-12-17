@@ -2250,6 +2250,451 @@ describe('webhook resilience and DX', () => {
     ).toBe('forbidden_destination')
   })
 
+  it('auto-serves events/poll from emit() with authorize, match, payload, intervalMs, and observers', async () => {
+    const payloadCalls: string[] = []
+    const observedOps: Array<{ method: string; name: string }> = []
+    const releaseEvent = defineMcpEvent({
+      name: 'release.published',
+      inputSchema: z.object({ channel: z.enum(['stable', 'beta']).optional() }),
+      payloadSchema: z.object({
+        version: z.string(),
+        channel: z.enum(['stable', 'beta']),
+        visibleTo: z.string().optional(),
+      }),
+      authorize: (args, event) =>
+        args.channel !== 'beta' || event.context.oauth?.sub === 'beta-tester',
+      match: (args, occurrence) => !args.channel || occurrence.data.channel === args.channel,
+      payload: (occurrence, subscriber) => {
+        payloadCalls.push(`${subscriber.principal}:${occurrence.eventId}`)
+        if (occurrence.data.version === 'secret') return null
+        return { ...occurrence.data, visibleTo: subscriber.principal || 'anon' }
+      },
+    })
+    const customIntervalEvent = defineMcpEvent({
+      name: 'release.fast',
+      pollIntervalMs: 5_000,
+      payloadSchema: z.object({ ok: z.boolean() }),
+    })
+    const customCheckEvent = defineMcpEvent({
+      name: 'release.custom',
+      payloadSchema: z.object({ ok: z.boolean() }),
+      check: () => ({ events: [], cursor: 'custom-cursor' }),
+    })
+
+    const handler = createMcpHandler({
+      events: [releaseEvent, customIntervalEvent, customCheckEvent],
+      eventsOptions: {
+        poll: { intervalMs: 12_000, maxEntries: 50 },
+      },
+      observers: [
+        {
+          name: 'test-poll-observer',
+          operation(info) {
+            observedOps.push({ method: info.method, name: info.name })
+          },
+        },
+      ],
+    })
+
+    const listed = await listMcpEvents(handler)
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'release.published', delivery: ['poll'] }),
+        expect.objectContaining({ name: 'release.fast', delivery: ['poll'] }),
+        expect.objectContaining({ name: 'release.custom', delivery: ['poll'] }),
+      ]),
+    )
+
+    // Initial poll gets head cursor + poll.intervalMs default; explicit per-event pollIntervalMs wins.
+    const start = await pollMcpEvent(handler, { name: 'release.published' })
+    expect(start).toMatchObject({
+      resultType: 'complete',
+      events: [],
+      cursor: '0',
+      truncated: false,
+      hasMore: false,
+      nextPollMs: 12_000,
+    })
+    const fast = await pollMcpEvent(handler, { name: 'release.fast' })
+    expect(fast.nextPollMs).toBe(5_000)
+
+    // Custom check() is preserved and not shadowed by auto-poll.
+    const custom = await pollMcpEvent(handler, { name: 'release.custom' })
+    expect(custom.cursor).toBe('custom-cursor')
+
+    // authorize() is enforced on auto-poll.
+    const denied = await rpc(handler, 'events/poll', {
+      name: 'release.published',
+      arguments: { channel: 'beta' },
+    })
+    expect(denied.error?.code).toBe(-32012)
+
+    await releaseEvent.emit([
+      { eventId: 'rel-1', data: { version: '5.0.0', channel: 'stable' } },
+      { eventId: 'rel-2', data: { version: '5.1.0-beta', channel: 'beta' } },
+      { eventId: 'rel-3', data: { version: 'secret', channel: 'stable' } },
+    ])
+
+    const polled = await pollMcpEvent(handler, {
+      name: 'release.published',
+      arguments: { channel: 'stable' },
+      cursor: '0',
+    })
+    expect(polled.cursor).toBe('3')
+    expect(polled.events).toEqual([
+      expect.objectContaining({
+        eventId: 'rel-1',
+        name: 'release.published',
+        data: { version: '5.0.0', channel: 'stable', visibleTo: 'anon' },
+      }),
+    ])
+    expect(payloadCalls).toEqual([':rel-1', ':rel-3'])
+    expect(observedOps).toContainEqual({ method: 'events/poll', name: 'release.published' })
+  })
+
+  it('shares eventsOptions.storage across poll, webhook, and stream, and isolates poll-log failures', async () => {
+    const sharedMap = new Map<string, unknown>()
+    const sharedStorage: McpEventsStorage = {
+      getItem: (key) => sharedMap.get(key) ?? null,
+      setItem: (key, value) => {
+        sharedMap.set(key, value)
+      },
+      removeItem: (key) => {
+        sharedMap.delete(key)
+      },
+      getKeys: (base) => [...sharedMap.keys()].filter((key) => key.startsWith(base)),
+    }
+
+    let payloadRuns = 0
+    const eventType = defineMcpEvent({
+      name: 'blog.published',
+      inputSchema: z.object({ tag: z.string().optional() }),
+      payloadSchema: z.object({
+        slug: z.string(),
+        tag: z.string(),
+        projected: z.boolean().optional(),
+      }),
+      match: (args, occurrence) => !args.tag || occurrence.data.tag === args.tag,
+      payload: (occurrence) => {
+        payloadRuns++
+        return { ...occurrence.data, projected: true }
+      },
+    })
+
+    const receiver = createMockWebhookReceiver<{ slug: string; tag: string; projected?: boolean }>({
+      url: 'https://receiver.example/shared',
+    })
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        storage: sharedStorage,
+        poll: true,
+        stream: true,
+        webhook: {
+          principal: () => 'user-shared',
+          fetch: receiver.fetch,
+        },
+      },
+    })
+
+    const sub = await subscribeMcpEvent(handler, {
+      name: 'blog.published',
+      arguments: { tag: 'release' },
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+    expect(sub.cursor).toBe('0')
+
+    await eventType.emit([
+      { eventId: 'post-1', data: { slug: 'nuxt-5', tag: 'release' } },
+      { eventId: 'post-2', data: { slug: 'tips', tag: 'guide' } },
+    ])
+
+    // Both webhook subscription and auto-poll log landed in the single shared storage.
+    expect([...sharedMap.keys()].some((k) => k.startsWith('subscriptions:'))).toBe(true)
+    expect([...sharedMap.keys()].some((k) => k.startsWith('event-log:blog.published:'))).toBe(true)
+
+    // Webhook delivery received the cursor stamped by auto-poll.
+    expect(receiver.deliveries).toHaveLength(1)
+    expect(receiver.deliveries[0]).toMatchObject({
+      eventId: 'post-1',
+      cursor: '1',
+      data: { slug: 'nuxt-5', tag: 'release', projected: true },
+    })
+
+    // A new webhook subscriber replaying from cursor '0' runs `payload` exactly once per replayed item.
+    payloadRuns = 0
+    const replayReceiver = createMockWebhookReceiver<{
+      slug: string
+      tag: string
+      projected?: boolean
+    }>({
+      url: 'https://receiver.example/shared-replay',
+    })
+    const replayHandler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        storage: sharedStorage,
+        poll: true,
+        webhook: {
+          principal: () => 'user-shared-replay',
+          fetch: replayReceiver.fetch,
+        },
+      },
+    })
+    await subscribeMcpEvent(replayHandler, {
+      name: 'blog.published',
+      arguments: { tag: 'release' },
+      cursor: '0',
+      delivery: { mode: 'webhook', url: replayReceiver.url, secret: replayReceiver.secret },
+    })
+    expect(replayReceiver.deliveries).toHaveLength(1)
+    expect(payloadRuns).toBe(1)
+
+    // Poll-log write failures never break webhook delivery.
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const isolatedEvent = defineMcpEvent({
+      name: 'blog.isolated',
+      payloadSchema: z.object({ slug: z.string() }),
+    })
+    const brokenLogStorage: McpEventsStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('Redis write failed')
+      },
+      removeItem: () => {},
+      getKeys: () => [],
+    }
+    const isoReceiver = createMockWebhookReceiver<{ slug: string }>({
+      url: 'https://receiver.example/isolated',
+    })
+    const isoHandler = createMcpHandler({
+      events: [isolatedEvent],
+      eventsOptions: {
+        poll: { storage: brokenLogStorage },
+        webhook: {
+          principal: () => 'user-iso',
+          fetch: isoReceiver.fetch,
+        },
+      },
+    })
+    await subscribeMcpEvent(isoHandler, {
+      name: 'blog.isolated',
+      delivery: { mode: 'webhook', url: isoReceiver.url, secret: isoReceiver.secret },
+    })
+    await isolatedEvent.emit({ eventId: 'iso-1', data: { slug: 'still-delivered' } })
+    expect(isoReceiver.deliveries).toHaveLength(1)
+    expect(isoReceiver.deliveries[0]?.data).toEqual({ slug: 'still-delivered' })
+    expect(errorSpy).toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+
+  it('uses atomic Lua EVAL + MGET/HMGET/UNLINK in createMcpEventLog({ storage: "upstash" })', async () => {
+    const strings = new Map<string, string>()
+    const hashes = new Map<string, Map<string, string>>()
+    const commands: string[] = []
+    const evalKeys: string[][] = []
+
+    const getHash = (key: string) => {
+      let map = hashes.get(key)
+      if (!map) {
+        map = new Map()
+        hashes.set(key, map)
+      }
+      return map
+    }
+
+    const upstashAtomicFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (!url.startsWith('https://upstash-log.example')) {
+        throw new Error(`Unexpected fetch URL: ${url}`)
+      }
+      const [cmd, ...args] = JSON.parse(String(init?.body)) as [string, ...(string | number)[]]
+      commands.push(cmd)
+
+      if (cmd === 'EVAL') {
+        const numKeys = Number(args[1])
+        const keys = args.slice(2, 2 + numKeys).map(String)
+        const argv = args.slice(2 + numKeys).map(String)
+        evalKeys.push(keys)
+        const [seqKey, trimmedKey, dataKey, idsKey, seqIdsKey] = keys as [
+          string,
+          string,
+          string,
+          string,
+          string,
+        ]
+        const [eventId, rawJson, maxEntriesRaw] = argv as [string, string, string]
+        const ids = getHash(idsKey)
+        const data = getHash(dataKey)
+        const seqIds = getHash(seqIdsKey)
+
+        const existingSeq = ids.get(eventId)
+        if (existingSeq && data.has(existingSeq)) {
+          return Response.json({ result: [existingSeq, data.get(existingSeq)] })
+        }
+
+        const seq = Number.parseInt(strings.get(seqKey) ?? '0', 10) + 1
+        const seqStr = String(seq)
+        strings.set(seqKey, seqStr)
+        data.set(seqStr, rawJson)
+        ids.set(eventId, seqStr)
+        seqIds.set(seqStr, eventId)
+
+        const maxEntries = Number.parseInt(maxEntriesRaw, 10)
+        if (maxEntries > 0) {
+          const trimTo = seq - maxEntries
+          const trimmed = Number.parseInt(strings.get(trimmedKey) ?? '0', 10)
+          if (trimTo > trimmed) {
+            for (let s = trimmed + 1; s <= trimTo; s++) {
+              const oldSeq = String(s)
+              const oldId = seqIds.get(oldSeq)
+              if (oldId) {
+                ids.delete(oldId)
+                seqIds.delete(oldSeq)
+              }
+              data.delete(oldSeq)
+            }
+            strings.set(trimmedKey, String(trimTo))
+          }
+        }
+        return Response.json({ result: [seqStr, rawJson] })
+      }
+
+      if (cmd === 'MGET') {
+        return Response.json({ result: args.map((k) => strings.get(String(k)) ?? null) })
+      }
+
+      if (cmd === 'HMGET') {
+        const hash = hashes.get(String(args[0]))
+        return Response.json({
+          result: args.slice(1).map((f) => hash?.get(String(f)) ?? null),
+        })
+      }
+
+      if (cmd === 'UNLINK') {
+        for (const k of args.map(String)) {
+          strings.delete(k)
+          hashes.delete(k)
+        }
+        return Response.json({ result: args.length })
+      }
+
+      return Response.json({ error: `Unexpected command ${cmd}` }, { status: 400 })
+    }
+
+    vi.stubGlobal('fetch', upstashAtomicFetch)
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://upstash-log.example')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'atomic-token')
+    vi.stubEnv('NODE_ENV', 'production')
+
+    const log = createMcpEventLog<{ tags: string[]; title: string }>({
+      storage: 'upstash',
+      prefix: 'nuxt:blog',
+      maxEntries: 2,
+    })
+
+    // Concurrent appends allocate distinct monotonic cursors via single EVAL per append.
+    const [r1, r2, r3] = await Promise.all([
+      log.append({ eventId: 'e1', data: { tags: [], title: 'First — 🚀' } }),
+      log.append({ eventId: 'e2', data: { tags: ['nuxt'], title: 'Second' } }),
+      log.append({ eventId: 'e3', data: { tags: ['release'], title: 'Third' } }),
+    ])
+    expect([r1.cursor, r2.cursor, r3.cursor]).toEqual(['1', '2', '3'])
+    // Empty arrays and Unicode survive verbatim (never mangled by Lua cjson).
+    expect(r1.data).toEqual({ tags: [], title: 'First — 🚀' })
+    // All 5 keys share one Redis Cluster hash tag.
+    expect(evalKeys[0]).toEqual([
+      '{mcp-events:nuxt:blog}:seq',
+      '{mcp-events:nuxt:blog}:trimmed',
+      '{mcp-events:nuxt:blog}:data',
+      '{mcp-events:nuxt:blog}:ids',
+      '{mcp-events:nuxt:blog}:seq-ids',
+    ])
+
+    // Duplicate eventId returns the previously recorded occurrence without incrementing seq.
+    const dup = await log.append({ eventId: 'e2', data: { tags: ['changed'], title: 'Dup' } })
+    expect(dup.cursor).toBe('2')
+    expect(dup.data).toEqual({ tags: ['nuxt'], title: 'Second' })
+
+    // Cursor null issues only MGET (zero HMGET calls).
+    commands.length = 0
+    const head = await log.poll({ cursor: null })
+    expect(head).toEqual({ events: [], cursor: '3' })
+    expect(commands).toEqual(['MGET'])
+
+    // Idle poll at head issues only MGET (zero HMGET calls).
+    commands.length = 0
+    const idle = await log.poll({ cursor: '3' })
+    expect(idle).toEqual({ events: [], cursor: '3' })
+    expect(commands).toEqual(['MGET'])
+
+    // Stale cursor (trimmed past maxEntries: 2) returns truncated: true and fetches only live entries.
+    commands.length = 0
+    const trimmed = await log.poll({ cursor: '0' })
+    expect(trimmed.truncated).toBe(true)
+    expect(trimmed.cursor).toBe('3')
+    expect(trimmed.events.map((e) => e.eventId)).toEqual(['e2', 'e3'])
+    expect(commands).toEqual(['MGET', 'HMGET'])
+
+    // clear() unlinks all 5 keys in one command.
+    commands.length = 0
+    await log.clear()
+    expect(commands).toEqual(['UNLINK'])
+    expect(await log.poll({ cursor: null })).toEqual({ events: [], cursor: '0' })
+
+    // Production without credentials fails lazily on first log call.
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    vi.stubEnv('KV_REST_API_URL', '')
+    vi.stubEnv('KV_REST_API_TOKEN', '')
+    const missingProdLog = createMcpEventLog({ storage: 'upstash', prefix: 'missing' })
+    await expect(missingProdLog.poll({ cursor: null })).rejects.toThrow(
+      /WEBHOOK_STORAGE_UNSUPPORTED|UPSTASH_REDIS_REST_URL/,
+    )
+  })
+
+  it('falls back to in-memory storage under NODE_ENV=test even when Upstash or Redis env vars exist', async () => {
+    const fetchSpy = vi.fn<typeof globalThis.fetch>(async () => {
+      throw new Error('Test runtime must not contact external Redis/Upstash')
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('VERCEL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://should-never-be-called.upstash.io')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'secret-token')
+    vi.stubEnv('REDIS_URL', 'redis://should-never-be-called:6379')
+
+    const log = createMcpEventLog<{ v: number }>({ storage: 'upstash', prefix: 'test-safe' })
+    await log.append({ eventId: 't1', data: { v: 1 } })
+    const logPolled = await log.poll({ cursor: '0' })
+    expect(logPolled.events).toHaveLength(1)
+
+    const eventType = defineMcpEvent({
+      name: 'test.safe',
+      payloadSchema: z.object({ ok: z.boolean() }),
+    })
+    const receiver = createMockWebhookReceiver<{ ok: boolean }>({
+      url: 'https://receiver.example/test-safe',
+    })
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        storage: 'upstash',
+        poll: true,
+        webhook: { principal: () => 'u1', fetch: receiver.fetch },
+      },
+    })
+    await subscribeMcpEvent(handler, {
+      name: 'test.safe',
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+    await eventType.emit({ eventId: 'ts-1', data: { ok: true } })
+    const polled = await pollMcpEvent(handler, { name: 'test.safe', cursor: '0' })
+    expect(polled.events).toHaveLength(1)
+    expect(receiver.deliveries).toHaveLength(1)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
   it('pins the resolved IP while preserving the Host header for verification and delivery', async () => {
     const secret = `whsec_${randomBytes(32).toString('base64')}`
     const seenHosts: string[] = []

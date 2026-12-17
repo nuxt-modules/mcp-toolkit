@@ -21,6 +21,11 @@ type Awaitable<T> = T | Promise<T>
 
 const DEFAULT_POLL_INTERVAL_MS = 30_000
 
+/** @internal Marks whether `pollIntervalMs` was explicitly set on `defineMcpEvent()`. */
+export const explicitPollInterval: unique symbol = Symbol(
+  'nitro-mcp-toolkit.explicit-poll-interval',
+)
+
 /** @experimental MCP Events (SEP-3415) is a Beta extension. */
 export interface McpEventDefinition<Input extends Schema | undefined, Payload extends Schema> {
   /** Event type name, such as `ticket.updated`. Always explicit. */
@@ -179,15 +184,16 @@ export function defineMcpEvent<
         return mcpEvent
       }
 
-      into.events.push({
+      const catalogEvent = {
         name: identity.name,
         title: identity.title,
         description,
         inputSchema: resolveSchema(definition.inputSchema),
         payloadSchema: resolveSchema(payloadSchema)!,
         pollIntervalMs,
+        ...(definition.pollIntervalMs !== undefined ? { [explicitPollInterval]: true } : {}),
         _meta: resolveMeta(identity.group, tags, scopes, _meta),
-        async authorize(args: Args, event) {
+        async authorize(args: Args, event: H3Event) {
           await allow(args, event)
         },
         ...(check
@@ -199,9 +205,12 @@ export function defineMcpEvent<
           : {}),
         ...(match ? { match } : {}),
         ...(payload ? { payload } : {}),
-        onEmit: (listener) => void listeners.add(listener),
-        onTerminate: (revoker) => void revokers.add(revoker),
-      })
+        onEmit: (listener: (occurrences: McpEventOccurrence[]) => Promise<void>) =>
+          void listeners.add(listener),
+        onTerminate: (revoker: (revoked: McpEventRevocation) => Promise<void>) =>
+          void revokers.add(revoker),
+      }
+      into.events.push(catalogEvent)
     },
   }
 }

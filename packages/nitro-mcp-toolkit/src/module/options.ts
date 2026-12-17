@@ -3,7 +3,7 @@ import type { Icon } from '../runtime/spec.ts'
 import type { DefinitionDir } from './discover.ts'
 import type { McpEra, McpLimitsOptions } from '../runtime/handler.ts'
 import type { McpOAuthSetup } from '../runtime/oauth.ts'
-import type { McpEventsOptions, McpStreamOptions } from '../runtime/events.ts'
+import type { McpEventsOptions, McpPollOptions, McpStreamOptions } from '../runtime/events.ts'
 import type { McpWebhookOptions, McpWebhookStoragePreset } from '../runtime/webhook.ts'
 
 /**
@@ -140,6 +140,25 @@ export interface McpServerOptions {
 
 /** The JSON-serializable subset of `eventsOptions`. @experimental */
 export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'> {
+  /**
+   * Shared built-in runtime storage preset (`'redis'` reads `REDIS_URL`/`KV_URL`; `'upstash'` reads
+   * `UPSTASH_REDIS_REST_URL`+`UPSTASH_REDIS_REST_TOKEN` or `KV_REST_API_URL`+`KV_REST_API_TOKEN`)
+   * for both webhook subscriptions/retries and auto-poll event logs.
+   * Pass a custom `McpEventsStorage` (such as `useStorage('mcp-events')`) in `server/mcp/index.ts` instead.
+   */
+  storage?: McpWebhookStoragePreset
+  /**
+   * Automatically serve `events/poll` (and replay on `events/subscribe` and `events/stream`)
+   * for event types without a custom `check` function by logging every `emit()`.
+   */
+  poll?:
+    | boolean
+    | (Pick<McpPollOptions, 'maxEntries' | 'intervalMs'> & {
+        /**
+         * Built-in runtime storage preset overriding `eventsOptions.storage` for auto-poll logs.
+         */
+        storage?: McpWebhookStoragePreset
+      })
   stream?:
     | boolean
     | Pick<
@@ -156,6 +175,7 @@ export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'
         /**
          * Built-in runtime storage preset (`'redis'` reads `REDIS_URL`/`KV_URL`; `'upstash'` reads
          * `UPSTASH_REDIS_REST_URL`+`UPSTASH_REDIS_REST_TOKEN` or `KV_REST_API_URL`+`KV_REST_API_TOKEN`).
+         * Inherits `eventsOptions.storage` when omitted.
          * Pass a custom `McpEventsStorage` (such as `useStorage('mcp-events')`) in `server/mcp/index.ts` instead.
          */
         storage?: McpWebhookStoragePreset
