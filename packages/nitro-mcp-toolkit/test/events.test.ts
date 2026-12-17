@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHmac, randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
 import { H3Event } from 'h3'
 import { z } from 'zod'
 import {
@@ -21,7 +22,12 @@ import type {
   McpWebhookOptions,
   McpWebhookSubscription,
 } from '../src/runtime/index.ts'
-import { refuseCallbackUrl } from '../src/runtime/webhook.ts'
+import {
+  attemptDelivery,
+  createPinnedWebhookFetch,
+  refuseCallbackUrl,
+  verifyCallback,
+} from '../src/runtime/webhook.ts'
 import {
   createMcpTestClient,
   createMockWebhookReceiver,
@@ -2189,5 +2195,110 @@ describe('webhook resilience and DX', () => {
       delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
     })
     expect(sub.id).toMatch(/^sub_/)
+  })
+
+  it('rejects hostnames that resolve to private or non-public addresses during verification and delivery', async () => {
+    const secret = `whsec_${randomBytes(32).toString('base64')}`
+    const badResolutions: Array<Array<{ address: string; family: number }>> = [
+      [{ address: '127.0.0.1', family: 4 }],
+      [{ address: '10.0.0.1', family: 4 }],
+      [{ address: '169.254.169.254', family: 4 }],
+      [{ address: '192.168.1.5', family: 4 }],
+      [{ address: '::1', family: 6 }],
+      [{ address: 'fc00::1', family: 6 }],
+      [{ address: 'fe80::1%eth0', family: 6 }],
+      [{ address: 'ff02::1', family: 6 }],
+      [{ address: '::ffff:127.0.0.1', family: 6 }],
+      [{ address: '::ffff:10.0.0.1', family: 6 }],
+      [{ address: '64:ff9b::10.0.0.1', family: 6 }],
+      // Mixed public + private DNS answer must also fail closed.
+      [
+        { address: '93.184.216.34', family: 4 },
+        { address: '10.0.0.5', family: 4 },
+      ],
+    ]
+
+    for (const addresses of badResolutions) {
+      const send = createPinnedWebhookFetch(false, async () => addresses)
+      const subscription = {
+        id: 'sub_ssrf',
+        url: 'https://internal.callback.example/hook',
+        secret,
+      }
+      expect(await verifyCallback(send, subscription, false)).toBe('forbidden_destination')
+      const delivery = await attemptDelivery(
+        send,
+        subscription,
+        JSON.stringify({ type: 'event', eventId: 'evt-1', data: { ok: true } }),
+        'msg_1',
+        false,
+      )
+      expect(delivery).toEqual({ reason: 'forbidden_destination', final: true })
+    }
+
+    // Even with allowInsecureCallbacks, non-loopback private resolutions stay forbidden.
+    const privateSend = createPinnedWebhookFetch(true, async () => [
+      { address: '169.254.169.254', family: 4 },
+    ])
+    expect(
+      await verifyCallback(
+        privateSend,
+        { id: 'sub_meta', url: 'http://metadata.example/hook', secret },
+        true,
+      ),
+    ).toBe('forbidden_destination')
+  })
+
+  it('pins the resolved IP while preserving the Host header for verification and delivery', async () => {
+    const secret = `whsec_${randomBytes(32).toString('base64')}`
+    const seenHosts: string[] = []
+    const receivedBodies: string[] = []
+    const server = createServer((req, res) => {
+      seenHosts.push(req.headers.host ?? '')
+      let raw = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => {
+        raw += chunk
+      })
+      req.on('end', () => {
+        receivedBodies.push(raw)
+        const parsed = JSON.parse(raw) as { type?: string; challenge?: string }
+        if (parsed.type === 'verification') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ challenge: parsed.challenge }))
+          return
+        }
+        res.writeHead(204)
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+
+    try {
+      const lookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }])
+      const send = createPinnedWebhookFetch(true, lookup)
+      const subscription = {
+        id: 'sub_pinned',
+        url: `http://pinned-hook.example:${port}/webhook`,
+        secret,
+      }
+
+      expect(await verifyCallback(send, subscription, true)).toBeUndefined()
+      const delivery = await attemptDelivery(
+        send,
+        subscription,
+        JSON.stringify({ type: 'event', eventId: 'evt-pinned', data: { ok: true } }),
+        'msg_pinned',
+        true,
+      )
+      expect(delivery).toEqual({ status: 204, final: true })
+      expect(lookup).toHaveBeenCalledTimes(2)
+      expect(seenHosts).toEqual([`pinned-hook.example:${port}`, `pinned-hook.example:${port}`])
+      expect(receivedBodies).toHaveLength(2)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 })
