@@ -1,5 +1,34 @@
 # @nuxtjs/mcp-toolkit
 
+## 1.0.0-beta.13
+
+### Minor Changes
+
+- [#646](https://github.com/nuxt-modules/mcp-toolkit/pull/646) [`9fb6376`](https://github.com/nuxt-modules/mcp-toolkit/commit/9fb637648331dab160f1db79799dc772821a256e) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Auto-enable MCP Events webhook delivery for emit-only events and add built-in runtime `storage` presets:
+
+  - Auto-enable webhook delivery when an endpoint registers emit-only events (definitions without `check()`) and neither `eventsOptions.stream` nor explicit `eventsOptions.webhook: false` is set.
+  - Support `eventsOptions.webhook.storage: 'redis' | 'upstash'` (`McpWebhookStoragePreset`) in both `nuxt.config.ts` and `server/mcp/index.ts`. Presets read credentials lazily at runtime (`REDIS_URL`/`KV_URL` via `ioredis` for `'redis'`, or `UPSTASH_REDIS_REST_URL`+`UPSTASH_REDIS_REST_TOKEN` / `KV_REST_API_*` via Web `fetch` for `'upstash'`), namespace keys under `mcp-events:`, fall back to in-memory storage in local development, and fail fast with `mcp.WEBHOOK_STORAGE_UNSUPPORTED` in production if credentials are missing.
+
+- [#643](https://github.com/nuxt-modules/mcp-toolkit/pull/643) [`8b64ce6`](https://github.com/nuxt-modules/mcp-toolkit/commit/8b64ce6d54098878134506ea8a5b0ce3e9e54c3e) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Improve MCP Events webhook DX, observability, and serverless/edge resilience:
+
+  - Export edge-safe `mcpEventsRetryHandler(handler, options?)` for Vercel Cron Jobs and external HTTP schedulers, and return `{ retried, delivered, failed, expired }` from `handler.retryEvents()`.
+  - Reject cache/non-listable storage drivers (`vercel-runtime-cache`, `lru-cache`, or custom stores whose `getKeys()` omits written keys) with `mcp.WEBHOOK_STORAGE_UNSUPPORTED` instead of silently dropping webhooks and retries.
+  - Emit structured `evlog` wide events for webhook deliveries (`delivered`, `retrying`, `failed`, `skipped`) via `evlog().delivery()`.
+  - Persist a write-ahead `pending:*` record before outbound delivery so mid-flight serverless kills still retry, cap fanout concurrency to 6 with per-subscriber isolation, use direct subscription key lookups on subscribe/unsubscribe/retry, include the signing secret in the callback verification cache key so secret rotation re-verifies ownership, and warn in production when falling back to in-memory storage.
+
+### Patch Changes
+
+- [#648](https://github.com/nuxt-modules/mcp-toolkit/pull/648) [`1c33e6f`](https://github.com/nuxt-modules/mcp-toolkit/commit/1c33e6f238a70899a59d5538c5eb77bf4dcc7214) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Validate callback HTTP response status codes (`200`–`599`) and guard response-listener callbacks in the default Node webhook transport so out-of-range callback statuses reject the sender promise cleanly instead of throwing an uncaught `RangeError` during `Response` construction.
+
+- [#647](https://github.com/nuxt-modules/mcp-toolkit/pull/647) [`dbe51c0`](https://github.com/nuxt-modules/mcp-toolkit/commit/dbe51c029fe3fc23e71e369299312da763f8824a) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Harden default MCP Events webhook delivery against DNS-based SSRF and DNS rebinding:
+
+  - Resolve callback hostnames before connecting in the default webhook sender (`createPinnedWebhookFetch`), rejecting any non-public IPv4 or IPv6 address (including private ranges, link-local/metadata, loopback, ULA, multicast, NAT64, and dotted or hex IPv4-mapped IPv6 addresses) with `forbidden_destination` across verification, deliveries, and retries.
+  - Pin the validated IP on the outbound socket while preserving the original `Host` header, TLS SNI `servername`, and certificate hostname verification, using lazy dynamic imports so the runtime bundle stays edge-safe with no static Node dependencies.
+
+- [#644](https://github.com/nuxt-modules/mcp-toolkit/pull/644) [`548167d`](https://github.com/nuxt-modules/mcp-toolkit/commit/548167d9e591c212342f3daa97659d5b4ebbde8e) Thanks [@onmax](https://github.com/onmax)! - Name the definition whose schema cannot be converted to JSON Schema. One such `inputSchema`, for example a Valibot schema with a `toLowerCase` action, made `tools/list` answer `Internal error` for every tool, with nothing logged. `createMcpHandler` now refuses it with `mcp.INVALID_DEFINITIONS`, naming the definition, its file, the field and the library's reason.
+- Updated dependencies [[`9fb6376`](https://github.com/nuxt-modules/mcp-toolkit/commit/9fb637648331dab160f1db79799dc772821a256e), [`1c33e6f`](https://github.com/nuxt-modules/mcp-toolkit/commit/1c33e6f238a70899a59d5538c5eb77bf4dcc7214), [`dbe51c0`](https://github.com/nuxt-modules/mcp-toolkit/commit/dbe51c029fe3fc23e71e369299312da763f8824a), [`548167d`](https://github.com/nuxt-modules/mcp-toolkit/commit/548167d9e591c212342f3daa97659d5b4ebbde8e), [`8b64ce6`](https://github.com/nuxt-modules/mcp-toolkit/commit/8b64ce6d54098878134506ea8a5b0ce3e9e54c3e)]:
+  - nitro-mcp-toolkit@1.0.0-beta.13
+
 ## 1.0.0-beta.12
 
 ### Minor Changes
