@@ -104,8 +104,8 @@ export interface McpConsentRequest {
   resource: string
   /** The scopes the client receives on approval. */
   scopes: string[]
-  /** Who is signed in. Absent when the user signs in after approving. */
-  account?: { sub: string; name: string }
+  /** Who is signed in. */
+  account: { sub: string; name: string }
   /**
    * Post these as an `application/x-www-form-urlencoded` form from the page
    * itself, with `action=approve` or `action=deny`, so the browser follows the
@@ -122,7 +122,7 @@ export type McpOAuthServer = Pick<
   readonly [oauthServer]: McpOAuthServerFactory
 }
 
-type Purpose = 'client' | 'consent' | 'consented' | 'approved' | 'code' | 'access' | 'refresh'
+type Purpose = 'client' | 'consent' | 'consented' | 'code' | 'access' | 'refresh'
 
 interface Client {
   clientId: string
@@ -161,20 +161,14 @@ interface ConsentPayload extends JWTPayload {
   request: AuthorizationRequest
   details: Omit<McpConsentRequest, 'form'>
   csrf: string
-  /** The authorization request's query, to resume it after sign-in. */
+  /** The authorization request's query, to resume it if the session expires before approval. */
   query: string
   /** Who was signed in when the page was shown. */
-  account?: string
+  account: string
 }
 interface ConsentedPayload extends JWTPayload {
   /** The scopes each `{sub} {client_id}` pair was granted with the user's consent. */
   clients: { pair: string; scope: string[] }[]
-}
-interface ApprovedPayload extends JWTPayload {
-  client_id: string
-  redirect_uri: string
-  code_challenge: string
-  scope: string[]
 }
 interface CodePayload extends JWTPayload {
   grant: Grant
@@ -213,7 +207,6 @@ const DANGEROUS_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:', 'file:',
 const VERIFIER = /^[\w.~-]{43,128}$/
 const CONSENT_COOKIE = '__Host-mcp-oauth-consent'
 const CSRF_COOKIE = '__Host-mcp-oauth-csrf'
-const APPROVED_COOKIE = '__Host-mcp-oauth-approved'
 const NOT_ALLOWED = 'This account may not use this MCP server.'
 
 const encoder = new TextEncoder()
@@ -484,7 +477,7 @@ async function formBody(request: Request): Promise<URLSearchParams | undefined> 
 /**
  * Sign MCP clients in with the app's own accounts. The endpoint becomes an
  * OAuth 2.1 authorization server: a client opens `/oauth/authorize`, the user
- * approves it on a consent page and signs in on `login` if needed, and the
+ * signs in on `login` if needed and approves it on a consent page, and the
  * client receives tokens bound to this endpoint. Nothing is stored: what it
  * issues is sealed under `secret`.
  */
@@ -724,14 +717,13 @@ function endpointServer(
         await seal('consented', { clients: approved }, CONSENT_TTL),
         CONSENT_TTL,
       ),
-      setCookie(APPROVED_COOKIE, '', 0),
     ])
   }
 
   function consentDetails(
     client: Client,
     request: AuthorizationRequest,
-    account: McpAccount | undefined,
+    account: McpAccount,
   ): Omit<McpConsentRequest, 'form'> {
     return {
       clientName: client.clientName,
@@ -743,7 +735,7 @@ function endpointServer(
       }),
       resource,
       scopes: request.scope,
-      ...(account ? { account: { sub: account.sub, name: displayName(account) } } : {}),
+      account: { sub: account.sub, name: displayName(account) },
     }
   }
 
@@ -760,16 +752,15 @@ function endpointServer(
       details.scopes.length
         ? `<dt>Access</dt><dd>${escapeHtml(details.scopes.join(', '))}</dd>`
         : '',
-      details.account ? `<dt>Signed in as</dt><dd>${escapeHtml(details.account.name)}</dd>` : '',
+      `<dt>Signed in as</dt><dd>${escapeHtml(details.account.name)}</dd>`,
     ].join('')
     const warning = details.localOnly
       ? '<p class="warn">This client only receives sign-ins on this computer. Any program running locally can claim its name, so approve only if you started this sign-in yourself.</p>'
       : ''
-    const next = details.account ? '' : ' You will sign in next.'
     const form = consentForm(sealed, csrf)
     return page(
       `Connect ${details.clientName}`,
-      `<h1>Connect ${name}?</h1><p>${name} wants to use this MCP server as you.${next}</p><dl>${rows}</dl>${warning}<form method="post" action="${escapeHtml(form.action)}"><input type="hidden" name="request" value="${escapeHtml(form.request)}"><input type="hidden" name="csrf" value="${escapeHtml(form.csrf)}"><button name="action" value="approve">Approve</button><button name="action" value="deny">Cancel</button></form>`,
+      `<h1>Connect ${name}?</h1><p>${name} wants to use this MCP server as you.</p><dl>${rows}</dl>${warning}<form method="post" action="${escapeHtml(form.action)}"><input type="hidden" name="request" value="${escapeHtml(form.request)}"><input type="hidden" name="csrf" value="${escapeHtml(form.csrf)}"><button name="action" value="approve">Approve</button><button name="action" value="deny">Cancel</button></form>`,
       200,
       { 'set-cookie': setCookie(CSRF_COOKIE, csrf, FLOW_TTL) },
     )
@@ -825,9 +816,9 @@ function endpointServer(
     if (resourceParam !== null && normalizeResourceParam(resourceParam) !== resource)
       return refuse('invalid_target', `This server only issues tokens for ${resource}.`)
     const account = await currentAccount(event)
-    const scope = account
-      ? await allowedScopes(account, grantedScopes(params.get('scope')), event)
-      : grantedScopes(params.get('scope'))
+    if (!account) return signIn(`${base}/oauth/authorize${url.search}`)
+
+    const scope = await allowedScopes(account, grantedScopes(params.get('scope')), event)
     if (!scope) return refuse('access_denied', NOT_ALLOWED)
 
     const authorization: AuthorizationRequest = {
@@ -839,24 +830,11 @@ function endpointServer(
       ...(state === undefined ? {} : { state }),
     }
 
-    if (account) {
-      const approval = await open<ApprovedPayload>(
-        'approved',
-        cookies(event.req).get(APPROVED_COOKIE),
-      )
-      // Consent covers the scopes it was given for; asking for more shows the page again.
-      const covers = (approvedScopes: string[]) =>
-        scope.every((name) => approvedScopes.includes(name))
-      const approvedNow =
-        approval?.client_id === client.clientId &&
-        approval.redirect_uri === redirectUri &&
-        approval.code_challenge === challenge &&
-        covers(approval.scope)
-      const pair = `${account.sub} ${client.clientId}`
-      const remembered = (await consented(event.req)).find((entry) => entry.pair === pair)
-      if (approvedNow || (remembered && covers(remembered.scope))) {
-        return complete(account, authorization, event)
-      }
+    // Consent covers the scopes it was given for; asking for more shows the page again.
+    const pair = `${account.sub} ${client.clientId}`
+    const remembered = (await consented(event.req)).find((entry) => entry.pair === pair)
+    if (remembered && scope.every((name) => remembered.scope.includes(name))) {
+      return complete(account, authorization, event)
     }
 
     const csrf = randomToken()
@@ -868,7 +846,7 @@ function endpointServer(
         details,
         csrf,
         query: url.search,
-        ...(account ? { account: account.sub } : {}),
+        account: account.sub,
       },
       FLOW_TTL,
     )
@@ -906,31 +884,18 @@ function endpointServer(
     }
 
     const account = await currentAccount(event)
-    if (account) {
-      if (consent.account !== undefined && consent.account !== account.sub) {
-        return errorPage(
-          'You signed in as someone else while this page was open. Start again from your MCP client.',
-          403,
-        )
-      }
-      return complete(account, consent.request, event, [clearCsrf])
+    if (!account) {
+      const response = signIn(`${base}/oauth/authorize${consent.query}`)
+      response.headers.append('set-cookie', clearCsrf)
+      return response
     }
-
-    // Approved before signing in: the approval waits in this browser for this exact request.
-    const approval = await seal(
-      'approved',
-      {
-        client_id: consent.request.client_id,
-        redirect_uri: consent.request.redirect_uri,
-        code_challenge: consent.request.code_challenge,
-        scope: consent.request.scope,
-      },
-      FLOW_TTL,
-    )
-    const response = signIn(`${base}/oauth/authorize${consent.query}`)
-    response.headers.append('set-cookie', clearCsrf)
-    response.headers.append('set-cookie', setCookie(APPROVED_COOKIE, approval, FLOW_TTL))
-    return response
+    if (consent.account !== account.sub) {
+      return errorPage(
+        'You signed in as someone else while this page was open. Start again from your MCP client.',
+        403,
+      )
+    }
+    return complete(account, consent.request, event, [clearCsrf])
   }
 
   // An app token (client_credentials) comes without a refresh token (RFC 6749 §4.4.3).

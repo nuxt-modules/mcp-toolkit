@@ -260,35 +260,89 @@ describe('accounts()', () => {
     ).toContain('-32003')
   })
 
-  it('sends a signed-out user to the login page, then resumes the approved request', async () => {
+  it('sends a signed-out user to login before showing the consent page', async () => {
     const server = app()
     const browser = new Browser()
-    const { url, page } = await start(server, browser)
-    expect(await page.clone().text()).toContain('You will sign in next.')
-
-    const toLogin = await approve(server, browser, page)
+    const { url, page: toLogin } = await start(server, browser)
     expect(toLogin.status).toBe(303)
+    expect(browser.jar.has('__Host-mcp-oauth-csrf')).toBe(false)
     const login = new URL(toLogin.headers.get('location')!, 'https://example.com')
     expect(login.pathname).toBe('/login')
     const returnTo = login.searchParams.get('redirect')!
     expect(returnTo).toBe(`/mcp/oauth/authorize${new URL(url).search}`)
 
     browser.jar.set('app-session', 'alice')
-    const resumed = await browser.send(
+    const consentPage = await browser.send(
       server,
       new Request(new URL(returnTo, 'https://example.com')),
     )
+    expect(consentPage.status).toBe(200)
+    const html = await consentPage.clone().text()
+    expect(html).toContain('User alice')
+    expect(html).not.toContain('You will sign in next.')
+
+    const back = await approve(server, browser, consentPage)
+    expect(new URL(back.headers.get('location')!).searchParams.get('code')).toBeTruthy()
+  })
+
+  it('refuses a disallowed account after sign-in before showing the consent page', async () => {
+    const server = app(({ sub }) => sub === 'alice')
+    const browser = new Browser()
+    const { page: toLogin } = await start(server, browser)
+    expect(toLogin.status).toBe(303)
+    const login = new URL(toLogin.headers.get('location')!, 'https://example.com')
+
+    browser.jar.set('app-session', 'mallory')
+    const refused = await browser.send(
+      server,
+      new Request(new URL(login.searchParams.get('redirect')!, 'https://example.com')),
+    )
+    expect(refused.status).toBe(302)
+    const location = new URL(refused.headers.get('location')!)
+    expect(location.searchParams.get('error')).toBe('access_denied')
+    expect(location.searchParams.get('code')).toBeNull()
+  })
+
+  it('reuses remembered consent after a signed-out user signs back in', async () => {
+    const server = app()
+    const browser = new Browser()
+    browser.jar.set('app-session', 'alice')
+    const { url, page } = await start(server, browser)
+    await approve(server, browser, page)
+
+    browser.jar.delete('app-session')
+    const toLogin = await browser.send(server, new Request(url))
+    expect(toLogin.status).toBe(303)
+    const login = new URL(toLogin.headers.get('location')!, 'https://example.com')
+
+    browser.jar.set('app-session', 'alice')
+    const resumed = await browser.send(
+      server,
+      new Request(new URL(login.searchParams.get('redirect')!, 'https://example.com')),
+    )
+    expect(resumed.status).toBe(302)
     expect(new URL(resumed.headers.get('location')!).searchParams.get('code')).toBeTruthy()
   })
 
-  it('applies an approval made before sign-in only to the request it approved', async () => {
+  it('sends the user back to login without approving when their session expires before consent is posted', async () => {
     const server = app()
     const browser = new Browser()
-    const { clientId, page } = await start(server, browser)
-    await approve(server, browser, page)
     browser.jar.set('app-session', 'alice')
-    const other = authorizeUrl(clientId, await challengeOf('o'.repeat(43)))
-    expect((await browser.send(server, new Request(other))).status).toBe(200)
+    const { page } = await start(server, browser)
+    browser.jar.delete('app-session')
+
+    const toLogin = await approve(server, browser, page)
+    expect(toLogin.status).toBe(303)
+    const login = new URL(toLogin.headers.get('location')!, 'https://example.com')
+    expect(login.pathname).toBe('/login')
+
+    browser.jar.set('app-session', 'alice')
+    const resumed = await browser.send(
+      server,
+      new Request(new URL(login.searchParams.get('redirect')!, 'https://example.com')),
+    )
+    expect(resumed.status).toBe(200)
+    expect(await resumed.text()).toContain('Connect Cursor?')
   })
 
   it('remembers consent per account, not per browser', async () => {
@@ -303,7 +357,7 @@ describe('accounts()', () => {
     expect((await browser.send(server, new Request(url))).status).toBe(200)
   })
 
-  it('asks again for scopes beyond those remembered or approved before sign-in', async () => {
+  it('asks again for scopes beyond those remembered', async () => {
     const server = app()
     const browser = new Browser()
     browser.jar.set('app-session', 'alice')
@@ -312,15 +366,6 @@ describe('accounts()', () => {
     const wider = authorizeUrl(clientId, await challengeOf(VERIFIER), { scope: 'read admin' })
     expect((await browser.send(server, new Request(wider))).status).toBe(200)
     expect((await browser.send(server, new Request(url))).status).toBe(302)
-
-    const signedOut = new Browser()
-    const pending = await start(server, signedOut)
-    await approve(server, signedOut, pending.page)
-    signedOut.jar.set('app-session', 'alice')
-    const resumed = authorizeUrl(pending.clientId, await challengeOf(VERIFIER), {
-      scope: 'read admin',
-    })
-    expect((await signedOut.send(server, new Request(resumed))).status).toBe(200)
   })
 
   it("grants only the token's scopes when the session carries scope claims", async () => {
@@ -414,7 +459,9 @@ describe('accounts()', () => {
 
   it('shows the client and redirect host on a page that cannot be framed', async () => {
     const server = app()
-    const { page } = await start(server, new Browser())
+    const browser = new Browser()
+    browser.jar.set('app-session', 'alice')
+    const { page } = await start(server, browser)
     const html = await page.text()
     expect(html).toContain('Connect Cursor?')
     expect(html).toContain('client.example')
@@ -451,6 +498,7 @@ describe('accounts()', () => {
     const loopback = await routes(server, {
       req: new Request(
         authorizeUrl(body.client_id, challenge, { redirect_uri: 'http://127.0.0.1:51234/cb' }),
+        { headers: { cookie: 'app-session=alice' } },
       ),
     })
     expect(loopback.status).toBe(200)
@@ -531,6 +579,7 @@ describe('accounts()', () => {
     const response = await routes(app(), {
       req: new Request(
         authorizeUrl(CIMD, challenge, { redirect_uri: 'http://127.0.0.1:61000/callback' }),
+        { headers: { cookie: 'app-session=alice' } },
       ),
     })
     expect(response.status).toBe(200)
@@ -863,27 +912,31 @@ describe('accounts()', () => {
       expect(tokens.body.scope).toBe('read')
     })
 
-    it('resumes through the app page after a signed-out user signs in', async () => {
+    it('sends a signed-out user to login before redirecting to the app consent page', async () => {
       const server = custom()
       const browser = new Browser()
-      const { page } = await start(server, browser)
-      const { details } = await readRequest(server, browser, page.headers.get('location')!)
-      expect(details).not.toHaveProperty('account')
-      const toLogin = await browser.send(
+      const { page: toLogin } = await start(server, browser)
+      expect(toLogin.status).toBe(303)
+      const login = new URL(toLogin.headers.get('location')!, 'https://example.com')
+      expect(login.pathname).toBe('/login')
+
+      browser.jar.set('app-session', 'alice')
+      const toConsent = await browser.send(
+        server,
+        new Request(new URL(login.searchParams.get('redirect')!, 'https://example.com')),
+      )
+      expect(toConsent.status).toBe(302)
+      const { details } = await readRequest(server, browser, toConsent.headers.get('location')!)
+      expect(details.account).toEqual({ sub: 'alice', name: 'User alice' })
+
+      const back = await browser.send(
         server,
         new Request(
           `https://example.com${details.form.action}`,
           form({ request: details.form.request, csrf: details.form.csrf, action: 'approve' }),
         ),
       )
-      const login = new URL(toLogin.headers.get('location')!, 'https://example.com')
-      expect(login.pathname).toBe('/login')
-      browser.jar.set('app-session', 'alice')
-      const resumed = await browser.send(
-        server,
-        new Request(new URL(login.searchParams.get('redirect')!, 'https://example.com')),
-      )
-      expect(new URL(resumed.headers.get('location')!).searchParams.get('code')).toBeTruthy()
+      expect(new URL(back.headers.get('location')!).searchParams.get('code')).toBeTruthy()
     })
 
     it('refuses a forged or expired request and is only served with the option', async () => {
