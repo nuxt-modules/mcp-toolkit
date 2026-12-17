@@ -69,6 +69,7 @@ export type {
   McpEventsStorage,
   McpEventSubscriptionStore,
   McpWebhookOptions,
+  McpWebhookStoragePreset,
   McpWebhookSubscription,
 } from './webhook.ts'
 export { defineMcpObserver } from './observe.ts'

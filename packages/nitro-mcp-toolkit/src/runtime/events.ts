@@ -24,6 +24,7 @@ import {
   memoryStorage,
   randomId,
   refuseCallbackUrl,
+  resolveWebhookStoragePreset,
   secretBytes,
   verifyCallback,
 } from './webhook.ts'
@@ -301,7 +302,9 @@ export function createEventsBinding(
 ): McpEventsBinding {
   const chatgpt = options.chatgpt ?? true
   const streamOptions = options.stream === true ? {} : options.stream || undefined
-  const webhook = options.webhook === true ? {} : options.webhook || undefined
+  const autoWebhook =
+    options.webhook === undefined && !streamOptions && events.some((type) => !type.poll)
+  const webhook = options.webhook === true || autoWebhook ? {} : options.webhook || undefined
   const undeliverable = webhook || streamOptions ? [] : events.filter((type) => !type.poll)
   if (undeliverable.length)
     throw configError(
@@ -1005,12 +1008,13 @@ function webhookMethods(
 ): { methods: Record<string, EventsMethod>; retry: () => Promise<McpEventsRetryResult> } {
   if (!webhook.storage && !webhook.subscriptions && envValue(['NODE_ENV']) === 'production') {
     console.warn(
-      '[nitro-mcp-toolkit] MCP Events webhook delivery is using in-memory storage in production. Subscriptions and pending retries are lost on restart and are not shared across serverless instances. Pass `eventsOptions.webhook.storage` (for example `useStorage("mcp-events")`) to persist them.',
+      "[nitro-mcp-toolkit] MCP Events webhook delivery is using in-memory storage in production. Subscriptions and pending retries are lost on restart and are not shared across serverless instances. Pass `eventsOptions.webhook.storage` (for example `'redis'`, `'upstash'`, or `useStorage('mcp-events')`) to persist them.",
     )
   }
   const prefix = webhook.prefix ? `${webhook.prefix}:` : ''
-  if (webhook.storage) {
-    const badDriver = unsupportedDriverName(webhook.storage, prefix)
+  const rawStorage = webhook.storage
+  if (rawStorage && typeof rawStorage !== 'string') {
+    const badDriver = unsupportedDriverName(rawStorage, prefix)
     if (badDriver) {
       throw configError(
         'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
@@ -1018,7 +1022,10 @@ function webhookMethods(
       )
     }
   }
-  const storage = webhook.storage ?? memoryStorage()
+  const storage =
+    typeof rawStorage === 'string'
+      ? resolveWebhookStoragePreset(rawStorage, memoryStorage)
+      : (rawStorage ?? memoryStorage())
   const send = webhook.fetch ?? globalThis.fetch
   const allowInsecure = webhook.allowInsecureCallbacks === true
   const maxTtlMs = webhook.maxTtlMs ?? MAX_TTL_MS

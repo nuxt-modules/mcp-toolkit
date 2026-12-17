@@ -417,10 +417,42 @@ describe('MCP Events webhook delivery', () => {
     expect(error).toMatchObject({ code: -32014 })
   })
 
-  it('refuses an event type nothing could deliver', () => {
-    expect(() => createMcpHandler({ events: [deploys()] })).toThrow(
-      /mcp\.EVENT_NOT_DELIVERABLE|no check function/,
-    )
+  it('auto-enables webhook delivery for emit-only events unless webhook is disabled or stream is set', async () => {
+    const autoHandler = createMcpHandler({ events: [deploys()] })
+    const listed = await rpc(autoHandler, 'events/list')
+    expect(listed.result?.events).toEqual([
+      expect.objectContaining({ name: 'deploy.finished', delivery: ['webhook'] }),
+    ])
+
+    // Poll-only events do not auto-enable webhooks.
+    const pollOnly = createMcpHandler({
+      events: [
+        defineMcpEvent({
+          name: 'poll.only',
+          payloadSchema: z.object({ ok: z.boolean() }),
+          check: () => ({ events: [], cursor: '1' }),
+        }),
+      ],
+    })
+    const pollListed = await rpc(pollOnly, 'events/list')
+    expect(pollListed.result?.events).toEqual([
+      expect.objectContaining({ name: 'poll.only', delivery: ['poll'] }),
+    ])
+
+    // Stream-only endpoints do not auto-enable webhooks.
+    const streamOnly = createMcpHandler({
+      events: [deploys()],
+      eventsOptions: { stream: true },
+    })
+    const streamListed = await rpc(streamOnly, 'events/list')
+    expect(streamListed.result?.events).toEqual([
+      expect.objectContaining({ name: 'deploy.finished', delivery: ['push'] }),
+    ])
+
+    // Explicit `webhook: false` still rejects emit-only events with no delivery mode.
+    expect(() =>
+      createMcpHandler({ events: [deploys()], eventsOptions: { webhook: false } }),
+    ).toThrow(/mcp\.EVENT_NOT_DELIVERABLE|no check function/)
   })
 
   it('keeps the signing secret from observers and still signs with it', async () => {
@@ -1640,6 +1672,7 @@ describe('webhook resilience and DX', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   })
 
   it('requires an authenticated principal even for public events and re-verifies callbacks when the signing secret changes', async () => {
@@ -1994,5 +2027,167 @@ describe('webhook resilience and DX', () => {
       }),
     ).rejects.toThrow()
     expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('getKeys()'))
+  })
+
+  it('supports the upstash storage preset over REST with dev fallback and prod fail-fast', async () => {
+    const eventType = defineMcpEvent({
+      name: 'release.upstash',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+
+    // In-memory Upstash REST emulator to verify GET / SET / UNLINK / multi-page SCAN.
+    const store = new Map<string, string>()
+    const authHeaders: string[] = []
+    const upstashFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (!url.startsWith('https://upstash.example')) {
+        throw new Error(`Unexpected fetch URL: ${url}`)
+      }
+      const headers = new Headers(init?.headers)
+      authHeaders.push(headers.get('authorization') ?? '')
+      const [cmd, ...args] = JSON.parse(String(init?.body)) as [string, ...(string | number)[]]
+      if (cmd === 'SET') {
+        store.set(String(args[0]), String(args[1]))
+        return Response.json({ result: 'OK' })
+      }
+      if (cmd === 'GET') {
+        return Response.json({ result: store.get(String(args[0])) ?? null })
+      }
+      if (cmd === 'UNLINK') {
+        store.delete(String(args[0]))
+        return Response.json({ result: 1 })
+      }
+      if (cmd === 'SCAN') {
+        const cursor = Number(args[0])
+        const pattern = String(args[2])
+        const prefix = pattern.replace(/\\([*?[\]\\])/g, '$1').replace(/\*$/, '')
+        const matched = [...store.keys()].filter((key) => key.startsWith(prefix))
+        // Return 1 key per page to exercise multi-page SCAN cursor iteration.
+        const page = matched.slice(cursor, cursor + 1)
+        const nextCursor = cursor + 1 < matched.length ? String(cursor + 1) : '0'
+        return Response.json({ result: [nextCursor, page] })
+      }
+      return Response.json({ error: `Unknown command ${cmd}` }, { status: 400 })
+    }
+
+    vi.stubGlobal('fetch', upstashFetch)
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://upstash.example/')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'test-upstash-token')
+    vi.stubEnv('NODE_ENV', 'production')
+
+    const receiver = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://receiver.example/upstash',
+    })
+    const handler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        webhook: {
+          storage: 'upstash',
+          principal: () => 'user-upstash',
+          fetch: receiver.fetch,
+        },
+      },
+    })
+
+    const sub = await subscribeMcpEvent(handler, {
+      name: 'release.upstash',
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+    expect(sub.id).toMatch(/^sub_/)
+    expect(authHeaders[0]).toBe('Bearer test-upstash-token')
+    // Keys are namespaced under `mcp-events:` in Redis to avoid collisions.
+    expect([...store.keys()].every((key) => key.startsWith('mcp-events:'))).toBe(true)
+
+    await eventType.emit({ eventId: 'evt-upstash-1', data: { version: '5.0.0' } })
+    expect(receiver.deliveries.map((d) => ({ eventId: d.eventId, data: d.data }))).toEqual([
+      { eventId: 'evt-upstash-1', data: { version: '5.0.0' } },
+    ])
+
+    // Missing env vars in production fail lazily on first storage call (not at startup).
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '')
+    vi.stubEnv('KV_REST_API_URL', '')
+    vi.stubEnv('KV_REST_API_TOKEN', '')
+    const missingProdHandler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        webhook: {
+          storage: 'upstash',
+          principal: () => 'user-upstash',
+          fetch: receiver.fetch,
+        },
+      },
+    })
+    await expect(missingProdHandler.retryEvents()).rejects.toThrow(
+      /WEBHOOK_STORAGE_UNSUPPORTED|UPSTASH_REDIS_REST_URL/,
+    )
+
+    // Missing env vars in development fall back to in-memory storage.
+    vi.stubEnv('NODE_ENV', 'development')
+    vi.stubEnv('VERCEL', '')
+    const devHandler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        webhook: {
+          storage: 'upstash',
+          principal: () => 'user-upstash-dev',
+          fetch: receiver.fetch,
+        },
+      },
+    })
+    const devSub = await subscribeMcpEvent(devHandler, {
+      name: 'release.upstash',
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+    expect(devSub.id).toMatch(/^sub_/)
+  })
+
+  it('supports the redis storage preset with prod fail-fast, missing ioredis error, and dev fallback', async () => {
+    const eventType = defineMcpEvent({
+      name: 'release.redis',
+      payloadSchema: z.object({ version: z.string() }),
+    })
+    const receiver = createMockWebhookReceiver<{ version: string }>({
+      url: 'https://receiver.example/redis',
+    })
+
+    // Missing REDIS_URL / non-redis KV_URL in production fails on first storage call, not at handler creation.
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('REDIS_URL', '')
+    vi.stubEnv('KV_URL', 'https://not-a-redis-url.example')
+    const missingProd = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        webhook: { storage: 'redis', principal: () => 'user-redis', fetch: receiver.fetch },
+      },
+    })
+    await expect(missingProd.retryEvents()).rejects.toThrow(/WEBHOOK_STORAGE_UNSUPPORTED|REDIS_URL/)
+
+    // When REDIS_URL is set and `ioredis` is not installed, throw a clear config error.
+    vi.stubEnv('REDIS_URL', 'redis://localhost:6379')
+    const missingPkg = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        webhook: { storage: 'redis', principal: () => 'user-redis', fetch: receiver.fetch },
+      },
+    })
+    await expect(missingPkg.retryEvents()).rejects.toThrow(/ioredis/)
+
+    // In local dev without REDIS_URL, falls back to in-memory storage.
+    vi.stubEnv('NODE_ENV', 'development')
+    vi.stubEnv('VERCEL', '')
+    vi.stubEnv('REDIS_URL', '')
+    vi.stubEnv('KV_URL', '')
+    const devHandler = createMcpHandler({
+      events: [eventType],
+      eventsOptions: {
+        webhook: { storage: 'redis', principal: () => 'user-redis-dev', fetch: receiver.fetch },
+      },
+    })
+    const sub = await subscribeMcpEvent(devHandler, {
+      name: 'release.redis',
+      delivery: { mode: 'webhook', url: receiver.url, secret: receiver.secret },
+    })
+    expect(sub.id).toMatch(/^sub_/)
   })
 })
