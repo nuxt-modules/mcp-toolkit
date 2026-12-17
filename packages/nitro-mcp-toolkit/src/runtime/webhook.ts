@@ -1,5 +1,6 @@
 import { constantTimeEqual } from './engines/gate.ts'
 import { hex, toBase64 } from './encoding.ts'
+import { configError } from './errors.ts'
 import { isNodeEvent } from './node-event.ts'
 import { envValue } from './oauth/env.ts'
 import type { H3Event } from 'h3'
@@ -40,14 +41,20 @@ export interface McpEventSubscriptionStore {
   remove(id: string): Awaitable<void>
 }
 
+/** Built-in runtime storage presets that read connection credentials from environment variables at runtime. */
+export type McpWebhookStoragePreset = 'redis' | 'upstash'
+
 /** Webhook delivery for one endpoint. @experimental */
 export interface McpWebhookOptions {
   /**
    * Where pending retries and verified callback URLs are kept, and
-   * subscriptions too without `subscriptions`. In memory by default, which
-   * loses them on restart and is not shared between instances.
+   * subscriptions too without `subscriptions`. Pass a storage instance (such as
+   * `useStorage('mcp-events')`), or `'redis'` / `'upstash'` to read connection
+   * credentials from environment variables at runtime (`REDIS_URL` / `KV_URL`, or
+   * `UPSTASH_REDIS_REST_URL`+`UPSTASH_REDIS_REST_TOKEN` / `KV_REST_API_URL`+`KV_REST_API_TOKEN`).
+   * In memory by default, which loses them on restart and is not shared between instances.
    */
-  storage?: McpEventsStorage
+  storage?: McpEventsStorage | McpWebhookStoragePreset
   /** Keep subscriptions in the application's own store instead of `storage`. */
   subscriptions?: McpEventSubscriptionStore
   /**
@@ -461,5 +468,218 @@ export function mcpEventsRetryHandler(
 
     const result = await handler.retryEvents()
     return Response.json({ ok: true, ...result })
+  }
+}
+
+interface RedisClientLike {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string): Promise<unknown>
+  unlink(key: string): Promise<unknown>
+  scan(
+    cursor: string,
+    matchToken: 'MATCH',
+    pattern: string,
+    countToken: 'COUNT',
+    count: number,
+  ): Promise<[string, string[]]>
+}
+
+function isProductionRuntime(): boolean {
+  const nodeEnv = envValue(['NODE_ENV'])
+  const vercel = envValue(['VERCEL'])
+  return nodeEnv === 'production' || vercel === '1' || vercel === 'true'
+}
+
+function escapeRedisGlob(value: string): string {
+  return value.replaceAll(/([*?[\]\\])/g, '\\$1')
+}
+
+const PRESET_NAMESPACE = 'mcp-events:'
+
+function toPresetKey(key: string): string {
+  return `${PRESET_NAMESPACE}${key}`
+}
+
+function createUpstashRestStorage(
+  url: string,
+  token: string,
+  send: typeof globalThis.fetch = globalThis.fetch,
+): McpEventsStorage {
+  const endpoint = url.replace(/\/+$/, '')
+
+  async function command<T>(args: (string | number)[]): Promise<T> {
+    const response = await send(endpoint, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(args),
+    })
+    if (!response.ok) {
+      throw new Error(`Upstash REST request failed (${response.status}).`)
+    }
+    const body = (await response.json()) as { result?: T; error?: string }
+    if (body.error) {
+      throw new Error(`Upstash REST error: ${body.error}`)
+    }
+    return body.result as T
+  }
+
+  return {
+    async getItem(key) {
+      const raw = await command<string | null>(['GET', toPresetKey(key)])
+      return raw === null || raw === undefined ? null : JSON.parse(raw)
+    },
+    async setItem(key, value) {
+      await command(['SET', toPresetKey(key), JSON.stringify(value ?? null)])
+    },
+    async removeItem(key) {
+      await command(['UNLINK', toPresetKey(key)])
+    },
+    async getKeys(base) {
+      const pattern = `${escapeRedisGlob(toPresetKey(base))}*`
+      const found = new Set<string>()
+      let cursor = '0'
+      do {
+        const [next, keys] = await command<[string, string[]]>([
+          'SCAN',
+          cursor,
+          'MATCH',
+          pattern,
+          'COUNT',
+          100,
+        ])
+        for (const key of keys) {
+          if (key.startsWith(PRESET_NAMESPACE)) found.add(key.slice(PRESET_NAMESPACE.length))
+        }
+        cursor = String(next)
+      } while (cursor !== '0')
+      return [...found]
+    },
+  }
+}
+
+function createRedisUrlStorage(url: string): McpEventsStorage {
+  let clientPromise: Promise<RedisClientLike> | undefined
+
+  async function getClient(): Promise<RedisClientLike> {
+    if (!clientPromise) {
+      clientPromise = (async () => {
+        const specifier = 'ioredis'
+        type RedisCtor = new (redisUrl: string) => RedisClientLike
+        let mod: { default?: RedisCtor; Redis?: RedisCtor }
+        try {
+          mod = (await import(/* @vite-ignore */ specifier)) as {
+            default?: RedisCtor
+            Redis?: RedisCtor
+          }
+        } catch {
+          throw configError(
+            'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+            "MCP Events webhook storage preset 'redis' requires the `ioredis` package. Install `ioredis`, or use `storage: 'upstash'`.",
+          )
+        }
+        const Redis = mod.default ?? mod.Redis
+        if (typeof Redis !== 'function') {
+          throw configError(
+            'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+            "MCP Events webhook storage preset 'redis' could not construct an `ioredis` client.",
+          )
+        }
+        return new Redis(url)
+      })().catch((err) => {
+        clientPromise = undefined
+        throw err
+      })
+    }
+    return clientPromise
+  }
+
+  return {
+    async getItem(key) {
+      const client = await getClient()
+      const raw = await client.get(toPresetKey(key))
+      return raw === null || raw === undefined ? null : JSON.parse(raw)
+    },
+    async setItem(key, value) {
+      const client = await getClient()
+      await client.set(toPresetKey(key), JSON.stringify(value ?? null))
+    },
+    async removeItem(key) {
+      const client = await getClient()
+      await client.unlink(toPresetKey(key))
+    },
+    async getKeys(base) {
+      const client = await getClient()
+      const pattern = `${escapeRedisGlob(toPresetKey(base))}*`
+      const found = new Set<string>()
+      let cursor = '0'
+      do {
+        const [next, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 100)
+        for (const key of keys) {
+          if (key.startsWith(PRESET_NAMESPACE)) found.add(key.slice(PRESET_NAMESPACE.length))
+        }
+        cursor = String(next)
+      } while (cursor !== '0')
+      return [...found]
+    },
+  }
+}
+
+/**
+ * Resolves a string storage preset (`'redis'` or `'upstash'`) lazily at runtime
+ * so environment variables are never baked at build time.
+ *
+ * @internal
+ */
+export function resolveWebhookStoragePreset(
+  preset: McpWebhookStoragePreset,
+  fallback: () => McpEventsStorage,
+  send?: typeof globalThis.fetch,
+): McpEventsStorage {
+  let resolved: McpEventsStorage | undefined
+
+  function resolve(): McpEventsStorage {
+    if (resolved) return resolved
+    if (preset === 'upstash') {
+      const url = envValue(['UPSTASH_REDIS_REST_URL', 'KV_REST_API_URL'])?.trim()
+      const token = envValue(['UPSTASH_REDIS_REST_TOKEN', 'KV_REST_API_TOKEN'])?.trim()
+      if (url && token) {
+        resolved = createUpstashRestStorage(url, token, send)
+        return resolved
+      }
+      if (isProductionRuntime()) {
+        throw configError(
+          'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+          "MCP Events webhook storage preset 'upstash' requires UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or KV_REST_API_URL and KV_REST_API_TOKEN) in production.",
+        )
+      }
+      resolved = fallback()
+      return resolved
+    }
+
+    const redisUrl = envValue(['REDIS_URL'])?.trim()
+    const kvUrl = envValue(['KV_URL'])?.trim()
+    const url = redisUrl || (kvUrl && /^rediss?:\/\//i.test(kvUrl) ? kvUrl : undefined)
+    if (url) {
+      resolved = createRedisUrlStorage(url)
+      return resolved
+    }
+    if (isProductionRuntime()) {
+      throw configError(
+        'mcp.WEBHOOK_STORAGE_UNSUPPORTED',
+        "MCP Events webhook storage preset 'redis' requires REDIS_URL (or a redis:// / rediss:// KV_URL) in production.",
+      )
+    }
+    resolved = fallback()
+    return resolved
+  }
+
+  return {
+    getItem: (key) => resolve().getItem(key),
+    setItem: (key, value) => resolve().setItem(key, value),
+    removeItem: (key) => resolve().removeItem(key),
+    getKeys: (base) => resolve().getKeys(base),
   }
 }

@@ -4,7 +4,7 @@ import type { DefinitionDir } from './discover.ts'
 import type { McpEra, McpLimitsOptions } from '../runtime/handler.ts'
 import type { McpOAuthSetup } from '../runtime/oauth.ts'
 import type { McpEventsOptions, McpStreamOptions } from '../runtime/events.ts'
-import type { McpWebhookOptions } from '../runtime/webhook.ts'
+import type { McpWebhookOptions, McpWebhookStoragePreset } from '../runtime/webhook.ts'
 
 /**
  * What the server advertises and how it answers — everything a definition file
@@ -153,6 +153,12 @@ export interface McpModuleEventsOptions extends Pick<McpEventsOptions, 'chatgpt'
   webhook?:
     | boolean
     | (Pick<McpWebhookOptions, 'ttlMs' | 'maxTtlMs' | 'allowInsecureCallbacks'> & {
+        /**
+         * Built-in runtime storage preset (`'redis'` reads `REDIS_URL`/`KV_URL`; `'upstash'` reads
+         * `UPSTASH_REDIS_REST_URL`+`UPSTASH_REDIS_REST_TOKEN` or `KV_REST_API_URL`+`KV_REST_API_TOKEN`).
+         * Pass a custom `McpEventsStorage` (such as `useStorage('mcp-events')`) in `server/mcp/index.ts` instead.
+         */
+        storage?: McpWebhookStoragePreset
         /**
          * When the Nitro scheduled task retrying failed deliveries runs, or
          * `false` to call `handler.retryEvents()` yourself.

@@ -167,10 +167,16 @@ export function renderHandler(
     options.push(
       `  tracing: server.tracing === false ? false : { ...${JSON.stringify(server.tracing)}, ...server.tracing },`,
     )
-  if (configPath && slug)
+  if (configPath && slug) {
+    const moduleWebhook =
+      typeof server.eventsOptions?.webhook === 'object' ? server.eventsOptions.webhook : undefined
+    const baseWebhook = moduleWebhook
+      ? `...${JSON.stringify(moduleWebhook)}, `
+      : `prefix: ${JSON.stringify(slug)}, `
     options.push(
-      `  ...(server.eventsOptions?.webhook ? { eventsOptions: { ...server.eventsOptions, webhook: { prefix: ${JSON.stringify(slug)}, ...(server.eventsOptions.webhook === true ? {} : server.eventsOptions.webhook) } } } : {}),`,
+      `  ...(server.eventsOptions?.webhook ? { eventsOptions: { ...server.eventsOptions, webhook: { ${baseWebhook}...(server.eventsOptions.webhook === true ? {} : server.eventsOptions.webhook) } } } : {}),`,
     )
+  }
   // Plain index options default `resource` to the route; a prepared server already has one.
   if (configPath && route && !oauth)
     options.push(

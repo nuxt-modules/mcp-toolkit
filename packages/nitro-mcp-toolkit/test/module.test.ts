@@ -297,6 +297,28 @@ describe('the mcp() module', () => {
     await rm(root, { recursive: true, force: true })
   })
 
+  it('serializes webhook storage presets from module options and preserves them alongside an index file', async () => {
+    const root = await tempApp('nitro-mcp-webhook-preset-')
+    await mkdir(join(root, 'server/mcp'), { recursive: true })
+    await writeFile(
+      join(root, 'server/mcp/index.ts'),
+      'export default { eventsOptions: { webhook: { ttlMs: 60000 } } }',
+    )
+    const app = await createNitro({
+      rootDir: root,
+      dev: false,
+      preset: 'standard',
+      modules: [mcp({ route: '/mcp', eventsOptions: { webhook: { storage: 'redis' } } })],
+    })
+
+    const code = await render(app, '#mcp/mcp/handler')
+    expect(code).toContain('"storage":"redis"')
+    expect(code).toContain('webhook: { ...{"prefix":"mcp","storage":"redis"}, ...(')
+
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+
   it('passes a static auth config through, tokens and all', async () => {
     const guarded = await standard([mcp({ route: '/guarded', auth: { tokens: ['secret'] } })])
 
