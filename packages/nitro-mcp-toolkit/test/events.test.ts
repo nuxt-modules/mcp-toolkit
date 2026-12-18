@@ -191,7 +191,7 @@ describe('MCP Events', () => {
   it('refuses unknown events, invalid arguments and callers authorize turns away', async () => {
     const handler = serve()
     expect((await rpc(handler, 'events/poll', { name: 'nope', cursor: null })).error).toMatchObject(
-      { code: -32011, data: { kind: 'event' } },
+      { code: -32023, data: { kind: 'event' } },
     )
     expect(
       (await rpc(handler, 'events/poll', { name: 'ticket.updated', arguments: {}, cursor: null }))
@@ -205,7 +205,7 @@ describe('MCP Events', () => {
           cursor: null,
         })
       ).error,
-    ).toMatchObject({ code: -32012 })
+    ).toMatchObject({ code: -32024 })
   })
 
   it('requires the scopes an event type declares', async () => {
@@ -426,7 +426,7 @@ describe('MCP Events webhook delivery', () => {
       arguments: { project: 'web' },
       cursor: null,
     })
-    expect(error).toMatchObject({ code: -32014 })
+    expect(error).toMatchObject({ code: -32026 })
   })
 
   it('auto-enables webhook delivery for emit-only events unless webhook is disabled or stream is set', async () => {
@@ -524,19 +524,20 @@ describe('MCP Events webhook delivery', () => {
     expect(deliveries[0]!.headers).toMatchObject({
       'content-type': 'application/json',
       'x-mcp-subscription-id': id,
-      // ChatGPT's dialect: the webhook id is the event id.
-      'webhook-id': 'd1',
     })
   })
 
-  it('uses a fresh webhook-id per message and the SEP-3415 error codes without the ChatGPT dialect', async () => {
+  it('uses a fresh webhook-id per message, never the eventId, with the ChatGPT capability on', async () => {
     const { received, fetch } = receiver()
-    const { type, handler } = webhookServer(fetch, { chatgpt: false })
+    const { type, handler } = webhookServer(fetch)
     await subscribe(handler, 'web')
+    await subscribe(handler, 'web', 'https://hooks.example.com/b')
     await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
-    expect(received[1]!.headers['webhook-id']).toMatch(/^msg_[0-9a-f]{32}$/)
+    const ids = received.slice(2).map(({ headers }) => headers['webhook-id'])
+    expect(ids).toEqual([expect.stringMatching(/^msg_[0-9a-f]{32}$/), expect.any(String)])
+    expect(ids[1]).not.toBe(ids[0])
 
-    const refusing = webhookServer(receiver(204, false).fetch, { chatgpt: false })
+    const refusing = webhookServer(receiver(204, false).fetch)
     expect((await subscribe(refusing.handler, 'web')).error).toMatchObject({
       code: -32027,
       data: { reason: 'challenge_failed' },
@@ -552,11 +553,11 @@ describe('MCP Events webhook delivery', () => {
     ).toMatchObject({ code: -32023, data: { kind: 'event' } })
   })
 
-  it('reports a failed challenge as -32015 to ChatGPT and stores nothing', async () => {
+  it('stores nothing when the challenge fails', async () => {
     const { received, fetch } = receiver(204, false)
     const { type, handler } = webhookServer(fetch)
     expect((await subscribe(handler, 'web')).error).toMatchObject({
-      code: -32015,
+      code: -32027,
       data: { reason: 'challenge_failed' },
     })
     await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
@@ -566,7 +567,7 @@ describe('MCP Events webhook delivery', () => {
   it('requires a caller, a whsec secret, a public https URL and authorize', async () => {
     const { received, fetch } = receiver()
     const anonymous = webhookServer(fetch, { principal: undefined })
-    expect((await subscribe(anonymous.handler, 'web')).error).toMatchObject({ code: -32012 })
+    expect((await subscribe(anonymous.handler, 'web')).error).toMatchObject({ code: -32024 })
 
     const { handler } = webhookServer(fetch)
     for (const url of [
@@ -582,7 +583,7 @@ describe('MCP Events webhook delivery', () => {
       delivery: { url: 'https://hooks.example.com/a', secret: 'whsec_c2hvcnQ=' },
     })
     expect(badSecret.error).toMatchObject({ code: -32602 })
-    expect((await subscribe(handler, 'secret')).error).toMatchObject({ code: -32012 })
+    expect((await subscribe(handler, 'secret')).error).toMatchObject({ code: -32024 })
     expect(received).toHaveLength(0)
   })
 
@@ -598,7 +599,7 @@ describe('MCP Events webhook delivery', () => {
       })
     expect((await unsubscribe()).result).toMatchObject({ resultType: 'complete' })
     expect((await unsubscribe()).error).toMatchObject({
-      code: -32011,
+      code: -32023,
       data: { kind: 'subscription' },
     })
     await type.emit({ eventId: 'd1', data: { project: 'web', status: 'ready' } })
@@ -960,7 +961,7 @@ describe('MCP Events webhook delivery', () => {
       await type.terminate({ principal: 'user-1', match: ({ project }) => project === 'web' })
       expect(terminations(received).map(({ body }) => body.error)).toEqual([
         {
-          code: -32012,
+          code: -32024,
           message: 'Access to "deploy.finished" was revoked.',
           data: { reason: 'access_revoked' },
         },
@@ -1323,10 +1324,10 @@ describe('MCP Events SSE push delivery (events/stream) and 2025-* transport', ()
     )
     expect(stream.active.cursor).toBeNull()
 
-    // Second concurrent stream fails before SSE opens with ResourceExhausted (-32025 / 429)
+    // Second concurrent stream fails before SSE opens with ResourceExhausted (-32025), in-band
     await expect(
       streamMcpEvent(handler, { name: 'ping.fired' }, { headers: { authorization: 'Bearer bob' } }),
-    ).rejects.toMatchObject({ code: -32025, status: 429 })
+    ).rejects.toMatchObject({ code: -32025, status: 200 })
 
     await ping.emit({ eventId: 'p-1', data: { seq: 1 } })
     const ev = await stream.nextEvent()
@@ -1363,7 +1364,7 @@ describe('MCP Events SSE push delivery (events/stream) and 2025-* transport', ()
     const handler = serve()
     await expect(
       streamMcpEvent(handler, { name: 'ticket.updated', arguments: { queue: 'web' } }),
-    ).rejects.toMatchObject({ code: -32014, status: 400 })
+    ).rejects.toMatchObject({ code: -32026, status: 200 })
 
     const streamingHandler = serve({ eventsOptions: { chatgpt: false, stream: true } })
     const badHeader = await streamingHandler.fetch(
@@ -2815,7 +2816,7 @@ describe('webhook resilience and DX', () => {
       name: 'release.published',
       arguments: { channel: 'beta' },
     })
-    expect(denied.error?.code).toBe(-32012)
+    expect(denied.error?.code).toBe(-32024)
 
     await releaseEvent.emit([
       { eventId: 'rel-1', data: { version: '5.0.0', channel: 'stable' } },
@@ -2897,7 +2898,7 @@ describe('webhook resilience and DX', () => {
       { name: 'release.tiered' },
       { headers: { 'x-plan': 'blocked' } },
     )
-    expect(blocked.error?.code).toBe(-32012)
+    expect(blocked.error?.code).toBe(-32024)
     expect(perEventCalls).not.toHaveBeenCalled()
 
     // Per-event dynamic pollIntervalMs adapts to caller plan and validated arguments.

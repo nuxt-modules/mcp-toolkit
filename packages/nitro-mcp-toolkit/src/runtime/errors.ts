@@ -47,6 +47,9 @@ interface McpErrorOptions {
 function defaultStatus(code: number): number {
   if (code === INTERNAL_ERROR) return 500
   if (code === -32601) return 404
+  // SEP-3415 errors are in-band: SDK clients read a JSON-RPC error only from a 200 or 400.
+  if (code <= SEP_3415_ERROR_CODES.NotFound && code >= SEP_3415_ERROR_CODES.CallbackEndpointError)
+    return 200
   return 400
 }
 
