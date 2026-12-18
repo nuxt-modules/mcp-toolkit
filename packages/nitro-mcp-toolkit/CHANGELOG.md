@@ -1,5 +1,22 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.16
+
+### Minor Changes
+
+- [#655](https://github.com/nuxt-modules/mcp-toolkit/pull/655) [`d6ddd8a`](https://github.com/nuxt-modules/mcp-toolkit/commit/d6ddd8ae269c7ea3bb01feec6dec8fc2f32d5fd1) Thanks [@HugoRCD](https://github.com/HugoRCD)! - MCP Events now works with the official TypeScript SDK's `EventsClientExtension` (`@modelcontextprotocol/client` 2.6.0) on both engines, by poll, push and webhook. To get there, Events follows SEP-3415 whatever `eventsOptions.chatgpt` is set to:
+
+  - Errors use SEP-3415's codes, `-32023` to `-32027`, instead of `-32011` to `-32015`, and are answered in the JSON-RPC body with HTTP `200` instead of `403`, `404` or `429`.
+  - Every webhook message gets its own `webhook-id`, reused across its retries, instead of the occurrence's `eventId`. Receivers that deduplicate on `webhook-id` no longer drop the copies of one event sent to several subscriptions.
+  - `events/subscribe` and `events/unsubscribe` answer `Unsupported` (`-32026`) on an endpoint without webhook delivery, instead of `-32601`.
+  - On 2026-07-28, `events/poll`, `events/stream`, `events/subscribe` and `events/unsubscribe` require an `Mcp-Name` header equal to `params.name`, and answer `400` with `-32020` otherwise. SDK clients up to 2.5.0 do not send it.
+
+  `eventsOptions.chatgpt` now only controls the top-level `capabilities.events` advertisement.
+
+### Patch Changes
+
+- [#653](https://github.com/nuxt-modules/mcp-toolkit/pull/653) [`7d2162f`](https://github.com/nuxt-modules/mcp-toolkit/commit/7d2162fc493f59c8f01de3a6e5b232cf3e4069ec) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Enforce atomic per-principal and endpoint webhook subscription quotas (`maxSubscriptions`, default `1024`; `maxSubscriptionsPerPrincipal`, default `32`, backed by atomic Redis/Upstash ZSET Lua scripts when using presets) and isolate webhook fanout per principal with fair round-robin scheduling and per-principal execution budgets (`deliveryBudgetMsPerPrincipal`, default `5000`ms, deferring excess deliveries to retry).
+
 ## 1.0.0-beta.15
 
 ### Minor Changes
