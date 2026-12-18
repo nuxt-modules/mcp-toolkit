@@ -187,7 +187,6 @@ export function defineMcpEvent<
         if (authorize && !(await authorize(args, mcpEvent)))
           throw new McpError({
             code: SEP_3415_ERROR_CODES.Forbidden,
-            status: 403,
             message: `Not permitted to subscribe to ${JSON.stringify(identity.name)} with these arguments.`,
           })
         return mcpEvent

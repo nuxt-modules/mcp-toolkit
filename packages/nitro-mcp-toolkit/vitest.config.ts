@@ -14,6 +14,7 @@ const engineTests = [
   'eras',
   'enabled',
   'events',
+  'events-sdk-client',
   'evlog',
   'feedback',
   'grouping',

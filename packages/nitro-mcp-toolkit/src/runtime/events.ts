@@ -131,10 +131,8 @@ export interface McpPollOptions {
 /** Options for MCP Events on one endpoint. @experimental */
 export interface McpEventsOptions {
   /**
-   * Speak the dialect ChatGPT reads as well: advertise a top-level
-   * `capabilities.events`, send each webhook delivery with `webhook-id` set to
-   * the `eventId`, and number errors as the design sketch does (`-32011` to
-   * `-32015` rather than SEP-3415's `-32023` to `-32027`).
+   * Also advertise the top-level `capabilities.events` that ChatGPT reads,
+   * beside `capabilities.extensions["io.modelcontextprotocol/events"]`.
    * @default true
    */
   chatgpt?: boolean
@@ -174,22 +172,6 @@ export interface McpEventsOptions {
    * authenticated caller.
    */
   webhook?: boolean | McpWebhookOptions
-}
-
-/** ChatGPT follows the pre-SEP design sketch, which numbers the same errors -32011 to -32015. */
-function sketchCode(code: number): number {
-  return code <= NOT_FOUND && code >= CALLBACK_ENDPOINT_ERROR ? code + 12 : code
-}
-
-function sketchError(error: unknown): never {
-  if (error instanceof McpError && sketchCode(error.code) !== error.code)
-    throw new McpError({
-      code: sketchCode(error.code),
-      status: error.status,
-      message: error.message,
-      ...(error.data ? { data: error.data } : {}),
-    })
-  throw error
 }
 
 function invalidParams(message: string): McpError {
@@ -273,21 +255,8 @@ function jsonRpcResponse(body: Record<string, unknown>, status: number): Respons
   })
 }
 
-function errorResponse(
-  error: unknown,
-  id: JsonRpcId | null,
-  isModern: boolean,
-  chatgpt: boolean,
-): Response {
-  const mapped = (() => {
-    try {
-      if (chatgpt) sketchError(error)
-      throw error
-    } catch (caught) {
-      return caught
-    }
-  })()
-  const protocol = asProtocolError(mapped)
+function errorResponse(error: unknown, id: JsonRpcId | null, isModern: boolean): Response {
+  const protocol = asProtocolError(error)
   const code = protocol ? protocol.code : INTERNAL_ERROR
   const message = protocol ? protocol.message : 'Internal error'
   const data = protocol ? protocolData(protocol) : undefined
@@ -318,11 +287,44 @@ function wireOccurrence(
   return { eventId, name, timestamp: timestamp ?? now, data, ...(_meta ? { _meta } : {}) }
 }
 
+/** The methods whose 2026-07-28 requests name their event type in `Mcp-Name`. */
+const NAMED_METHODS = new Set([
+  'events/poll',
+  'events/stream',
+  'events/subscribe',
+  'events/unsubscribe',
+])
+
+/** An `Mcp-Name` value, with the `=?base64?…?=` form decoded; `undefined` when malformed. */
+function headerValue(raw: string): string | undefined {
+  if (!raw.startsWith('=?base64?') || !raw.endsWith('?=')) return raw
+  try {
+    const binary = atob(raw.slice(9, -2))
+    return new TextDecoder('utf-8', { fatal: true }).decode(
+      Uint8Array.from(binary, (char) => char.charCodeAt(0)),
+    )
+  } catch {
+    return undefined
+  }
+}
+
+/** Refuse a 2026-07-28 request whose `Mcp-Name` is missing or names another event type, as SEP-3415 requires. */
+function checkNameHeader(headers: Headers, method: string, params: Params): void {
+  if (!NAMED_METHODS.has(method)) return
+  const raw = headers.get('mcp-name')
+  if (raw !== null && headerValue(raw) === params.name) return
+  throw new McpError({
+    code: HEADER_MISMATCH,
+    status: 400,
+    message:
+      raw === null ? 'Missing Mcp-Name header.' : 'Mcp-Name header does not match params.name.',
+  })
+}
+
 /** @internal */
 export interface McpEventsBinding {
   extension: McpExtension
   retry: () => Promise<McpEventsRetryResult>
-  chatgpt: boolean
   /** Serve `events/stream` SSE push on both 2026-07-28 and 2025-*. */
   stream: (event: H3Event, body: Record<string, unknown>, isModern: boolean) => Promise<Response>
   /** Serve `events/*` JSON-RPC methods for 2025-* clients. */
@@ -353,7 +355,6 @@ export function createEventsBinding(
     poll: NonNullable<McpCatalogEvent['poll']>,
   ) => NonNullable<McpCatalogEvent['poll']>,
 ): McpEventsBinding {
-  const chatgpt = options.chatgpt ?? true
   const pollOptions = options.poll === true ? {} : options.poll || undefined
   const streamOptions = options.stream === true ? {} : options.stream || undefined
   const autoWebhook =
@@ -506,7 +507,6 @@ export function createEventsBinding(
     if (!type)
       throw new McpError({
         code: NOT_FOUND,
-        status: 404,
         message: `Unknown event ${JSON.stringify(params.name)}.`,
         data: { kind: 'event' },
       })
@@ -640,7 +640,7 @@ export function createEventsBinding(
             method: 'notifications/events/terminated',
             params: {
               error: {
-                code: chatgpt ? sketchCode(FORBIDDEN) : FORBIDDEN,
+                code: FORBIDDEN,
                 message: `Access to ${JSON.stringify(type.name)} was revoked.`,
                 data: { reason: 'access_revoked' },
               },
@@ -662,7 +662,7 @@ export function createEventsBinding(
     try {
       id = jsonRpcIdOf(body)
     } catch (error) {
-      return errorResponse(error, null, isModern, chatgpt)
+      return errorResponse(error, null, isModern)
     }
 
     let reservedPrincipal: string | undefined
@@ -685,19 +685,12 @@ export function createEventsBinding(
             status: 400,
             message: `Mcp-Method header ${JSON.stringify(headerMethod)} does not match method "events/stream".`,
           })
-        const headerName = event.req.headers.get('mcp-name')
-        if (headerName !== null && typeof params.name === 'string' && headerName !== params.name)
-          throw new McpError({
-            code: HEADER_MISMATCH,
-            status: 400,
-            message: `Mcp-Name header ${JSON.stringify(headerName)} does not match params.name ${JSON.stringify(params.name)}.`,
-          })
+        checkNameHeader(event.req.headers, 'events/stream', params)
       }
 
       if (!streamOptions)
         throw new McpError({
           code: UNSUPPORTED,
-          status: 400,
           message: 'events/stream push delivery is not enabled on this endpoint.',
           data: { feature: 'deliveryMode', value: 'push' },
         })
@@ -726,14 +719,12 @@ export function createEventsBinding(
       if (activeStreams.size + reservedStreams >= maxStreams)
         throw new McpError({
           code: RESOURCE_EXHAUSTED,
-          status: 429,
           message: 'Too many active event streams.',
           data: { limit: 'subscriptions', max: maxStreams },
         })
       if (countPrincipalStreams(streamPrincipal) >= maxStreamsPerPrincipal)
         throw new McpError({
           code: RESOURCE_EXHAUSTED,
-          status: 429,
           message: 'Too many active event streams for this principal.',
           data: { limit: 'subscriptions', max: maxStreamsPerPrincipal },
         })
@@ -943,7 +934,7 @@ export function createEventsBinding(
     } catch (error) {
       releaseReservation()
       if (isHandlerRefusal(error)) throw error
-      return errorResponse(error, id, isModern, chatgpt)
+      return errorResponse(error, id, isModern)
     }
   }
 
@@ -955,7 +946,6 @@ export function createEventsBinding(
     ? webhookMethods(
         boundEvents,
         webhook,
-        chatgpt,
         report,
         typeOf,
         new Map(
@@ -967,6 +957,16 @@ export function createEventsBinding(
       )
     : undefined
   if (served) Object.assign(methods, served.methods)
+  else
+    for (const method of ['events/subscribe', 'events/unsubscribe'])
+      methods[method] = async (params) => {
+        typeOf(params)
+        throw new McpError({
+          code: UNSUPPORTED,
+          message: 'Webhook delivery is not enabled on this endpoint.',
+          data: { feature: 'deliveryMode', value: 'webhook' },
+        })
+      }
 
   // Coordinate per-event emit order: append to auto-poll log first so streams
   // and webhooks receive cursor-stamped occurrences, while isolating log write
@@ -1002,10 +1002,11 @@ export function createEventsBinding(
   const wrappedMethods = Object.fromEntries(
     Object.entries(methods).map(([name, run]) => [
       name,
-      chatgpt
-        ? (params: Params | undefined, event: H3Event) =>
-            run(params ?? {}, event).catch(sketchError)
-        : (params: Params | undefined, event: H3Event) => run(params ?? {}, event),
+      // Engines serve extensions on 2026-07-28 only, where every request carries its headers.
+      async (params: Params | undefined, event: H3Event) => {
+        checkNameHeader(event.req.headers, name, params ?? {})
+        return run(params ?? {}, event)
+      },
     ]),
   )
 
@@ -1015,7 +1016,7 @@ export function createEventsBinding(
     try {
       id = jsonRpcIdOf(body)
     } catch (error) {
-      return errorResponse(error, null, false, chatgpt)
+      return errorResponse(error, null, false)
     }
 
     const run = Object.hasOwn(methods, method) ? methods[method] : undefined
@@ -1028,7 +1029,6 @@ export function createEventsBinding(
         }),
         id,
         false,
-        chatgpt,
       )
     }
 
@@ -1038,12 +1038,11 @@ export function createEventsBinding(
       return jsonRpcResponse({ jsonrpc: '2.0', id, result }, 200)
     } catch (error) {
       if (isHandlerRefusal(error)) throw error
-      return errorResponse(error, id, false, chatgpt)
+      return errorResponse(error, id, false)
     }
   }
 
   return {
-    chatgpt,
     // Served by every engine as a toolkit extension on 2026-07-28, and via
     // `dispatchLegacy` / `stream` for 2025-* and SSE push streams.
     extension: defineMcpExtension({
@@ -1375,7 +1374,6 @@ function unsupportedDriverName(storage: McpEventsStorage, prefix: string): strin
 function webhookMethods(
   events: readonly McpCatalogEvent[],
   webhook: McpWebhookOptions,
-  chatgpt: boolean,
   report: (delivery: McpEventDelivery) => void,
   typeOf: (params: Params) => McpCatalogEvent,
   /** The shape each event type's schemas have now. */
@@ -1461,7 +1459,6 @@ function webhookMethods(
   function principalLimitError() {
     return new McpError({
       code: RESOURCE_EXHAUSTED,
-      status: 429,
       message: 'Too many webhook subscriptions for this principal.',
       data: { limit: 'subscriptions', max: maxSubscriptionsPerPrincipal },
     })
@@ -1470,7 +1467,6 @@ function webhookMethods(
   function endpointLimitError() {
     return new McpError({
       code: RESOURCE_EXHAUSTED,
-      status: 429,
       message: 'Too many active webhook subscriptions on this endpoint.',
       data: { limit: 'subscriptions', max: maxSubscriptions },
     })
@@ -1679,7 +1675,6 @@ function webhookMethods(
     if (!found)
       throw new McpError({
         code: FORBIDDEN,
-        status: 403,
         message: 'Webhook subscriptions require an authenticated caller.',
       })
     return found
@@ -1858,7 +1853,7 @@ function webhookMethods(
           subscriptionName: subscription.name,
           principal: subscription.principal,
           eventId: occurrence.eventId,
-          webhookId: webhookId(occurrence),
+          webhookId: webhookId(),
           body: JSON.stringify({
             ...wireOccurrence(subscription.name, { ...occurrence, data }, new Date().toISOString()),
             cursor: advance ? position : subscription.cursor,
@@ -1917,7 +1912,7 @@ function webhookMethods(
       }
       return
     }
-    const wid = webhookId(occurrence)
+    const wid = webhookId()
     const tag = await principalTagOf(subscription.principal)
     const key = pendingKeyOf(tag, 'occurrence', subscription.id, wid)
     const delay = RETRY_SCHEDULE_MS[0] ?? 60_000
@@ -1977,7 +1972,7 @@ function webhookMethods(
       webhookId: `msg_terminated_${randomId()}`,
       body: JSON.stringify({
         type: 'terminated',
-        error: { ...error, code: chatgpt ? sketchCode(error.code) : error.code },
+        error,
       }),
       attempts: 0,
       nextAt: Date.now(),
@@ -2124,8 +2119,9 @@ function webhookMethods(
     return stats
   }
 
-  function webhookId(occurrence: McpEventOccurrence): string {
-    return chatgpt ? occurrence.eventId : `msg_${randomId()}`
+  // Unique per message, never the eventId, which every matching subscription shares.
+  function webhookId(): string {
+    return `msg_${randomId()}`
   }
 
   return {
@@ -2225,7 +2221,6 @@ function webhookMethods(
         if (!(await getSubscription(id, type.name)))
           throw new McpError({
             code: NOT_FOUND,
-            status: 404,
             message: 'No subscription matches this event, these arguments and this URL.',
             data: { kind: 'subscription' },
           })

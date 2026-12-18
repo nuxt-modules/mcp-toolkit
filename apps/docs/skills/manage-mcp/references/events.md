@@ -38,4 +38,4 @@ With `check`, webhook subscribers can replay from a cursor; pass `emit({ eventId
 
 ## ChatGPT dialect
 
-`eventsOptions.chatgpt` (default `true`) speaks ChatGPT's draft dialect: top-level `capabilities.events`, `webhook-id` equal to `eventId`, `-32015` for a failed callback. See https://mcp-toolkit.nuxt.dev/1.x/core/events.
+`eventsOptions.chatgpt` (default `true`) only adds the top-level `capabilities.events` ChatGPT reads. Errors always use SEP-3415's codes (`-32023` to `-32027`) in-band with HTTP 200, `webhook-id` is random per message, and 2026-07-28 `events/*` requests need an `Mcp-Name` header matching `params.name` (`400`/`-32020` otherwise). The official SDK's `EventsClientExtension` (2.6.0+) works on both engines. See https://mcp-toolkit.nuxt.dev/1.x/core/events/observability-compatibility.
