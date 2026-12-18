@@ -18,7 +18,7 @@ Models trained on 0.x generate removed APIs by default. Check every definition a
 
 ## Start
 
-Install `@nuxtjs/mcp-toolkit@beta` and a Standard Schema library such as Zod. Inspect the installed version; unversioned installs select stable 0.x while `latest` remains there. Requires Nuxt 4.6 or later and a Nitro server builder.
+Install `@nuxtjs/mcp-toolkit` and a Standard Schema library such as Zod. Inspect the installed version: 0.x (the `0x` tag) has a different API. Requires Nuxt 4.6 or later and a Nitro server builder.
 
 ```ts
 export default defineNuxtConfig({
@@ -71,7 +71,7 @@ Prompts return a string for one user message, or an explicit `messages` result. 
 
 Cache reusable application functions with Nitro `defineCachedFunction`, leaving tool input/output schemas in place. Use `nitropack/runtime` in Nuxt 4/Nitro 2 or `nitro/cache` in Nitro 3. Define the cached function outside the handler, specify `name`, set `maxAge` in seconds, and choose `swr` explicitly. Hash all data-selection arguments, including verified identity for private results; authorization must run on every invocation before calling the cached function. Follow the host version’s storage and lifecycle requirements.
 
-The current beta has no tool-level `cache` option or typed top-level `inputExamples` helper. For schema examples, use JSON Schema annotations (Zod 4: `.meta({ examples })`). `_meta` is standard MCP extension metadata, but `_meta.inputExamples` is a custom convention that clients may ignore. Do not describe it as a required or universally supported API. See the complete [tool examples](references/tools.md).
+1.0 has no tool-level `cache` option or typed top-level `inputExamples` helper. For schema examples, use JSON Schema annotations (Zod 4: `.meta({ examples })`). `_meta` is standard MCP extension metadata, but `_meta.inputExamples` is a custom convention that clients may ignore. Do not describe it as a required or universally supported API. See the complete [tool examples](references/tools.md).
 
 ## Endpoints and discovery
 

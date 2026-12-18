@@ -131,7 +131,7 @@ const socials = [
               to="/1.x/getting-started/introduction"
               class="hover:text-highlighted transition-colors"
             >
-              1.x beta
+              1.x docs
             </NuxtLink>
           </div>
         </div>

@@ -11,7 +11,7 @@
       <div class="flex items-center text-[18px] text-zinc-400">
         Nuxt MCP Toolkit
         <div class="w-[4px] h-[4px] mx-[12px] bg-zinc-600" />
-        <span class="text-[#00DC82]">v1.x beta</span>
+        <span class="text-[#00DC82]">v1.x</span>
       </div>
       <h1 class="m-0 mt-4 text-[60px] font-medium leading-[1.06] tracking-[-0.035em] text-white text-center">
         Expose your Nuxt app to any AI
