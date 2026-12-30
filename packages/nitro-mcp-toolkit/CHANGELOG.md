@@ -1,5 +1,13 @@
 # nitro-mcp-toolkit
 
+## 1.0.0-beta.17
+
+### Patch Changes
+
+- [#659](https://github.com/nuxt-modules/mcp-toolkit/pull/659) [`f9f3896`](https://github.com/nuxt-modules/mcp-toolkit/commit/f9f3896558811b76f32472deae19c527ec4a4312) Thanks [@renovate](https://github.com/apps/renovate)! - Keep retrying webhook delivery wide events at `warn` level with `evlog` 2.41 and later. `evlog` 2.41 automatically elevates `5xx` wide events to `error` unless the level is set explicitly, so a transient `503` webhook retry now sets `logger.setLevel('warn')`.
+
+- [#661](https://github.com/nuxt-modules/mcp-toolkit/pull/661) [`f92e690`](https://github.com/nuxt-modules/mcp-toolkit/commit/f92e69075b384abbfc9a8d99d9d9129ac7a1fc32) Thanks [@evara0](https://github.com/evara0)! - Fix a false MCP route conflict when Nitro 3 prerenders a page during a production build.
+
 ## 1.0.0-beta.16
 
 ### Minor Changes

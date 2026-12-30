@@ -1,5 +1,15 @@
 # @nuxtjs/mcp-toolkit
 
+## 1.0.0-beta.17
+
+### Patch Changes
+
+- [#661](https://github.com/nuxt-modules/mcp-toolkit/pull/661) [`f92e690`](https://github.com/nuxt-modules/mcp-toolkit/commit/f92e69075b384abbfc9a8d99d9d9129ac7a1fc32) Thanks [@evara0](https://github.com/evara0)! - Fix a false MCP route conflict when Nitro 3 prerenders a page during a production build.
+
+- [#417](https://github.com/nuxt-modules/mcp-toolkit/pull/417) [`d0b825b`](https://github.com/nuxt-modules/mcp-toolkit/commit/d0b825b2ad5e658fed2490084edc274e4cbdf71f) Thanks [@onmax](https://github.com/onmax)! - Drop the `@nuxt/devtools-kit` runtime dependency by refreshing DevTools custom tabs directly through the `devtools:customTabs:refresh` Nuxt hook.
+- Updated dependencies [[`f9f3896`](https://github.com/nuxt-modules/mcp-toolkit/commit/f9f3896558811b76f32472deae19c527ec4a4312), [`f92e690`](https://github.com/nuxt-modules/mcp-toolkit/commit/f92e69075b384abbfc9a8d99d9d9129ac7a1fc32)]:
+  - nitro-mcp-toolkit@1.0.0-beta.17
+
 ## 1.0.0-beta.16
 
 ### Minor Changes
