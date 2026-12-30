@@ -550,6 +550,24 @@ describe('the mcp() module', () => {
     await guarded.close()
   })
 
+  it('mounts each server once when the prerenderer inherits virtual modules', async () => {
+    const prerenderer = await createNitro({
+      rootDir: fixtureDir,
+      dev: false,
+      preset: 'nitro-prerender',
+      virtual: { ...nitro.options.virtual },
+      modules,
+    })
+
+    try {
+      const routes = prerenderer.options.handlers.map((handler) => handler.route)
+      expect(routes.filter((route) => route === '/mcp')).toHaveLength(1)
+      expect(routes.filter((route) => route === '/admin/mcp')).toHaveLength(1)
+    } finally {
+      await prerenderer.close()
+    }
+  })
+
   it('refuses two servers on one route', () => {
     expect(() => mcp().setup(nitro)).toThrow(/Two MCP servers are mounted on \/mcp/)
   })
