@@ -1938,13 +1938,16 @@ describe('webhook resilience and DX', () => {
     expect(limited).toHaveLength(7)
     expect(verifications).toBe(3)
 
+    const liveIndex = burst.findIndex((res) => res.result)
+    const liveUrl = `https://alice.example/cb?i=${liveIndex}`
+
     // Refreshing an existing live subscription while at 3/3 succeeds without consuming a new slot.
     const refresh = await rpc(
       handler,
       'events/subscribe',
       {
         name: 'release.quota',
-        delivery: { mode: 'webhook', url: 'https://alice.example/cb?i=0', secret },
+        delivery: { mode: 'webhook', url: liveUrl, secret },
       },
       { headers: { 'x-user': 'alice' } },
     )
@@ -2002,7 +2005,7 @@ describe('webhook resilience and DX', () => {
       'events/unsubscribe',
       {
         name: 'release.quota',
-        delivery: { mode: 'webhook', url: 'https://alice.example/cb?i=0' },
+        delivery: { mode: 'webhook', url: liveUrl },
       },
       { headers: { 'x-user': 'alice' } },
     )
