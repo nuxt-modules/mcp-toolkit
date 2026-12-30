@@ -386,6 +386,8 @@ export function evlog(options: McpEvlogOptions = {}): McpObserver {
           fields,
         )
       } else if (delivery.outcome === 'retrying') {
+        // evlog >= 2.41 elevates 5xx wide events to `error` unless the level is set explicitly.
+        logger.setLevel('warn')
         logger.warn(
           `MCP webhook delivery retrying for ${delivery.name} (attempt ${delivery.attempts})`,
           fields,
