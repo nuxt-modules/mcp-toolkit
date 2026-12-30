@@ -228,7 +228,7 @@ export function createModule(options: McpModuleOptions, nitro2 = false) {
 
       const registryId = `#mcp/${slug}/registry`
 
-      if (handlerId in nitro.options.virtual) {
+      if (servedHandlers(nitro).includes(handlerId)) {
         throw configError(
           'mcp.ROUTE_CONFLICT',
           `Two MCP servers are mounted on ${route}. ` + 'Give each `mcp()` its own `route`.',
