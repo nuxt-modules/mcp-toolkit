@@ -1,6 +1,7 @@
-import { defineResourceTemplate } from 'h3-mcp'
 import { attachNotify } from './context.ts'
-import { requireScopes } from './scopes.ts'
+import { buildDefinition } from './definition.ts'
+import { asRequestError } from './errors.ts'
+import { isAnonymous, requireAccount, requireScopes } from './scopes.ts'
 import { resolveMeta } from './validate.ts'
 import type { H3Event } from 'h3'
 import type {
@@ -10,11 +11,14 @@ import type {
   ReadResourceResult,
   ResourceDescriptor,
   ResourceTemplateListCallback,
-} from 'h3-mcp'
+} from './spec.ts'
 import type { McpEvent } from './context.ts'
 import type { McpResource } from './definition.ts'
 
 type Awaitable<T> = T | Promise<T>
+
+/** How long clients may cache what a resource read returns. */
+export type McpCacheHints = CacheHints
 
 /**
  * What a resource handler may return: the text of the resource, or a full
@@ -36,10 +40,17 @@ interface McpResourceMetadata {
    * Static definition metadata remains visible.
    */
   scopes?: string[]
+  /**
+   * Callable without a token on an endpoint with `anonymous: true`. Every other
+   * resource there asks the caller to sign in. Cannot be combined with `scopes`:
+   * read `event.context.oauth` in the handler to do more for a signed-in caller.
+   */
+  public?: boolean
+  _meta?: Record<string, unknown>
   mimeType?: string
   icons?: Icon[]
   /** Advertised to clients so they may cache the read. */
-  cache?: CacheHints
+  cache?: McpCacheHints
 }
 
 export interface McpResourceDefinition extends McpResourceMetadata {
@@ -89,7 +100,19 @@ export function defineMcpResource(definition: McpResourceTemplateDefinition): Mc
 export function defineMcpResource(
   definition: McpResourceDefinition | McpResourceTemplateDefinition,
 ): McpResource {
-  const { name, title, description, group, tags, scopes, mimeType, icons, cache } = definition
+  const {
+    name,
+    title,
+    description,
+    group,
+    tags,
+    scopes,
+    public: isPublic,
+    _meta,
+    mimeType,
+    icons,
+    cache,
+  } = definition
   const isStaticUri = isStatic(definition)
 
   return {
@@ -100,8 +123,14 @@ export function defineMcpResource(
     group,
     tags,
     scopes,
+    ...(isPublic ? { public: true } : {}),
+    _meta,
     uri: isStaticUri ? definition.uri : definition.uriTemplate,
-    build(identity, into, notify) {
+    [buildDefinition](identity, into, notify) {
+      const requireAccess = (event: H3Event) => {
+        requireAccount(event, isPublic, 'resource', identity.name)
+        requireScopes(event, scopes, 'resource', identity.name)
+      }
       const advertised = {
         name: identity.name,
         title: identity.title,
@@ -109,7 +138,19 @@ export function defineMcpResource(
         mimeType,
         icons,
         cache,
-        _meta: resolveMeta(identity.group, tags, scopes),
+        _meta: resolveMeta(identity.group, tags, scopes, _meta),
+      }
+      const readWith = async (
+        url: URL,
+        event: H3Event,
+        run: (event: McpEvent) => Awaitable<McpResourceReturn>,
+      ) => {
+        requireAccess(event)
+        try {
+          return toReadResult(url, await run(attachNotify(event, notify)))
+        } catch (error) {
+          throw asRequestError(error, { uri: url.href }, notFoundCode(event))
+        }
       }
 
       if (isStaticUri) {
@@ -117,40 +158,40 @@ export function defineMcpResource(
         into.resources.push({
           ...advertised,
           uri: staticUri,
-          handler: async (url: URL, event: H3Event) => {
-            requireScopes(event, scopes, 'resource', identity.name)
-            return toReadResult(url, await handler(url, attachNotify(event, notify)))
-          },
+          read: (url: URL, event: H3Event) =>
+            readWith(url, event, (mcpEvent) => handler(url, mcpEvent)),
         })
         return
       }
 
       const { uriTemplate, list, complete, handler } = definition
-      into.resourceTemplates.push(
-        defineResourceTemplate({
-          ...advertised,
-          name: identity.name,
-          uriTemplate,
-          list:
-            list &&
-            ((event) => {
-              requireScopes(event, scopes, 'resource', identity.name)
-              return list(event)
-            }),
-          complete:
-            complete &&
-            ((context, event) => {
-              requireScopes(event, scopes, 'resource', identity.name)
-              return complete(context, event)
-            }),
-          handler: async (url: URL, variables: Record<string, string>, event: H3Event) => {
+      into.resourceTemplates.push({
+        ...advertised,
+        uriTemplate,
+        list:
+          list &&
+          ((event) => {
+            // An anonymous `resources/list` still lists the template, without its entries.
+            if (!isPublic && isAnonymous(event)) return []
             requireScopes(event, scopes, 'resource', identity.name)
-            return toReadResult(url, await handler(url, variables, attachNotify(event, notify)))
-          },
-        }),
-      )
+            return list(event)
+          }),
+        complete:
+          complete &&
+          ((context, event) => {
+            requireAccess(event)
+            return complete(context, event)
+          }),
+        read: (url: URL, variables: Record<string, string>, event: H3Event) =>
+          readWith(url, event, (mcpEvent) => handler(url, variables, mcpEvent)),
+      })
     },
   }
+}
+
+/** What the negotiated revision calls a missing resource: 2025-era revisions used -32002. */
+function notFoundCode(event: H3Event): number {
+  return event.context.mcp?.era === 'legacy' ? -32002 : -32602
 }
 
 export type { ResourceDescriptor }

@@ -121,8 +121,9 @@ function releaseConfig() {
  * tags, so an early per-package release still gets a bounded range instead of
  * the entire history.
  */
-function previousTag(name, currentTag) {
-  const scoped = git('tag', '--list', `${name}@*`, '--sort=-creatordate')
+function previousTag(name, currentTag, head) {
+  // `--merged` keeps the range on this release line: 0.x on main and 1.x on v1 tag concurrently.
+  const scoped = git('tag', '--list', `${name}@*`, '--merged', head, '--sort=-creatordate')
     .split('\n')
     .filter(t => t && t !== currentTag)
   if (scoped.length > 0) return scoped[0]
@@ -151,6 +152,30 @@ async function pullsForCommit(repo, sha, token) {
     return []
   }
   return await res.json()
+}
+
+const titleTypeLabels = {
+  feat: 'feature',
+  fix: 'bug',
+  build: 'build',
+  ci: 'ci',
+  docs: 'documentation',
+  enhancement: 'enhancement',
+  perf: 'performance',
+  style: 'style',
+  test: 'test',
+  refactor: 'refactor',
+  revert: 'revert',
+}
+
+/** The label `label-pr.yml` would give a conventional title, plus `!` → breaking. */
+function labelsFromTitle(title) {
+  const match = title.match(/^(\w+)(?:\(([^)]*)\))?(!)?:/)
+  if (!match) return []
+  const [, type, scope, breaking] = match
+  if (breaking || type === 'breaking') return ['breaking']
+  if (type === 'chore') return scope === 'deps' ? ['dependencies'] : []
+  return titleTypeLabels[type] ? [titleTypeLabels[type]] : []
 }
 
 /** Render in GitHub's own shape, so the result reads like a generated release. */
@@ -207,8 +232,8 @@ async function main() {
       continue
     }
 
-    const previous = previousTag(name, tag)
     const head = process.env.RELEASE_NOTES_REF ?? tag
+    const previous = previousTag(name, tag, head)
     const shas = commitsTouching(dir, previous, head)
 
     // One PR can carry several commits; keep first-seen order (newest first).
@@ -218,7 +243,8 @@ async function main() {
         if (!pr.merged_at || seen.has(pr.number)) continue
         const author = pr.user?.login ?? 'unknown'
         if (config.excludedAuthors.includes(author)) continue
-        const labels = (pr.labels ?? []).map(l => l.name)
+        // PRs into v1 or a stacked branch were never labelled; their title is lint-checked on every base.
+        const labels = pr.labels?.length ? pr.labels.map(l => l.name) : labelsFromTitle(pr.title)
         if (labels.some(l => config.excludedLabels.includes(l))) continue
         seen.set(pr.number, {
           number: pr.number,

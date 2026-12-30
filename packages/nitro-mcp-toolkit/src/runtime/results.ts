@@ -1,19 +1,34 @@
-import { HTTPError } from 'h3'
-import type { CallToolResult, ContentBlock, InputRequiredResult } from 'h3-mcp'
+import { formatError } from 'evlog/catalog'
+import { errorGuidance, mcpErrors } from './errors.ts'
+import { envValue } from './oauth/env.ts'
+import type { CallToolResult, ContentBlock, InputRequiredResult } from './spec.ts'
 
 const TOOL_RESULT = Symbol.for('nitro-mcp-toolkit.toolResult')
 
 /** An explicit protocol envelope, including when a tool declares an output schema. */
-export interface McpToolResult {
+export interface McpToolResult<T = unknown> {
   readonly [TOOL_RESULT]: true
   readonly result: CallToolResult
+  /** Phantom structured output marker for outputSchema checking. @internal */
+  readonly __mcpStructuredOutput?: T
 }
 
+export function toolResult<const T>(
+  result: Omit<CallToolResult, 'structuredContent'> & { structuredContent: T },
+): McpToolResult<T>
+export function toolResult(
+  result: Omit<CallToolResult, 'structuredContent'> & {
+    isError: true
+    structuredContent?: undefined
+  },
+): McpToolResult<never>
+export function toolResult(result: CallToolResult): McpToolResult<unknown>
 export function toolResult(result: CallToolResult): McpToolResult {
   return { [TOOL_RESULT]: true, result }
 }
 
-function isExplicitResult(value: unknown): value is McpToolResult {
+/** @internal */
+export function isExplicitResult(value: unknown): value is McpToolResult {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -63,13 +78,15 @@ function textBlock(text: string): ContentBlock[] {
  * value goes straight to `structuredContent` for the engine to validate.
  * Sniffing it for protocol keys instead would break any schema that happens
  * to describe a `content` array, and the schema could never be satisfied.
+ * Without a schema, an object result is structured content too, but only when
+ * it serializes to a JSON object: 2025 revisions refuse anything else there.
  *
  * @internal
  */
 export function toCallToolResult(value: unknown, hasOutputSchema: boolean): CallToolResult {
   if (isExplicitResult(value)) return toCallToolResult(value.result, false)
-  if (hasOutputSchema && isObject(value)) {
-    return { content: textBlock(JSON.stringify(value, null, 2)), structuredContent: value }
+  if (hasOutputSchema && value !== undefined) {
+    return { content: textBlock(JSON.stringify(value)), structuredContent: value }
   }
   if (typeof value === 'string') {
     return { content: textBlock(value) }
@@ -85,17 +102,21 @@ export function toCallToolResult(value: unknown, hasOutputSchema: boolean): Call
   }
 
   if (!isCallToolResult(value)) {
-    return { content: textBlock(JSON.stringify(value, null, 2)) }
+    const text = JSON.stringify(value)
+    return text.startsWith('{')
+      ? { content: textBlock(text), structuredContent: value }
+      : { content: textBlock(text) }
   }
 
   if (value.isError && !value.content?.length) {
-    const text = value.structuredContent
-      ? JSON.stringify(value.structuredContent)
-      : 'Tool execution failed'
+    const text =
+      value.structuredContent !== undefined
+        ? JSON.stringify(value.structuredContent)
+        : 'Tool execution failed'
     return { ...value, content: textBlock(text) }
   }
 
-  if (value.structuredContent && !value.content?.length) {
+  if (value.structuredContent !== undefined && !value.content?.length) {
     return { ...value, content: textBlock(JSON.stringify(value.structuredContent)) }
   }
 
@@ -103,23 +124,47 @@ export function toCallToolResult(value: unknown, hasOutputSchema: boolean): Call
 }
 
 /**
- * Turn a thrown value into an error result, so a throwing handler answers the
- * client in-band instead of failing the whole request.
+ * The value a handler threw, keyed by the error result it became, so observers
+ * receive the original error rather than its text.
  *
  * @internal
  */
-export function toErrorResult(error: unknown): CallToolResult {
-  if (error instanceof HTTPError) {
-    let text = `[${error.status}] ${error.message}`
-    if (error.data != null) {
-      text += `\n${JSON.stringify(error.data, null, 2)}`
-    }
-    return { content: textBlock(text), isError: true }
-  }
-  if (error instanceof Error) {
-    return { content: textBlock(error.message), isError: true }
-  }
-  return { content: textBlock(String(error)), isError: true }
+export const thrownErrors = new WeakMap<object, unknown>()
+
+function guidedText(error: Error): string | undefined {
+  const guidance = errorGuidance(error)
+  if (!guidance) return undefined
+  const lines = [formatError(error)]
+  if (guidance.data !== undefined) lines.push(JSON.stringify(guidance.data))
+  return lines.join('\n')
+}
+
+function errorResult(error: unknown, tool: string): CallToolResult {
+  const guided = error instanceof Error ? guidedText(error) : undefined
+  if (guided) return { content: textBlock(guided), isError: true }
+
+  console.error(`[nitro-mcp-toolkit] The tool ${JSON.stringify(tool)} failed:`, error)
+  const text =
+    envValue(['NODE_ENV']) === 'development'
+      ? error instanceof Error
+        ? error.message
+        : String(error)
+      : formatError(mcpErrors.TOOL_FAILED({ tool }))
+  return { content: textBlock(text), isError: true }
+}
+
+/**
+ * Turn a thrown value into an error result, so a throwing handler answers the
+ * client in-band instead of failing the whole request. Only H3, Nitro, Nuxt and
+ * evlog errors, which exist to reach a client, keep their message; any other
+ * error is logged and stays on the server outside development.
+ *
+ * @internal
+ */
+export function toErrorResult(error: unknown, tool: string): CallToolResult {
+  const result = errorResult(error, tool)
+  thrownErrors.set(result, error)
+  return result
 }
 
 /**

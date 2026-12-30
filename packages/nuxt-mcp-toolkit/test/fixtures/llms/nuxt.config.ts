@@ -9,6 +9,14 @@ type FixtureConfig = NuxtConfig & {
 
 const config: FixtureConfig = {
   modules: [MyModule, 'nuxt-llms'],
+  mcp: {
+    install: true,
+    servers: {
+      default: {},
+      admin: { discovery: false },
+      internal: { discovery: false, llms: true, install: true },
+    },
+  },
   llms: {
     domain: 'https://fixture.test',
     title: 'Fixture',
@@ -19,11 +27,6 @@ const config: FixtureConfig = {
         links: [{ title: 'Home', href: 'https://fixture.test/' }],
       },
     ],
-  },
-  mcp: {
-    name: 'Fixture MCP',
-    description: 'Fixture MCP server used in tests.',
-    browserRedirect: 'https://docs.fixture.test/mcp',
   },
 }
 

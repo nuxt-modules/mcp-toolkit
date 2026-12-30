@@ -1,7 +1,7 @@
 {
   "name": "nitro-mcp-toolkit",
-  "version": "0.4.0",
-  "description": "Framework-agnostic MCP server toolkit built directly on Nitro v3 and h3-mcp.",
+  "version": "1.0.0-beta.16",
+  "description": "MCP server toolkit for Nitro 2 and Nitro 3, built on h3-mcp.",
   "keywords": [
     "ai",
     "h3",
@@ -31,6 +31,34 @@
       "types": "./dist/runtime/index.d.mts",
       "import": "./dist/runtime/index.mjs"
     },
+    "./engines/sdk": {
+      "types": "./dist/runtime/engines/sdk.d.mts",
+      "import": "./dist/runtime/engines/sdk.mjs"
+    },
+    "./evlog": {
+      "types": "./dist/runtime/evlog.d.mts",
+      "import": "./dist/runtime/evlog.mjs"
+    },
+    "./install": {
+      "types": "./dist/runtime/install.d.mts",
+      "import": "./dist/runtime/install.mjs"
+    },
+    "./feedback": {
+      "types": "./dist/runtime/feedback.d.mts",
+      "import": "./dist/runtime/feedback.mjs"
+    },
+    "./otel": {
+      "types": "./dist/runtime/otel.d.mts",
+      "import": "./dist/runtime/otel.mjs"
+    },
+    "./posthog": {
+      "types": "./dist/runtime/posthog.d.mts",
+      "import": "./dist/runtime/posthog.mjs"
+    },
+    "./clerk": {
+      "types": "./dist/runtime/clerk.d.mts",
+      "import": "./dist/runtime/clerk.mjs"
+    },
     "./oauth/clerk": {
       "types": "./dist/runtime/oauth/clerk.d.mts",
       "import": "./dist/runtime/oauth/clerk.mjs"
@@ -43,19 +71,37 @@
       "types": "./dist/runtime/oauth/workos.d.mts",
       "import": "./dist/runtime/oauth/workos.mjs"
     },
+    "./oauth/accounts": {
+      "types": "./dist/runtime/oauth/accounts.d.mts",
+      "import": "./dist/runtime/oauth/accounts.mjs"
+    },
     "./servers": {
       "types": "./dist/runtime/servers.d.mts",
       "import": "./dist/runtime/servers.mjs"
     },
     "./module": {
       "types": "./dist/module/index.d.mts",
-      "import": "./dist/module/index.mjs"
+      "import": "./dist/module/index.mjs",
+      "default": "./dist/module/index.mjs"
     },
     "./testing": {
       "types": "./dist/testing/index.d.mts",
       "import": "./dist/testing/index.mjs"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./module/nitro2": {
+      "types": "./dist/module/nitro2.d.mts",
+      "import": "./dist/module/nitro2.mjs",
+      "default": "./dist/module/nitro2.mjs"
+    },
+    "./oauth/better-auth": {
+      "types": "./dist/runtime/oauth/better-auth.d.mts",
+      "import": "./dist/runtime/oauth/better-auth.mjs"
+    },
+    "./vercel": {
+      "types": "./dist/runtime/vercel.d.mts",
+      "import": "./dist/runtime/vercel.mjs"
+    }
   },
   "publishConfig": {
     "access": "public"
@@ -75,41 +121,77 @@
     "bench:consumer": "node benchmarks/consumer.ts"
   },
   "dependencies": {
+    "h3": "^2.0.8",
     "h3-mcp": "0.2.0",
     "jose": "^6.2.14",
     "pathe": "^2.0.3",
-    "tinyglobby": "^0.2.17"
+    "tinyglobby": "^0.2.17",
+    "yaml": "^2.8.0"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/api-logs": "^0.223.0",
+    "@opentelemetry/context-async-hooks": "^2.12.1",
+    "@opentelemetry/core": "^2.12.1",
+    "@opentelemetry/instrumentation": "^0.223.2",
+    "@opentelemetry/resources": "^2.12.1",
+    "@opentelemetry/sdk-logs": "^0.223.2",
+    "@opentelemetry/sdk-metrics": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
+    "@sentry/core": "11.20.0",
     "@valibot/to-json-schema": "^1.8.0",
-    "@vitest/coverage-v8": "^4.1.12",
-    "h3": "2.0.8",
-    "nitro": "3.0.260610-beta",
+    "@vercel/otel": "^2.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "evlog": "^2.39.0",
+    "hookable": "^6.1.2",
+    "nitro": "3.0.261103-rc",
+    "nitropack": "^2.13.4",
     "obuild": "^0.4.45",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.90.0",
     "publint": "^0.3.25",
+    "rolldown": "^1.2.19",
     "typescript": "~6.0.3",
     "valibot": "^1.5.0",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "zod": "^4.2.0"
   },
   "peerDependencies": {
     "@modelcontextprotocol/client": "^2.0.0",
-    "h3": "^2.0.1-rc.27",
-    "nitro": "3.0.260610-beta || ^3.0.0"
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@opentelemetry/api": "^1.9.0",
+    "@vercel/otel": "^2.3.0",
+    "evlog": ">=2.38.0",
+    "nitro": "3.0.260610-beta || ^3.0.261103-rc || ^3.0.0",
+    "nitropack": "^2.13.4"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/client": {
       "optional": true
     },
+    "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "@vercel/otel": {
+      "optional": true
+    },
+    "evlog": {
+      "optional": true
+    },
     "nitro": {
+      "optional": true
+    },
+    "nitropack": {
       "optional": true
     }
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19"
   }
 }

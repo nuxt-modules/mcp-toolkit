@@ -1,198 +1,163 @@
-# Handlers — Multi-Endpoint Organization
+# Endpoints — 1.0
 
-`defineMcpHandler` defines a custom MCP endpoint with its own middleware, set of tools/resources/prompts, and metadata. Use it to:
+Contents:
 
-- Override the default `/mcp` route (`server/mcp/index.ts`).
-- Mount additional endpoints at `/mcp/<name>` (`server/mcp/handlers/<name>/index.ts`).
-- Filter exposed definitions per request (e.g. `tools: event => getMcpTools({ event, tags: ['public'] })`).
+- Use the default server
+- Add named servers
+- Override inherited options
+- Export the Nuxt handler
+- Choose a route in configuration
+- Keep installation links explicit
+- Export a reusable definition
+- Compose an endpoint
+- Keep identity in the current event
+- Notify the serving endpoint
+- Runtime authentication with discovery
+- Colocated server configuration
 
-## Folder Convention (recommended)
+## Use the default server
 
-Drop a handler folder under `server/mcp/handlers/<name>/` and the toolkit auto-attaches every tool, resource, and prompt inside it to that handler — no manual filters, no `tools: [...]` arrays.
+Without a `servers` option, the module creates one server from its top-level options. It scans `server/mcp` and mounts `/mcp` unless you override `dir` or `route`.
 
-```
-server/mcp/
-├── tools/                            # → /mcp (default handler)
-├── resources/
-├── prompts/
-└── handlers/
-    ├── admin/
-    │   ├── index.ts                  # defineMcpHandler({ middleware: requireAdmin })
-    │   ├── tools/
-    │   │   └── delete-user.ts        # → /mcp/admin (auto)
-    │   └── prompts/
-    │       └── help.ts               # → /mcp/admin (auto)
-    └── apps/
-        ├── index.ts                  # defineMcpHandler({ description: 'Interactive widgets' })
-        └── tools/                    # → /mcp/apps (auto)
-```
-
-```typescript [server/mcp/handlers/admin/index.ts]
-export default defineMcpHandler({
-  description: 'Admin tools — IP-allowlisted, destructive operations.',
-  instructions: 'Always confirm destructive actions with the operator before running.',
-  middleware: async (event) => {
-    const apiKey = getHeader(event, 'authorization')?.replace('Bearer ', '')
-    const user = apiKey ? await verifyAdmin(apiKey).catch(() => null) : null
-    if (user) event.context.user = user
-    // Soft auth: tools use `enabled: e => Boolean(e.context.user)` to hide themselves
-  },
-  // tools / resources / prompts omitted → auto-attached from handlers/admin/{tools,resources,prompts}/
-})
-```
-
-The handler `name` is inferred from the folder (`admin`) and **wins over** anything you set in `index.ts`.
-
-::callout{icon="i-lucide-lightbulb" color="primary"}
-`index.ts` is required, even if it's a one-liner: `export default defineMcpHandler({})`. It's what registers the `/mcp/<name>` route and is where you add `middleware`, `description`, `experimental_codeMode`, etc.
-::
-
-## Default Handler Strategy
-
-The default `/mcp` route obeys `mcp.defaultHandlerStrategy` in `nuxt.config.ts`:
-
-| Value | Behavior |
-| --- | --- |
-| `'orphans'` (default) | Only definitions **not attached** to any named handler. Each definition lives in exactly one place. When no folder handlers exist, every definition is an orphan, so it falls back to "expose everything" — zero-effort back-compat. |
-| `'all'` | Every discovered definition (the kitchen-sink route). Useful when you want a default route on top of specialized ones. |
-
-```typescript [nuxt.config.ts]
+```ts [nuxt.config.ts]
 export default defineNuxtConfig({
+  modules: ['@nuxtjs/mcp-toolkit'],
+  mcp: { name: 'Example MCP', websiteUrl: 'https://example.com/docs/mcp' },
+})
+```
+
+A browser opening the endpoint (`GET`/`HEAD` with `Accept: text/html` and no `text/event-stream`) gets a `302` to `browserRedirect`, which defaults to `/` as in 0.x. Set it to a site path or `http(s)` URL in `nuxt.config.ts` or `defineMcpServer()`, or `false` to answer `406` instead. MCP clients and `<route>/server-card`, `/deeplink`, `/badge.svg` and OAuth routes are never redirected.
+
+## Add named servers
+
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['@nuxtjs/mcp-toolkit'],
   mcp: {
-    defaultHandlerStrategy: 'orphans', // default
+    servers: {
+      default: { dir: 'mcp' },
+      admin: {
+        dir: 'mcp-admin',
+        auth: './server/mcp-admin/auth.ts',
+      },
+    },
   },
 })
 ```
 
-## Function Form (the escape hatch)
+The key `default` uses the top-level route and defaults to the directory `mcp`. Other keys default to `<route>/<key>` and `mcp-<key>`. Set `route` and `dir` explicitly when another layout is clearer.
 
-For cross-cutting cases — "every tool tagged X", "every orphan", "everything except admin" — pass a function that calls one of the `getMcp*` helpers:
+When `servers` is present, only the configured entries exist. A configuration containing only `admin` does not also create a public `/mcp` server.
 
-```typescript [server/mcp/handlers/searchable/index.ts]
-import { defineMcpHandler, getMcpTools } from '@nuxtjs/mcp-toolkit/server'
+## Override inherited options
 
-export default defineMcpHandler({
-  // Every tool tagged 'searchable', regardless of folder
-  tools: event => getMcpTools({ event, tags: ['searchable'] }),
+Each entry inherits the top-level server options. Keep shared identity fields at the top level and put authentication on the intended endpoint. Do not set top-level `auth` and then override a named endpoint with `oauth`: that endpoint would inherit both, which is rejected. Configure those mechanisms per server when they differ.
+
+A server scans each configured root through all Nuxt layers. The app's file wins over the same relative file in an extended layer. See [directory ownership](https://mcp-toolkit.nuxt.dev/1.x/servers/directories-layers).
+
+The old `server/mcp/index.ts` and `server/mcp/handlers/*/index.ts` endpoint conventions are removed. See [migration](https://mcp-toolkit.nuxt.dev/1.x/getting-started/migration#endpoints-handlers-become-servers).
+
+## Export the Nuxt handler
+
+```ts [server/routes/private-mcp.ts]
+import { z } from 'zod'
+import { createMcpHandler, defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+
+const greet = defineMcpTool({
+  name: 'greet',
+  inputSchema: z.object({ name: z.string() }),
+  outputSchema: z.object({ greeting: z.string() }),
+  handler: ({ name }) => ({ greeting: `Hello ${name}!` }),
+})
+
+export default createMcpHandler({
+  name: 'private-tools',
+  auth: { tokens: [process.env.MCP_PRIVATE_TOKEN!] },
+  tools: [greet],
 })
 ```
 
-`getMcpTools`, `getMcpResources`, `getMcpPrompts` return **raw** definitions (with handlers and Zod schemas intact) — exactly what `defineMcpHandler` expects.
+This mounts `/private-mcp`. Use a route without a `.get` or `.post` suffix so the MCP engine can receive every supported HTTP method. Avoid mounting a configured server on the same path.
 
-Clients can subset the catalog per connection with `X-MCP-Tools` (comma-separated names matching `tools/list`). Unknown names return HTTP 400. Applied after custom `tools:` callbacks, `enabled()`, and `mcp:config:resolved`. No custom handler required.
+The Nuxt helper carries the current request and middleware context into H3 v2 and relays streamed-response disconnects. Importing the standalone runtime handler directly into a Nitro 2 Nuxt route skips that integration.
 
-## All `defineMcpHandler` Options
+## Choose a route in configuration
 
-```typescript
-defineMcpHandler({
-  name?: string                   // Required for non-folder handlers; auto-derived from folder otherwise
-  version?: string                // Defaults to mcp.version
-  description?: string            // serverInfo description shown by clients
-  instructions?: string           // System-prompt guidance for LLMs
-  icons?: McpIcon[]               // Server icons in client UIs
-  route?: string                  // Custom mount path (defaults to /mcp/<name>)
-  browserRedirect?: string        // Where to redirect browser GETs
-  middleware?: McpMiddleware      // Request-time auth/logging/etc.
-  tools?: ToolDef[] | ((event) => ToolDef[] | Promise<ToolDef[]>)
-  resources?: ResourceDef[] | ((event) => …)
-  prompts?: PromptDef[] | ((event) => …)
-  experimental_codeMode?: boolean | CodeModeOptions
+For file discovery, choose an explicit route on a server:
+
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['@nuxtjs/mcp-toolkit'],
+  mcp: {
+    servers: {
+      default: { dir: 'mcp', route: '/api/mcp' },
+      reports: { dir: 'mcp-reports', route: '/integrations/reports' },
+    },
+  },
 })
 ```
 
-`description` / `instructions` / `icons` fall back to `mcp.*` from `nuxt.config.ts` if omitted, so you only need to set them per-handler when an endpoint has its own identity.
+A route name does not grant authorization. Configure authentication independently and use verified scopes for private operations.
 
-## Resolution Rule
+## Keep installation links explicit
 
-The toolkit picks where each definition shows up using one deterministic rule based on file location:
+With `mcp: { install: true }`, the module mounts `<route>/deeplink` and `<route>/badge.svg` for every server in `mcp.servers` except those with `discovery: false`; `install` on a server overrides both. 0.x mounted them always, so a migrated app needs `install: true` for its install buttons and badges. A manually composed route does not gain them; build links with `mcpInstallLink` and `mcpInstallBadge` from `@nuxtjs/mcp-toolkit/install`, or publish a client configuration for it.
 
-| Handler config file | Default for `tools \| resources \| prompts: undefined` |
-| --- | --- |
-| `server/mcp/index.ts` | Obeys `defaultHandlerStrategy` |
-| `server/mcp/handlers/<name>/index.ts` | Definitions attributed to `<name>` |
-| `server/mcp/<name>.ts` (top-level) | Every discovered definition (back-compat) |
-| Array | Used as-is |
-| Function `(event) => T[]` | Called per request |
+`mcp: { discovery: true }` publishes every server in `mcp.servers` at `<route>/server-card`, lists it in `/.well-known/ai-catalog.json`, and contributes those links automatically to `nuxt-agent-discovery` via `agent-discovery:extend` when installed; set `discovery: false` on a server whose URL must not be advertised, which also leaves it out of `/llms.txt` (`llms`) and the install routes (`install`) unless the server sets those itself. The card holds the server's identity and URL, never its tools.
 
-## Listing Definitions (`listMcp*` / `getMcp*`)
+See [sharing definitions](https://mcp-toolkit.nuxt.dev/1.x/servers/composition), [OAuth metadata](https://mcp-toolkit.nuxt.dev/1.x/authentication/oauth), and [connection options](https://mcp-toolkit.nuxt.dev/1.x/getting-started/connection).
 
-Read your discovered catalog programmatically — useful for [server cards](https://modelcontextprotocol.io/specification/2025-11-25/basic/server-cards), admin dashboards, sitemaps, or feeding back into a custom handler.
+## Export a reusable definition
 
-| Helper | Returns |
-| --- | --- |
-| `listMcpTools(options?)` | `McpToolSummary[]` (JSON-friendly: `name`, `title`, `description`, `group`, `tags`, `handler`) |
-| `listMcpResources(options?)` | `McpResourceSummary[]` (with `uri`) |
-| `listMcpPrompts(options?)` | `McpPromptSummary[]` |
-| `listMcpDefinitions(options?)` | `{ tools, resources, prompts }` |
-| `getMcpTools(options?)` | `McpToolDefinitionListItem[]` (raw, with handlers + Zod) |
-| `getMcpResources(options?)` | `McpResourceDefinition[]` (raw) |
-| `getMcpPrompts(options?)` | `McpPromptDefinition[]` (raw) |
+```ts [server/shared-mcp/greet.ts]
+import { z } from 'zod'
+import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
 
-Filters (combine with AND semantics):
-
-| Option | Type | Description |
-| --- | --- | --- |
-| `event` | `H3Event` | Apply per-definition `enabled()` guards using request context |
-| `group` | `string \| string[]` | OR-match a group |
-| `tags` | `string \| string[]` | OR-match a tag |
-| `handler` | `string \| string[]` | Definitions attached to one of these named handlers |
-| `orphansOnly` | `boolean` | Only orphan definitions (mutually exclusive with `handler`) |
-
-### Public catalog (server card)
-
-```typescript [server/routes/.well-known/mcp/server-card.json.get.ts]
-import { listMcpDefinitions } from '@nuxtjs/mcp-toolkit/server'
-
-export default defineEventHandler(async (event) => {
-  const { tools, resources, prompts } = await listMcpDefinitions({ event })
-  return {
-    name: 'My MCP Server',
-    description: 'Tools, resources, and prompts exposed by my Nuxt app.',
-    tools: tools.map(t => ({ name: t.name, description: t.description })),
-    resources: resources.map(r => ({ name: r.name, uri: r.uri })),
-    prompts: prompts.map(p => ({ name: p.name, description: p.description })),
-  }
+export default defineMcpTool({
+  name: 'greet',
+  description: 'Greet someone by name',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  inputSchema: z.object({ name: z.string().min(1) }),
+  outputSchema: z.object({ greeting: z.string() }),
+  handler: ({ name }) => ({ greeting: `Hello ${name}!` }),
 })
 ```
 
-### Cached server card
+## Compose an endpoint
 
-```typescript [server/routes/.well-known/mcp/server-card.json.get.ts]
-import { listMcpDefinitions } from '@nuxtjs/mcp-toolkit/server'
+```ts [server/routes/shared-mcp.ts]
+import { createMcpHandler } from '@nuxtjs/mcp-toolkit/server'
+import greet from '../shared-mcp/greet'
 
-export default defineCachedEventHandler(async (event) => {
-  const definitions = await listMcpDefinitions({ event })
-  return { name: 'My MCP Server', ...definitions }
-}, { maxAge: 60 * 60, swr: true })
+const tools = [greet]
+
+export default createMcpHandler({
+  name: 'shared-tools',
+  auth: { tokens: [process.env.MCP_SHARED_TOKEN!] },
+  tools,
+})
 ```
 
-::callout{icon="i-lucide-triangle-alert" color="warning"}
-Skip the cache wrapper if you pass `event` for `enabled()` guards that depend on per-request context (auth, headers) — caching would freeze the response for the first request.
-::
+Place manually shared definitions outside auto-discovered roots when automatic registration is unwanted. Give them explicit names because manual composition does not infer filenames.
 
-### Filter examples
+Collections can be readonly. A factory is optional when it helps inject an application service; exporting a definition directly is sufficient for ordinary reuse.
 
-```typescript
-const adminTools = await listMcpTools({ group: 'admin' })
-const publicOrDocs = await listMcpTools({ tags: ['public', 'docs'] })
-const adminCatalog = await listMcpTools({ handler: 'admin' })
-const orphans = await listMcpTools({ orphansOnly: true })
+## Keep identity in the current event
 
-// Combine: admin tools tagged 'destructive', visible to the current request
-const adminDestructive = await listMcpTools({ event, handler: 'admin', tags: 'destructive' })
-```
+A shared definition receives the current request context and the serving endpoint's notifier. Never capture a caller's identity or token while constructing a shared definition. Resolve identity on each invocation and constrain the application query to that user or tenant.
 
-## Migration Tips
+Do not treat a shared catalog or a tool allowlist as authorization. Keep endpoint credentials, required scopes, and application ownership checks explicit. Keep service caching keyed by all data-selection arguments, including verified identity for private results.
 
-1. **Start small.** Move one handler at a time into `handlers/<name>/`. Existing `tools: [...]` and `tools: ev => [...]` keep working untouched.
-2. **Drop manual filters.** If you were doing `tools: allTools.filter(t => t._meta?.group === 'apps')`, move those tools into `handlers/apps/tools/` and let the system attribute them automatically.
-3. **Wrap-everything handlers.** A top-level handler at `server/mcp/<name>.ts` (e.g. a code-mode wrapper) keeps its current behaviour — it defaults to the full pool. To filter, pass a function: `tools: ev => getMcpTools({ event: ev, ... })`.
-4. **Force the old behaviour.** Set `mcp.defaultHandlerStrategy: 'all'` to keep `/mcp` exposing everything even after you adopt folder handlers.
+## Notify the serving endpoint
 
-## See also
+Notifications are off by default so servers that never push changes do not hold idle `subscriptions/listen` streams open. Set `notifications: true` on the server to enable `event.context.mcp.notifier` and `handler.notify`. Inside a definition, use `event.context.mcp.notifier` for catalog or resource changes. Outside a callback, use the generated endpoint's `notify`. The engine's `event.context.mcp.notify` remains its request-scoped callable function.
 
-- [Handlers overview](https://mcp-toolkit.nuxt.dev/handlers/overview)
-- [Default & custom handlers](https://mcp-toolkit.nuxt.dev/handlers/default-and-custom)
-- [Multi-handler organization](https://mcp-toolkit.nuxt.dev/handlers/organization)
-- [Structure & options](https://mcp-toolkit.nuxt.dev/handlers/structure-and-options)
-- [Listing definitions](https://mcp-toolkit.nuxt.dev/advanced/listing-definitions)
+See [catalog notifications](https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/notifications) and [directory ownership](https://mcp-toolkit.nuxt.dev/1.x/servers/directories-layers).
+
+## Runtime authentication with discovery
+
+An endpoint's `auth` accepts a server-only file path, resolved from the project root (Nuxt aliases and absolute paths also work). The file default-exports `defineMcpAuth({ schemes: ['bearer'], validate })` from `@nuxtjs/mcp-toolkit/server`; `validate` receives the engine credentials and MCP event on each request. Use `useRuntimeConfig()` from `nuxt/server` inside that callback for Nuxt secrets. Keep definitions under the configured `dir`; no manual tool imports or route middleware are needed. Static token options are build-time data. Auth module errors refuse requests, and `auth` cannot be combined with `oauth`.
+
+## Colocated server configuration
+
+Prefer `server/mcp/index.ts` or `server/mcp-admin/index.ts`, default-exporting `defineMcpServer()` from `@nuxtjs/mcp-toolkit/server`, for metadata, instructions and runtime auth callbacks. Keep only routing and directory selection in `mcp.servers`. The index overrides module defaults, with the first configured root containing an index winning across layers. Do not combine index auth with module auth or OAuth. Tools, resources and prompts stay discovered from that endpoint's own directories; do not reintroduce manual definition imports.

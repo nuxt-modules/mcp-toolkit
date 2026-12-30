@@ -11,11 +11,22 @@ export default defineBuildConfig({
       type: 'bundle',
       input: [
         './src/runtime/index.ts',
+        './src/runtime/engines/sdk.ts',
+        './src/runtime/evlog.ts',
+        './src/runtime/feedback.ts',
+        './src/runtime/otel.ts',
+        './src/runtime/posthog.ts',
+        './src/runtime/clerk.ts',
+        './src/runtime/install.ts',
+        './src/runtime/vercel.ts',
         './src/runtime/oauth/clerk.ts',
+        './src/runtime/oauth/better-auth.ts',
         './src/runtime/oauth/okta.ts',
         './src/runtime/oauth/workos.ts',
+        './src/runtime/oauth/accounts.ts',
         './src/runtime/servers.ts',
         './src/module/index.ts',
+        './src/module/nitro2.ts',
         './src/testing/index.ts',
       ],
       rolldown: {
@@ -24,17 +35,33 @@ export default defineBuildConfig({
         external: [
           'nitro',
           'nitro/types',
+          'nitropack/types',
           'h3',
           'h3-mcp',
           'jose',
           'pathe',
           'tinyglobby',
           '@modelcontextprotocol/client',
+          '@modelcontextprotocol/server',
+          '@opentelemetry/api',
+          '@opentelemetry/sdk-trace-base',
+          '@vercel/otel',
+          'evlog',
+          'evlog/toolkit',
         ],
       },
     },
   ],
   hooks: {
+    // obuild externalizes every subpath of a peer dependency. `evlog/catalog` is
+    // inlined instead, so the toolkit's error catalog works without evlog installed.
+    rolldownConfig(config) {
+      if (Array.isArray(config.external)) {
+        config.external = config.external.filter(
+          (entry) => !(entry instanceof RegExp && entry.source === '^evlog\\/'),
+        )
+      }
+    },
     // The dts pass drops triple-slash references, so the declaration of the
     // modules `mcp()` generates has to be re-attached here. Without it, a
     // consumer's `import mcp from '#mcp/mcp/handler'` still resolves at runtime

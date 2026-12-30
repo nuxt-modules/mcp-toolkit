@@ -67,6 +67,102 @@ describe('defineMcpPrompt', () => {
     expect(result.messages[1]).toMatchObject({ role: 'assistant' })
   })
 
+  it('coerces string arguments for primitive schema fields before validation', async () => {
+    const received: unknown[] = []
+    const handler = createMcpHandler({
+      prompts: [
+        defineMcpPrompt({
+          name: 'digest',
+          inputSchema: z.object({
+            days: z.number().int().min(1).max(60).default(7),
+            ratio: z.number().optional(),
+            includeDrafts: z.boolean(),
+            limit: z.number().nullable().optional(),
+            label: z.string(),
+            flagText: z.enum(['true', 'false']).optional(),
+            mixed: z.union([z.string(), z.number()]).optional(),
+          }),
+          handler: (args) => {
+            received.push(args)
+            return JSON.stringify(args)
+          },
+        }),
+      ],
+    })
+    await using client = await createMcpTestClient(handler)
+
+    await client.getPrompt({
+      name: 'digest',
+      arguments: {
+        days: '14',
+        ratio: '-2.5',
+        includeDrafts: 'false',
+        limit: 'null',
+        label: '123',
+        flagText: 'true',
+        mixed: '42',
+      },
+    })
+    await client.getPrompt({
+      name: 'digest',
+      arguments: {
+        includeDrafts: 'true',
+        limit: '25',
+        label: 'true',
+      },
+    })
+
+    expect(received).toEqual([
+      {
+        days: 14,
+        ratio: -2.5,
+        includeDrafts: false,
+        limit: null,
+        label: '123',
+        flagText: 'true',
+        mixed: '42',
+      },
+      {
+        days: 7,
+        includeDrafts: true,
+        limit: 25,
+        label: 'true',
+      },
+    ])
+  })
+
+  it('still rejects invalid string values for number and boolean prompt fields', async () => {
+    const handler = createMcpHandler({
+      prompts: [
+        defineMcpPrompt({
+          name: 'digest',
+          inputSchema: z.object({
+            days: z.number().int().min(1).max(30),
+            includeDrafts: z.boolean(),
+          }),
+          handler: () => 'ok',
+        }),
+      ],
+    })
+    await using client = await createMcpTestClient(handler)
+
+    for (const args of [
+      { days: '', includeDrafts: 'true' },
+      { days: '   ', includeDrafts: 'true' },
+      { days: 'abc', includeDrafts: 'true' },
+      { days: 'Infinity', includeDrafts: 'true' },
+      { days: 'NaN', includeDrafts: 'true' },
+      { days: '3.5', includeDrafts: 'true' },
+      { days: '100', includeDrafts: 'true' },
+      { days: '7', includeDrafts: 'yes' },
+      { days: '7', includeDrafts: '' },
+    ]) {
+      await expect(client.getPrompt({ name: 'digest', arguments: args })).rejects.toThrow(
+        /Invalid prompt arguments/,
+      )
+    }
+  })
+
   // Unlike a tool, `prompts/get` has no `isError` field: a thrown handler
   // error must surface as a JSON-RPC-level error rather than an in-band result.
   it('rejects cleanly when the handler throws, rather than an in-band result', async () => {

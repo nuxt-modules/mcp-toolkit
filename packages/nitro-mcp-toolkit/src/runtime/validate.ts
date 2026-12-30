@@ -1,6 +1,10 @@
+import { definitionSchemas } from './definition.ts'
+import { configError } from './errors.ts'
+import { converterOf, resolveSchema } from './schema.ts'
 import type { McpDefinition, McpDefinitionSummary, McpIdentity, McpResource } from './definition.ts'
+import type { StandardTypedV1 } from './spec.ts'
 
-const KINDS = { tool: 'Tools', resource: 'Resources', prompt: 'Prompts' } as const
+const KINDS = { tool: 'Tools', resource: 'Resources', prompt: 'Prompts', event: 'Events' } as const
 
 /** A definition paired with the name and title it will be registered under. */
 export interface McpRegistration {
@@ -10,12 +14,31 @@ export interface McpRegistration {
 
 function fail(problems: string[]): never {
   const detail = problems.map((problem) => `  - ${problem}`).join('\n')
-  throw new Error(`[nitro-mcp-toolkit] Invalid MCP definitions:\n${detail}`)
+  throw configError('mcp.INVALID_DEFINITIONS', `Invalid MCP definitions:\n${detail}`)
 }
 
 /** Where a definition came from, for error messages that must be actionable. */
 function locate(definition: McpDefinition): string {
   return definition.source ? ` (${definition.source.file})` : ''
+}
+
+// ArkType schemas are functions.
+function isStandardSchema(value: unknown): value is StandardTypedV1 {
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return false
+  const standard: unknown = Reflect.get(value, '~standard')
+  return typeof standard === 'object' && standard !== null
+}
+
+// Thrown later, on `tools/list`, this reaches the client as a bare "Internal error".
+function conversionError(schema: StandardTypedV1, field: string): string | undefined {
+  const resolved = resolveSchema(schema)
+  const converter = resolved && converterOf(resolved)
+  if (!converter) return undefined
+  try {
+    converter[field === 'inputSchema' ? 'input' : 'output']({ target: 'draft-2020-12' })
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
 }
 
 function duplicates(values: string[]): string[] {
@@ -42,10 +65,12 @@ export function resolveMeta(
   group: string | undefined,
   tags: string[] | undefined,
   scopes?: string[],
+  meta?: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
-  if (!group && !tags?.length && !scopes?.length) return undefined
+  if (!group && !tags?.length && !scopes?.length && !meta) return undefined
 
   return {
+    ...meta,
     ...(group ? { group } : {}),
     ...(tags?.length ? { tags } : {}),
     ...(scopes?.length ? { scopes } : {}),
@@ -70,6 +95,7 @@ export function summarize(registrations: readonly McpRegistration[]): McpDefinit
     ...(identity.group ? { group: identity.group } : {}),
     ...(definition.tags?.length ? { tags: [...definition.tags] } : {}),
     ...(definition.scopes?.length ? { scopes: [...definition.scopes] } : {}),
+    ...(definition.public ? { public: true as const } : {}),
     ...(isResource(definition) ? { uri: definition.uri } : {}),
     ...(definition.source ? { file: definition.source.file } : {}),
   }))
@@ -90,8 +116,25 @@ export function resolveDefinitions(definitions: readonly McpDefinition[]): McpRe
 
   for (const definition of definitions) {
     const { name, title } = definition
+    const named = typeof name === 'string' && name.trim() !== ''
 
-    if (typeof name !== 'string' || name.trim() === '') {
+    for (const [field, schema] of Object.entries(definition[definitionSchemas] ?? {})) {
+      if (schema === undefined) continue
+      const where =
+        `In ${named ? `the ${definition.kind} ${JSON.stringify(name)}` : `a ${definition.kind}`}` +
+        `${locate(definition)}, \`${field}\``
+      if (!isStandardSchema(schema)) {
+        problems.push(
+          `${where} is not a Standard Schema.` +
+            ' Wrap a raw shape such as `{ text: z.string() }` in `z.object()`.',
+        )
+        continue
+      }
+      const reason = conversionError(schema, field)
+      if (reason) problems.push(`${where} cannot become JSON Schema: ${reason}`)
+    }
+
+    if (!named) {
       problems.push(`A ${definition.kind} was defined without a name${locate(definition)}.`)
       continue
     }

@@ -1,6 +1,6 @@
 # Catalog benchmarks
 
-The benchmark uses the installed Vitest 4 runner and Tinybench for warmup, timing, statistics and comparisons. All workload and revision orchestration code lives in `catalog.bench.ts`; there is no custom statistics engine.
+The benchmark uses the installed Vitest 5 runner and Tinybench for warmup, timing, statistics and comparisons. All workload and revision orchestration code lives in `catalog.bench.ts`; there is no custom statistics engine.
 
 From the repository root, with Node 24+ and Git and `tar` on `PATH`:
 
@@ -17,11 +17,13 @@ pnpm bench:nitro HEAD^ HEAD --time 1000 --repeats 3
 pnpm bench:nitro HEAD HEAD --time 1000 --repeats 3
 ```
 
-`--time` is the minimum measurement time in milliseconds per benchmark, alongside a minimum of 100 iterations. Warmup runs for at least 500 ms and 20 iterations. Each repeat runs baseline and candidate in fresh Vitest processes, alternating their order. Candidate runs use Vitest's `--compare` against the most recently completed baseline. The default is three repeats; individual reports stay separate rather than being combined by custom aggregation code.
+`--time` is the minimum measurement time in milliseconds per benchmark, alongside a minimum of 100 iterations. Warmup runs for at least 500 ms and 20 iterations. Each repeat runs baseline and candidate in fresh Vitest processes, alternating their order. Within each run, toolkit and bare h3-mcp are measured together with `bench.compare()`. Baseline runs save each result with Vitest's `writeResult`, and candidate runs add the most recently completed baseline to their table with `bench.from()`. The default is three repeats; individual reports stay separate rather than being combined by custom aggregation code.
 
 ## Workloads
 
-Cases cover 10, 100 and 1,000 tools, calling the last tool and reading **every** catalog page, in memory and over loopback HTTP. Each workload compares the toolkit with bare h3-mcp using equivalent Zod schemas and results on the same modern protocol revision. The `subset` case selects one tool; `selection` selects the last 10% of tools in reverse order. These two cases apply only to the toolkit and repeat the same `X-MCP-Tools` header, measuring steady-state selection reuse. They do not measure workloads that change the allowlist every request.
+Cases cover 10, 100 and 1,000 tools, calling the last tool and reading **every** catalog page, in memory and over loopback HTTP. Each workload compares the toolkit with bare h3-mcp using equivalent Zod schemas and results on the same modern protocol revision. The `subset` case selects one tool; `selection` selects the last 10% of tools in reverse order. These two cases apply only to the toolkit and repeat the same `X-MCP-Tools` header, measuring steady-state selection reuse. They do not measure workloads that change the allowlist every request. On the `call` workload, the `observers` case runs the toolkit with three no-op observers implementing every hook, and `hookable` runs `mcpHooksObserver` over a hookable instance, the dispatcher Nitro uses, with a no-op listener on every `mcp:*` hook. Observers sit above the protocol engine, so these cases run only in the default engine's project. A revision without observers ignores the option, so comparing against it shows the cost of observing over the plain path.
+
+The `call` and `catalog` workloads also run `perCaller`: the toolkit with a server `toolEnabled` that allows every tool, which exercises per-caller catalogs without changing what is served. The `large` workload calls a tool whose result holds 2,000 rows (about 300 KB on the wire) and checks every row and the text copy; it runs on a 10-tool catalog only, since a result's size does not depend on the catalog. It compares toolkit, bare h3-mcp and, in the default engine's project, the two observer cases. A revision without `toolEnabled` ignores it, so `perCaller` then measures the plain path.
 
 Fixtures are prepared before measurement and closed afterward. HTTP includes the local server adapter and response consumption, at concurrency 1. Every measured invocation checks HTTP status, tool results or the complete catalog count; repeated pagination cursors and failed responses fail the benchmark. Unit tests cover these assertions.
 
@@ -33,7 +35,7 @@ Every run creates an ignored directory under `benchmarks/results/`. Use `--outpu
 
 The artifact contains:
 
-- `baseline-N.json` and `candidate-N.json`: native Vitest results, including throughput, mean, median, percentiles, relative margin of error and sample counts. Vitest 4's JSON reporter omits individual samples.
+- `baseline-N.json` and `candidate-N.json`: native Vitest results, including throughput, mean, median, percentiles, relative margin of error and sample counts. Vitest's JSON reporter omits individual samples.
 - Matching `.txt` files: Vitest's tables and saved-baseline comparisons.
 - `summary.md`: the complete reports for each repeat, used as the CI job summary.
 - `metadata.json`: commit IDs, environment, dependency versions, measurement settings and hashes.

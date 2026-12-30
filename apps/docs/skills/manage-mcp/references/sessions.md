@@ -1,244 +1,77 @@
-# Sessions — Persistent State
+# Application state — 1.0
 
-By default the MCP server is **stateless** — every request gets a fresh server instance. Enable sessions to maintain state across multiple tool calls, support SSE streaming, and enable elicitation.
+## Separate application state from transport
 
-## Setup
+The modern protocol has no session identifier. Authentication and capabilities belong to the current request. A user preference, draft, or workflow must therefore have an application identity and storage model of its own.
 
-```typescript [nuxt.config.ts]
+The beta removes `mcp.sessions`, `useMcpSession`, and `invalidateMcpSession`. Use application storage keyed by verified user and tenant identity, or explicit opaque handles passed as tool arguments. Reauthorize every read and mutation.
+
+## Store preferences for a verified user
+
+This example uses Nitro 2 storage and requires endpoint OAuth with `preferences:write`:
+
+```ts [server/mcp/tools/save-preferences.ts]
+import { useStorage } from 'nitropack/runtime'
+import { z } from 'zod'
+import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+
+const preferences = z.object({ theme: z.enum(['light', 'dark']) })
+
+export default defineMcpTool({
+  description: 'Save display preferences for the verified user',
+  scopes: ['preferences:write'],
+  annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  inputSchema: preferences,
+  outputSchema: preferences,
+  handler: async (values, event) => {
+    const userId = event.context.oauth?.sub
+    if (!userId) throw new Error('A verified user is required.')
+    await useStorage('mcp').setItem(`preferences:${encodeURIComponent(userId)}`, values)
+    return values
+  },
+})
+```
+
+Configure a durable/shared storage mount for production:
+
+```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['@nuxtjs/mcp-toolkit'],
-  mcp: {
-    sessions: true,
-  },
   nitro: {
-    experimental: { asyncContext: true }, // required by useMcpSession()
+    storage: { mcp: { driver: 'redis', url: process.env.REDIS_URL } },
   },
 })
 ```
 
-Configure timeouts and capacity:
+The storage configuration supplements your OAuth setup; it does not authenticate users. In a multi-tenant application include the verified tenant in the key as well. Choose storage, retention, and concurrency controls for your application's data.
 
-```typescript [nuxt.config.ts]
-export default defineNuxtConfig({
-  mcp: {
-    sessions: {
-      enabled: true,
-      maxDuration: 60 * 60 * 1000, // 1 hour (default: 30 minutes)
-      maxSessions: 1000,           // before new sessions return 503
-    },
-  },
-})
-```
+## Carry a signed continuation
 
-When sessions are on the server assigns an `Mcp-Session-Id` header on `initialize` and the client sends it back on every subsequent request.
-
-Sessions need the Node server runtime: on Cloudflare Workers the transport is stateless, never assigns an id, and `useMcpSession()` throws. `useMcpSession()` works in tool, resource and prompt handlers for server-assigned sessions only — not in `middleware`, and not for an id the client made up.
-
-## `useMcpSession<T>()`
-
-Auto-imported into every server file. Returns a typed key-value store backed by [unstorage](https://unstorage.unjs.io). The composable itself is **synchronous** — only the store methods are async.
-
-```typescript [server/mcp/tools/counter.ts]
+```ts [server/utils/continuation-state.ts]
+import { defineRequestState } from '@nuxtjs/mcp-toolkit/server'
 import { z } from 'zod'
 
-interface CounterSession {
-  counter: number
-}
+const key = process.env.MCP_STATE_SECRET
+if (!key) throw new Error('MCP_STATE_SECRET is required.')
 
-export default defineMcpTool({
-  description: 'Increment a per-session counter',
-  handler: async () => {
-    const session = useMcpSession<CounterSession>()
-    const count = (await session.get('counter')) ?? 0
-    await session.set('counter', count + 1)
-    return `Counter: ${count + 1}`
+export const continuation = defineRequestState<{ draftId: string }>({
+  key,
+  ttlMs: 300_000,
+  bind: (event) => {
+    const { sub } = z.object({ sub: z.string().min(1) }).parse(event.context.oauth)
+    return sub
   },
 })
 ```
 
-TypeScript enforces:
+Use `continuation.seal(payload, event)` when returning a modern input-required result and `continuation.open(event)` before trusting echoed state. The key must be at least 32 UTF-8 bytes and shared across every instance that can resume the flow.
 
-- `session.get('counter')` returns `Promise<number | null>`
-- `session.set('counter', 'wrong')` is a compile error
-- `session.get('unknown_key')` is a compile error
+The binder receives a generic H3 event, so it validates the identity value it reads. Signed state is readable, expires, and is not automatically single-use. Keep secrets out of it. The binding must require a real verified principal; use server-side records when replay prevention is needed. Authorization still runs on every round.
 
-### Untyped store
+See [elicitation](https://mcp-toolkit.nuxt.dev/1.x/core/tools/elicitation) for a complete request/retry example.
 
-```typescript
-const session = useMcpSession()
-await session.set('key', { any: 'value' })
-const data = await session.get('key')
-```
+## Enable legacy protocol sessions when needed
 
-### API
+`mcp.session: true` enables the shared engine's legacy session handling. `session: { maxSessions: 1000 }` bounds its session count; `session: true` applies that same limit of 1000. Sessions never expire: an abandoned session holds its slot until the client sends `DELETE` or the server restarts, so enable them only behind authentication. It does not create a durable user store or change modern requests into session-based requests. Without sessions, legacy `notifications/cancelled` messages are acknowledged and ignored, and a batch containing one is refused with HTTP 400; requests still cancel when their response stream closes.
 
-| Method | Description |
-| --- | --- |
-| `get(key)` | Retrieve a value (returns `null` if missing) |
-| `set(key, value)` | Store a value |
-| `remove(key)` | Delete a key |
-| `has(key)` | Check if a key exists |
-| `keys()` | List all keys in the session |
-| `clear()` | Remove all data from the session |
-| `storage` | Access the underlying unstorage instance |
-
-All methods except `storage` are asynchronous.
-
-## Common Patterns
-
-### Notepad (accumulating data across tool calls)
-
-```typescript [server/mcp/tools/add-note.ts]
-import { z } from 'zod'
-
-interface NotesSession {
-  notes: { text: string, createdAt: string }[]
-}
-
-export default defineMcpTool({
-  description: 'Add a note to the session notepad',
-  inputSchema: { note: z.string().describe('Note content') },
-  handler: async ({ note }) => {
-    const session = useMcpSession<NotesSession>()
-    const notes = (await session.get('notes')) ?? []
-    notes.push({ text: note, createdAt: new Date().toISOString() })
-    await session.set('notes', notes)
-    return `Note added (${notes.length} total).`
-  },
-})
-```
-
-```typescript [server/mcp/tools/get-notes.ts]
-interface NotesSession {
-  notes: { text: string, createdAt: string }[]
-}
-
-export default defineMcpTool({
-  description: 'Retrieve all notes from the session notepad',
-  handler: async () => {
-    const session = useMcpSession<NotesSession>()
-    const notes = (await session.get('notes')) ?? []
-    if (notes.length === 0) return 'No notes yet.'
-    return notes
-  },
-})
-```
-
-### Multi-Step Wizard
-
-```typescript [server/mcp/tools/wizard.ts]
-import { z } from 'zod'
-
-interface WizardSession {
-  step: number
-  answers: Record<string, string>
-}
-
-export default defineMcpTool({
-  description: 'Guide the user through a setup wizard',
-  inputSchema: {
-    answer: z.string().optional().describe('Answer to the previous question'),
-  },
-  handler: async ({ answer }) => {
-    const session = useMcpSession<WizardSession>()
-    const state = (await session.get('step')) ?? 0
-    const answers = (await session.get('answers')) ?? {}
-
-    const questions = ['What is your name?', 'Pick a framework?', 'Add tests?']
-    if (state > 0 && answer) {
-      answers[questions[state - 1]] = answer
-      await session.set('answers', answers)
-    }
-    if (state >= questions.length) {
-      await session.clear()
-      return `Done! Answers: ${JSON.stringify(answers, null, 2)}`
-    }
-
-    await session.set('step', state + 1)
-    return questions[state]
-  },
-})
-```
-
-### Per-Session Rate Limiting
-
-```typescript
-interface RateLimitSession {
-  calls: { ts: number }[]
-}
-
-export default defineMcpTool({
-  description: 'Rate-limited operation',
-  handler: async () => {
-    const session = useMcpSession<RateLimitSession>()
-    const now = Date.now()
-    const window = 60_000
-    const limit = 10
-
-    const calls = ((await session.get('calls')) ?? []).filter(c => now - c.ts < window)
-    if (calls.length >= limit) {
-      throw createError({ statusCode: 429, message: 'Slow down (10 req/min limit).' })
-    }
-    calls.push({ ts: now })
-    await session.set('calls', calls)
-
-    return 'OK'
-  },
-})
-```
-
-## Storage Backends
-
-Sessions use Nitro's storage layer. By default, two in-memory drivers are auto-registered:
-
-```typescript
-nitroOptions.storage['mcp:sessions'] = { driver: 'memory' }
-nitroOptions.storage['mcp:sessions-meta'] = { driver: 'memory' }
-```
-
-For production, override with a persistent driver (Redis, Cloudflare KV, file system):
-
-```typescript [nuxt.config.ts]
-export default defineNuxtConfig({
-  mcp: { sessions: true },
-  nitro: {
-    storage: {
-      'mcp:sessions': {
-        driver: 'redis',
-        url: process.env.REDIS_URL,
-      },
-      'mcp:sessions-meta': {
-        driver: 'redis',
-        url: process.env.REDIS_URL,
-      },
-    },
-  },
-})
-```
-
-## Invalidating Sessions
-
-Use `invalidateMcpSession()` from middleware when auth state changes (e.g. token revocation) — forces the client to re-initialize:
-
-```typescript [server/mcp/index.ts]
-import { invalidateMcpSession } from '@nuxtjs/mcp-toolkit/server'
-
-export default defineMcpHandler({
-  middleware: async (event) => {
-    const apiKey = getHeader(event, 'authorization')?.replace('Bearer ', '')
-    const user = apiKey ? await verifyApiKey(apiKey).catch(() => null) : null
-
-    if (event.context.user && !user) {
-      // User was logged in but their token is now invalid
-      invalidateMcpSession()
-    }
-    if (user) event.context.user = user
-  },
-})
-```
-
-## See also
-
-- [Sessions docs](https://mcp-toolkit.nuxt.dev/advanced/sessions)
-- [Configuration](https://mcp-toolkit.nuxt.dev/getting-started/configuration) — `mcp.sessions` options
-- [Logging](https://mcp-toolkit.nuxt.dev/advanced/logging) — every wide event auto-tags `mcp.session_id`
+Test the intended legacy client and deployment topology. Keep application state independent of whether a transport session is present.

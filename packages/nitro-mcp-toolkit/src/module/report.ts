@@ -1,10 +1,18 @@
 import { basename, relative } from 'pathe'
 import { glob } from 'tinyglobby'
-import { DEFINITION_DIRS, discoverDefinitions, discoverPlugins } from './discover.ts'
+import {
+  DEFINITION_DIRS,
+  discoverDefinitions,
+  discoverExtensions,
+  discoverMarkdownPrompts,
+  discoverServerConfig,
+  discoverSkills,
+} from './discover.ts'
 import type { DiscoveredDefinition } from './discover.ts'
-import type { Nitro } from 'nitro/types'
+import type { McpModuleOptions } from './options.ts'
+import type { McpNitro } from './nitro.ts'
 
-const SCANNED = new Set<string>(DEFINITION_DIRS)
+const SCANNED = new Set<string>([...DEFINITION_DIRS, 'skills'])
 
 interface NearMiss {
   found: string
@@ -32,12 +40,15 @@ async function nearMisses(dir: string): Promise<NearMiss[]> {
   })
 }
 
-function counted(definitions: DiscoveredDefinition[]): string {
-  return DEFINITION_DIRS.flatMap((dir) => {
-    const count = definitions.filter((definition) => definition.dir === dir).length
+function counted(definitions: DiscoveredDefinition[], skills: number): string {
+  return [
+    ...DEFINITION_DIRS.flatMap((dir) => {
+      const count = definitions.filter((definition) => definition.dir === dir).length
 
-    return count === 0 ? [] : [`${count} ${count === 1 ? dir.slice(0, -1) : dir}`]
-  }).join(', ')
+      return count === 0 ? [] : [`${count} ${count === 1 ? dir.slice(0, -1) : dir}`]
+    }),
+    ...(skills ? [`${skills} ${skills === 1 ? 'skill' : 'skills'}`] : []),
+  ].join(', ')
 }
 
 /**
@@ -48,42 +59,70 @@ function counted(definitions: DiscoveredDefinition[]): string {
  * instance, a renamed folder, `tool/` for `tools/` — is served by nobody and
  * says nothing.
  */
-export function reportDefinitions(nitro: Nitro, route: string, dir: string): void {
+export function reportDefinitions(
+  nitro: McpNitro,
+  route: string,
+  dir: readonly string[],
+  include: McpModuleOptions['include'],
+  discovery: boolean,
+  skillsFolders: readonly string[],
+): void {
   let reported: string | undefined
 
   nitro.hooks.hook('compiled', async () => {
-    const [definitions, plugins, misnamed] = await Promise.all([
-      discoverDefinitions(dir),
-      discoverPlugins(dir),
-      nearMisses(dir),
+    const [modules, prompts, plugins, config, skills, misnamed] = await Promise.all([
+      discoverDefinitions(dir, include),
+      discoverMarkdownPrompts(dir),
+      discoverExtensions(dir),
+      discoverServerConfig(dir),
+      discoverSkills(skillsFolders),
+      Promise.all(
+        dir.map(async (root) => (await nearMisses(root)).map((found) => ({ ...found, root }))),
+      ).then((layers) => layers.flat()),
     ])
+    const definitions = [...modules, ...prompts]
     const current = [
       ...definitions.map((definition) => definition.file),
       ...plugins.map((path) => basename(path)),
-      ...misnamed.map((directory) => directory.found),
+      ...config.map((path) => basename(path)),
+      ...(include?.plugins ?? []),
+      ...skills.map((skill) => `skills/${skill.path}`),
+      ...misnamed.map((directory) => `${directory.root}/${directory.found}`),
     ].join('|')
 
     if (current === reported) return
 
     reported = current
 
-    const where = relative(nitro.options.rootDir, dir) || '.'
+    const where = dir.length
+      ? dir.map((root) => relative(nitro.options.rootDir, root) || '.').join(', ')
+      : 'included modules'
 
-    if (definitions.length === 0) {
+    if (definitions.length === 0 && skills.length === 0) {
       nitro.logger.warn(
         `[mcp] ${route} has no definitions: nothing under ${where}/{${DEFINITION_DIRS.join(',')}}. ` +
           'The route is still mounted, and serves a server with nothing on it.',
       )
     } else {
       const [pluginsFile] = plugins
-      const installed = pluginsFile ? `, with ${basename(pluginsFile)}` : ''
+      const installed = [
+        ...(pluginsFile ? [basename(pluginsFile)] : []),
+        ...config.map((path) => basename(path)),
+        ...(include?.plugins ?? []),
+      ]
+      const withPlugins = installed.length ? `, with ${installed.join(', ')}` : ''
 
-      nitro.logger.info(`[mcp] ${route} serves ${counted(definitions)} from ${where}${installed}`)
+      const published = discovery ? `, published at ${route}/server-card` : ''
+
+      nitro.logger.info(
+        `[mcp] ${route} serves ${counted(definitions, skills.length)} from ${where}${withPlugins}${published}`,
+      )
     }
 
-    for (const { found, expected } of misnamed) {
+    for (const { found, expected, root } of misnamed) {
+      const location = relative(nitro.options.rootDir, root) || '.'
       nitro.logger.warn(
-        `[mcp] ${where}/${found} is not scanned, so nothing in it is served. ` +
+        `[mcp] ${location}/${found} is not scanned, so nothing in it is served. ` +
           `Rename it to ${expected} if that is what you meant.`,
       )
     }

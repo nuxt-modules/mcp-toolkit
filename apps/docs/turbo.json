@@ -1,0 +1,10 @@
+{
+  "$schema": "https://turborepo.dev/schema.v2.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      // The other versions' pages are cloned from their branches at build time, outside Turbo's hash.
+      "cache": false
+    }
+  }
+}

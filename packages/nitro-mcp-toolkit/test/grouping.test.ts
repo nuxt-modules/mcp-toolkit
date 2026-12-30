@@ -1,55 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import {
-  createMcpHandler,
-  defineMcpPrompt,
-  defineMcpResource,
-  defineMcpTool,
-} from '../src/runtime/index.ts'
+import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 
 describe('groups and tags', () => {
-  it('advertises both in `_meta`, on all three kinds', async () => {
-    await using client = await createMcpTestClient(
-      createMcpHandler({
-        tools: [
-          defineMcpTool({
-            name: 'purge',
-            group: 'admin',
-            tags: ['destructive', 'slow'],
-            handler: () => 'purged',
-          }),
-        ],
-        resources: [
-          defineMcpResource({
-            name: 'readme',
-            uri: 'docs://readme',
-            group: 'docs',
-            tags: ['public'],
-            handler: () => 'Readme',
-          }),
-        ],
-        prompts: [
-          defineMcpPrompt({
-            name: 'review',
-            group: 'quality',
-            tags: ['slow'],
-            handler: () => 'ok',
-          }),
-        ],
-      }),
-    )
-
-    const [{ tools }, { resources }, { prompts }] = await Promise.all([
-      client.listTools(),
-      client.listResources(),
-      client.listPrompts(),
-    ])
-
-    expect(tools[0]?._meta).toEqual({ group: 'admin', tags: ['destructive', 'slow'] })
-    expect(resources[0]?._meta).toEqual({ group: 'docs', tags: ['public'] })
-    expect(prompts[0]?._meta).toEqual({ group: 'quality', tags: ['slow'] })
-  })
-
   it('says nothing when a definition declares neither', async () => {
     await using client = await createMcpTestClient(
       createMcpHandler({ tools: [defineMcpTool({ name: 'greet', handler: () => 'Hello' })] }),

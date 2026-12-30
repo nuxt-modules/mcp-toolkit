@@ -1,6 +1,8 @@
 import { H3Event } from 'h3'
 import { describe, expect, it } from 'vitest'
+import * as engine from 'h3-mcp'
 import {
+  defineRequestState,
   getElicitedContent,
   getInputResponses,
   getMissingInputs,
@@ -8,6 +10,7 @@ import {
   mcpElicit,
   mcpElicitUrl,
 } from '../src/runtime/index.ts'
+import { asProtocolError } from '../src/runtime/errors.ts'
 import type { RequestContext } from 'h3-mcp'
 
 function event(mcp: RequestContext = {}): H3Event {
@@ -25,7 +28,60 @@ const confirm = mcpElicit({
   },
 })
 
+// The JSON-RPC error the engines send for what a call throws.
+function protocolErrorOf(run: () => unknown): unknown {
+  try {
+    run()
+  } catch (error) {
+    return asProtocolError(error)
+  }
+  throw new Error('expected the call to throw')
+}
+
 const modern = (): H3Event => event({ era: 'modern', clientCapabilities: { elicitation: {} } })
+
+describe('defineRequestState', () => {
+  const key = 'k'.repeat(32)
+  const withState = (requestState: string) => event({ era: 'modern', requestState })
+
+  // Sealed state outlives a deploy, so the format must stay the one h3-mcp 0.2.0 wrote.
+  it('opens state sealed by h3-mcp 0.2.0, and the reverse', async () => {
+    const owned = defineRequestState<{ step: number }>({ key })
+    const legacy = engine.defineRequestState<{ step: number }>({ key })
+
+    await expect(owned.open(withState(await legacy.seal({ step: 1 })))).resolves.toEqual({
+      step: 1,
+    })
+    await expect(legacy.open(withState(await owned.seal({ step: 2 })))).resolves.toEqual({
+      step: 2,
+    })
+  })
+
+  it('refuses altered, foreign-key and other-caller state as INVALID_REQUEST_STATE', async () => {
+    const sealed = await defineRequestState({ key }).seal({ step: 1 })
+    const bound = defineRequestState({ key, bind: (ev) => ev.req.headers.get('x-user') ?? '' })
+    const alice = event({ era: 'modern' })
+    alice.req.headers.set('x-user', 'alice')
+    const forAlice = await bound.seal({ step: 1 }, alice)
+
+    // Opened one at a time: an eager rejection awaited later counts as unhandled.
+    for (const attempt of [
+      () => defineRequestState({ key }).open(withState(`${sealed.slice(0, -2)}xx`)),
+      () => defineRequestState({ key: 'o'.repeat(32) }).open(withState(sealed)),
+      () => bound.open(withState(forAlice)),
+    ]) {
+      const error = await attempt().then(
+        () => undefined,
+        (reason: unknown) => reason,
+      )
+      expect(asProtocolError(error)).toMatchObject({
+        id: 'mcp.INVALID_REQUEST_STATE',
+        code: -32602,
+        status: 400,
+      })
+    }
+  })
+})
 
 describe('mcpElicit', () => {
   it('builds a form elicitation request', () => {
@@ -67,9 +123,23 @@ describe('inputRequired', () => {
   })
 
   it('refuses a legacy request', () => {
-    expect(() => inputRequired(event({ era: 'legacy' }), { inputRequests: { confirm } })).toThrow(
-      /require protocol version 2026-07-28/,
-    )
+    expect(
+      protocolErrorOf(() =>
+        inputRequired(event({ era: 'legacy' }), { inputRequests: { confirm } }),
+      ),
+    ).toMatchObject({ id: 'mcp.INPUT_UNAVAILABLE', code: -32603 })
+  })
+
+  // A bare `elicitation: {}` means form support only, so a URL request is missing `url`.
+  it('names the capabilities a URL elicitation needs from a form-only client', () => {
+    const signIn = mcpElicitUrl({ message: 'Sign in', url: 'https://example.com/login' })
+    expect(
+      protocolErrorOf(() => inputRequired(modern(), { inputRequests: { confirm, signIn } })),
+    ).toMatchObject({
+      id: 'mcp.MISSING_CLIENT_CAPABILITY',
+      code: -32021,
+      data: { requiredCapabilities: { elicitation: { url: {} } } },
+    })
   })
 
   it('refuses a spec with neither field', () => {

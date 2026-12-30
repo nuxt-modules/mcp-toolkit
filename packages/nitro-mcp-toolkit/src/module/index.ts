@@ -1,47 +1,17 @@
-import { basename, resolve } from 'pathe'
-import { discoverDefinitions, discoverPlugins } from './discover.ts'
-import { resolveModuleOptions } from './options.ts'
-import { reportDefinitions } from './report.ts'
-import { registerServer, slugify } from './servers.ts'
-import { protectedResourceMetadataUrl } from '../runtime/oauth-url.ts'
-import {
-  renderAuthorizationServer,
-  renderHandler,
-  renderOAuth,
-  renderOAuthMetadata,
-  renderRegistry,
-} from './template.ts'
-import { watchDefinitions } from './watch.ts'
+import { fileURLToPath } from 'node:url'
+import { createModule } from './shared.ts'
 import type { McpModuleOptions } from './options.ts'
-import type { McpToolCall } from '../runtime/tool.ts'
+import type { McpEndpoint } from './nitro.ts'
+import type { McpHooks } from '../runtime/hooks.ts'
 import type { NitroModule } from 'nitro/types'
 
-export type {
-  McpModuleOAuthOptions,
-  McpModuleOptions,
-  McpServerOptions,
-  ResolvedMcpModuleOptions,
-} from './options.ts'
+export type { McpModuleOAuthOptions, McpModuleOptions, McpServerOptions } from './options.ts'
 
 declare module 'nitro/types' {
-  interface NitroRuntimeHooks {
-    /**
-     * Fires once per tool call that settles into a result, on every endpoint the
-     * module serves. An error a listener throws reaches the client.
-     *
-     * @example
-     * ```ts
-     * // server/plugins/mcp-metrics.ts
-     * export default definePlugin((nitroApp) => {
-     *   nitroApp.hooks.hook('mcp:tool:called', ({ name, result, durationMs }) => {
-     *     metric('mcp.tool.duration_ms', durationMs, { toolName: name, outcome: result.isError ? 'error' : 'success' })
-     *   })
-     * })
-     * ```
-     */
-    'mcp:tool:called': (call: McpToolCall) => void | Promise<void>
-  }
+  interface NitroRuntimeHooks extends McpHooks {}
 }
+
+export type McpNitroModule = NitroModule & McpEndpoint
 
 /**
  * Serve an MCP endpoint from the files under `dir`: every definition in
@@ -63,96 +33,46 @@ declare module 'nitro/types' {
  * })
  * ```
  */
-const AS_METADATA = '/.well-known/oauth-authorization-server'
-
-/** Which plugins file the handler installs, when the convention is unambiguous. */
-function onePluginsFile(route: string, paths: string[]): string | undefined {
-  if (paths.length > 1) {
-    throw new Error(
-      `[nitro-mcp-toolkit] ${route} has more than one plugins file ` +
-        `(${paths.map((path) => basename(path)).join(', ')}). Keep one.`,
-    )
-  }
-
-  return paths[0]
-}
-
-export default function mcp(options: McpModuleOptions = {}): NitroModule {
-  const { route, dir, server, oauth } = resolveModuleOptions(options)
-  const slug = slugify(route)
+export default function mcp(options: McpModuleOptions = {}): McpNitroModule {
+  const module = createModule(options)
 
   return {
-    name: `mcp:${slug}`,
+    ...module,
     setup(nitro) {
-      const registryId = `#mcp/${slug}/registry`
-      const handlerId = `#mcp/${slug}/handler`
-      const oauthId = `#mcp/${slug}/oauth`
-      const metadataId = `#mcp/${slug}/oauth-metadata`
-      const asId = `#mcp/${slug}/oauth-authorization-server`
-
-      if (handlerId in nitro.options.virtual) {
-        throw new Error(
-          `[nitro-mcp-toolkit] Two MCP servers are mounted on ${route}. ` +
-            'Give each `mcp()` its own `route`.',
-        )
-      }
-
-      const definitionsDir = resolve(nitro.options.rootDir, dir)
-
-      nitro.options.virtual[registryId] = async () =>
-        renderRegistry(await discoverDefinitions(definitionsDir))
-      // Async like the registry: a plugins file written after setup is picked
-      // up by the rebuild the watcher triggers, rather than needing a restart.
-      nitro.options.virtual[handlerId] = async () => {
-        const pluginsPath = onePluginsFile(route, await discoverPlugins(definitionsDir))
-
-        return renderHandler(registryId, server, {
-          ...(oauth ? { oauthId } : {}),
-          ...(pluginsPath ? { pluginsPath } : {}),
-        })
-      }
-      registerServer(nitro, { route, slug, handlerId })
-
-      nitro.options.handlers.push({
-        route,
-        handler: handlerId,
-        // Matches Nitro's own file-based routes: the handler is only loaded
-        // once a request actually asks for it.
-        lazy: true,
-        middleware: false,
+      // Generated modules import `nitro-mcp-toolkit` by name, which a host that only
+      // depends on it through another package, such as Nuxt under pnpm, cannot resolve.
+      nitro.hooks.hook('rollup:before', (_nitro, config) => {
+        config.plugins = [
+          {
+            name: 'nitro-mcp-toolkit:self',
+            async resolveId(
+              this: {
+                resolve: (
+                  source: string,
+                  importer?: string,
+                  options?: object,
+                ) => Promise<{ id: string } | null>
+              },
+              source: string,
+              importer?: string,
+              options?: object,
+            ) {
+              if (!/^nitro-mcp-toolkit(\/|$)/.test(source)) return
+              const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+              return resolved ?? fileURLToPath(import.meta.resolve(source))
+            },
+          },
+          config.plugins,
+        ]
       })
-
-      if (oauth) {
-        const metadataPath = protectedResourceMetadataUrl(oauth.resource).pathname
-
-        nitro.options.virtual[oauthId] = () => renderOAuth(oauth)
-        nitro.options.virtual[metadataId] = () => renderOAuthMetadata(oauthId)
-        nitro.options.handlers.push({
-          route: metadataPath,
-          handler: metadataId,
-          lazy: true,
-          middleware: false,
-        })
-
-        if (
-          oauth.authorizationServer &&
-          !nitro.options.handlers.some((handler) => handler.route === AS_METADATA)
-        ) {
-          nitro.options.virtual[asId] = () => renderAuthorizationServer(oauthId)
-          nitro.options.handlers.push({
-            route: AS_METADATA,
-            handler: asId,
-            lazy: true,
-            middleware: false,
-          })
-        }
-      }
-
-      reportDefinitions(nitro, route, definitionsDir)
-
-      if (nitro.options.dev) {
-        watchDefinitions(nitro, definitionsDir)
-      }
+      module.setup(nitro, {
+        // The release candidates renamed the hook, and redirect only listeners
+        // from the old name, so a call has to name both.
+        async reload() {
+          await nitro.hooks.callHook('build:reload')
+          await nitro.hooks.callHook('rollup:reload')
+        },
+      })
     },
   }
 }

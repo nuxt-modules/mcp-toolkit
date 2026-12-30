@@ -1,16 +1,19 @@
+import { configError } from '../errors.ts'
 import { envValue } from './env.ts'
-import type { McpOAuthSetup } from '../oauth.ts'
+import { connectorOptions } from '../oauth.ts'
+import type { McpOAuthConnectorOptions, McpOAuthOptions, McpOAuthSetup } from '../oauth.ts'
 
 const DEFAULT_AUTH_SERVER = 'default'
 
-export interface OktaOAuthOptions {
+export interface OktaOAuthOptions extends McpOAuthConnectorOptions {
   /**
-   * This MCP endpoint as a resource identifier. Also the default access-token
-   * `aud` — set `audience` if the Okta API uses a different identifier.
+   * This MCP endpoint as a resource identifier: a path on the site's origin,
+   * or a URL. Defaults to the route of the `mcp()` serving it. Also the
+   * default access-token `aud`; set `audience` if the Okta API uses another.
    *
-   * @example 'https://api.example.com/mcp'
+   * @example '/mcp'
    */
-  resource: string
+  resource?: string
   /**
    * Okta hostname, not a URL. Builds `https://{domain}/oauth2/{authorizationServerId}`.
    *
@@ -31,15 +34,15 @@ export interface OktaOAuthOptions {
   authorizationServerId?: string
   /** Access-token `aud`. Defaults to `resource`. */
   audience?: string | string[]
-  scopesSupported?: string[]
 }
 
 function issuerFromDomain(domain: string, authorizationServerId: string): string {
   const host = domain.trim()
 
   if (host.includes('/') || host.includes(':')) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `okta` `domain` is a hostname (acme.okta.com). Pass `issuer` for a full authorization-server URL.',
+    throw configError(
+      'mcp.INVALID_OKTA_CONFIG',
+      '`okta` `domain` is a hostname (acme.okta.com). Pass `issuer` for a full authorization-server URL.',
     )
   }
 
@@ -51,9 +54,11 @@ function issuerFromDomain(domain: string, authorizationServerId: string): string
  * the path-style well-known URL. Org authorization servers issue opaque
  * tokens — those still need `createMcpOAuth({ verify })`.
  */
-export function okta(options: OktaOAuthOptions): McpOAuthSetup {
+export function okta(
+  options: OktaOAuthOptions,
+): McpOAuthSetup & Pick<McpOAuthOptions, 'serviceTokens' | 'apiKeys'> {
   if (options.issuer && options.domain) {
-    throw new Error('[nitro-mcp-toolkit] `okta` takes `issuer` or `domain`, not both.')
+    throw configError('mcp.INVALID_OKTA_CONFIG', '`okta` takes `issuer` or `domain`, not both.')
   }
 
   const authorizationServerId = options.authorizationServerId ?? DEFAULT_AUTH_SERVER
@@ -65,28 +70,29 @@ export function okta(options: OktaOAuthOptions): McpOAuthSetup {
     (fromEnvDomain ? issuerFromDomain(fromEnvDomain, authorizationServerId) : undefined)
 
   if (!issuer) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `okta` needs `issuer` or `domain`, or `OKTA_ISSUER` / `OKTA_DOMAIN`.',
+    throw configError(
+      'mcp.INVALID_OKTA_CONFIG',
+      '`okta` needs `issuer` or `domain`, or `OKTA_ISSUER` / `OKTA_DOMAIN`.',
     )
   }
 
   const normalized = issuer.replace(/\/+$/, '')
 
   if (!normalized.includes('/oauth2/')) {
-    throw new Error(
-      '[nitro-mcp-toolkit] `okta` `issuer` must be a custom authorization server (`https://{domain}/oauth2/{id}`). Org-server tokens are opaque.',
+    throw configError(
+      'mcp.INVALID_OKTA_CONFIG',
+      '`okta` `issuer` must be a custom authorization server (`https://{domain}/oauth2/{id}`). Org-server tokens are opaque.',
     )
   }
 
   return {
-    resource: options.resource,
-    authorizationServers: [normalized],
+    ...connectorOptions(options),
+    issuer: normalized,
+    // `sub` is the user's login by default, often an email; `uid` is the Okta user ID.
+    userIdClaim: 'uid',
     jwt: {
       jwks: `${normalized}/v1/keys`,
-      issuer: normalized,
       ...(options.audience !== undefined ? { audience: options.audience } : {}),
     },
-    ...(options.scopesSupported ? { scopesSupported: options.scopesSupported } : {}),
-    authorizationServer: normalized,
   }
 }

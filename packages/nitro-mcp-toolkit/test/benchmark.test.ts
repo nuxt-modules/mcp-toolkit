@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'pathe'
 import { describe, expect, it } from 'vitest'
-import { exercise } from '../benchmarks/catalog.bench.ts'
+import { LARGE_ROWS, exercise } from '../benchmarks/catalog.bench.ts'
 
 const url = 'http://localhost/mcp'
 
@@ -85,6 +85,26 @@ describe('benchmark workloads', () => {
         'catalog',
       ),
     ).rejects.toThrow(/1 !== 3/)
+  })
+
+  it('checks every row of a large result and its text copy', async () => {
+    const answer = (rows: number, text?: string) => ({
+      url,
+      fetch: async () => {
+        const structuredContent = { rows: Array.from({ length: rows }, (_, id) => ({ id })) }
+        return Response.json({
+          result: {
+            content: [{ type: 'text', text: text ?? JSON.stringify(structuredContent) }],
+            structuredContent,
+          },
+        })
+      },
+    })
+    await expect(exercise(answer(LARGE_ROWS), 10, 'memory', 'large')).resolves.toBe(1)
+    await expect(exercise(answer(LARGE_ROWS - 1), 10, 'memory', 'large')).rejects.toThrow(
+      `${LARGE_ROWS - 1} !== ${LARGE_ROWS}`,
+    )
+    await expect(exercise(answer(LARGE_ROWS, '{}'), 10, 'memory', 'large')).rejects.toThrow()
   })
 
   it('rejects repeating pagination cursors instead of timing an infinite loop', async () => {

@@ -10,6 +10,7 @@ import { gzipSync } from 'node:zlib'
 import { build, createNitro } from 'nitro/builder'
 import { dirname, join, relative, resolve } from 'pathe'
 import { z } from 'zod'
+import { commitOf, extractRevision, git, packageDir, root } from './revision.ts'
 
 const scenarios = ['minimal', 'oauth', 'discovery', 'catalog', 'bare'] as const
 type Scenario = (typeof scenarios)[number]
@@ -129,16 +130,7 @@ async function main() {
   )
   const repeats = Number(values.repeats)
   assert(Number.isSafeInteger(repeats) && repeats > 0)
-  const packageDir = fileURLToPath(new URL('..', import.meta.url))
-  const root = resolve(packageDir, '../..')
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
-  const revision = git(
-    'rev-parse',
-    '--verify',
-    '--end-of-options',
-    `${positionals[0] ?? 'HEAD'}^{commit}`,
-  )
+  const revision = commitOf(positionals[0] ?? 'HEAD')
   const output = resolve(
     values.output ??
       join(
@@ -153,13 +145,9 @@ async function main() {
   const json = (path: string, value: unknown) =>
     writeFile(path, JSON.stringify(value, null, 2) + '\n')
   try {
-    const archive = execFileSync('git', ['archive', revision, 'packages/nitro-mcp-toolkit'], {
-      cwd: root,
-    })
+    const archive = extractRevision(revision, ['packages/nitro-mcp-toolkit'], temporary)
     await writeFile(join(output, 'source.tar'), archive)
-    execFileSync('tar', ['-xf', '-', '-C', temporary], { input: archive })
     const snapshot = join(temporary, 'packages/nitro-mcp-toolkit')
-    await symlink(join(packageDir, 'node_modules'), join(snapshot, 'node_modules'), 'junction')
     execFileSync(process.execPath, [join(packageDir, 'node_modules/obuild/dist/cli.mjs')], {
       cwd: snapshot,
       stdio: 'inherit',
@@ -205,7 +193,7 @@ export default createMcpHandler({
     scenario === 'oauth'
       ? `auth: createMcpOAuth({
     resource: 'https://example.com/mcp',
-    authorizationServers: ['https://auth.example.com'],
+    issuer: ['https://auth.example.com'],
     verify: (token) => token === 'benchmark-token',
   }).auth,`
       : ''
@@ -220,7 +208,7 @@ export default createMcpHandler({
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, source)
       await cp(app, join(output, scenario, 'fixture'), { recursive: true })
-      const contributions: { id: string; renderedLength: number }[] = []
+      const contributions: { id: string; renderedLength: number; eager: boolean }[] = []
       const nitro = await createNitro({
         rootDir: app,
         serverDir: 'server',
@@ -236,15 +224,32 @@ export default createMcpHandler({
             {
               name: 'measure-consumer',
               generateBundle(_options, bundle) {
-                for (const chunk of Object.values(bundle)) {
-                  if (chunk.type === 'chunk')
-                    for (const [id, module] of Object.entries(chunk.modules)) {
-                      contributions.push({
-                        id: id.replaceAll(temporary, '<fixture>').replaceAll(root, '<repo>'),
-                        renderedLength: module.renderedLength,
-                      })
-                    }
+                const chunks = Object.values(bundle).filter((chunk) => chunk.type === 'chunk')
+                const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]))
+                // Chunks that load without verifying a token: entries, other lazy chunks, and their imports.
+                const pending = chunks.filter(
+                  (chunk) =>
+                    chunk.isEntry ||
+                    (chunk.isDynamicEntry &&
+                      !/oauth-jwt\.(ts|mjs)$/.test(chunk.facadeModuleId ?? '')),
+                )
+                const eager = new Set<string>()
+                for (let chunk = pending.pop(); chunk; chunk = pending.pop()) {
+                  if (eager.has(chunk.fileName)) continue
+                  eager.add(chunk.fileName)
+                  for (const file of chunk.imports) {
+                    const imported = byFile.get(file)
+                    if (imported) pending.push(imported)
+                  }
                 }
+                for (const chunk of chunks)
+                  for (const [id, module] of Object.entries(chunk.modules)) {
+                    contributions.push({
+                      id: id.replaceAll(temporary, '<fixture>').replaceAll(root, '<repo>'),
+                      renderedLength: module.renderedLength,
+                      eager: eager.has(chunk.fileName),
+                    })
+                  }
               },
             },
           ],
@@ -263,9 +268,10 @@ export default createMcpHandler({
         if (scenario === 'minimal' || scenario === 'discovery') {
           assert(
             !contributions.some(
-              ({ id, renderedLength }) => id.includes('/jose/') && renderedLength > 0,
+              ({ id, renderedLength, eager }) =>
+                eager && id.includes('/jose/') && renderedLength > 0,
             ),
-            'Unused OAuth code must be removed from the consumer',
+            'JWT verification must load only when a token is verified',
           )
         }
         await json(join(output, scenario, 'modules.json'), contributions)
@@ -296,13 +302,13 @@ export default createMcpHandler({
     await json(join(output, 'results.json'), results)
     const lockfile = await readFile(join(root, 'pnpm-lock.yaml'))
     await writeFile(join(output, 'pnpm-lock.yaml'), lockfile)
-    for (const file of ['consumer.ts', 'consumer-worker.ts'])
+    for (const file of ['consumer.ts', 'consumer-worker.ts', 'revision.ts'])
       await cp(join(packageDir, 'benchmarks', file), join(output, file))
     await json(join(output, 'metadata.json'), {
       revision,
       harnessHashes: Object.fromEntries(
         await Promise.all(
-          ['consumer.ts', 'consumer-worker.ts'].map(async (file) => [
+          ['consumer.ts', 'consumer-worker.ts', 'revision.ts'].map(async (file) => [
             file,
             createHash('sha256')
               .update(await readFile(join(output, file)))

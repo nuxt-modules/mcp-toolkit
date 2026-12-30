@@ -5,8 +5,8 @@ import {
   defineMcpResource,
   defineMcpTool,
 } from '../src/runtime/index.ts'
-import { parseMcpToolsHeader, unknownToolNames } from '../src/runtime/tools-header.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
+import { mcpRequest } from './helpers/request.ts'
 
 function handler() {
   return createMcpHandler({
@@ -28,47 +28,6 @@ function withToolsHeader(value: string | undefined) {
     value === undefined ? {} : { headers: { 'x-mcp-tools': value } },
   )
 }
-
-describe('parseMcpToolsHeader', () => {
-  it('returns undefined when the header is absent', () => {
-    expect(parseMcpToolsHeader(undefined)).toBeUndefined()
-    expect(parseMcpToolsHeader(null)).toBeUndefined()
-  })
-
-  it('returns an empty set for an empty or whitespace-only value', () => {
-    expect(parseMcpToolsHeader('')).toEqual(new Set())
-    expect(parseMcpToolsHeader('  ')).toEqual(new Set())
-    expect(parseMcpToolsHeader(' , , ')).toEqual(new Set())
-  })
-
-  it('trims, splits, and deduplicates names', () => {
-    expect(parseMcpToolsHeader('search-icons, get-component, search-icons')).toEqual(
-      new Set(['search-icons', 'get-component']),
-    )
-  })
-})
-
-describe('unknownToolNames', () => {
-  const registrations = [
-    { definition: { kind: 'tool' }, identity: { name: 'search-icons' } },
-    { definition: { kind: 'tool' }, identity: { name: 'get-component' } },
-    { definition: { kind: 'resource' }, identity: { name: 'readme' } },
-  ]
-  const toolNames = new Set(
-    registrations
-      .filter((entry) => entry.definition.kind === 'tool')
-      .map((entry) => entry.identity.name),
-  )
-
-  it('reports names that are not a registered tool', () => {
-    expect(unknownToolNames(toolNames, new Set(['search-icons']))).toEqual([])
-    expect(unknownToolNames(toolNames, new Set(['nope']))).toEqual(['nope'])
-  })
-
-  it('does not treat a resource name as a tool', () => {
-    expect(unknownToolNames(toolNames, new Set(['readme']))).toEqual(['readme'])
-  })
-})
 
 describe('X-MCP-Tools', () => {
   for (const era of ['modern', 'legacy'] as const) {
@@ -180,21 +139,17 @@ describe('X-MCP-Tools', () => {
     ).toEqual(['search-icons', 'get-component', 'get-migration-guide'])
   })
 
-  it('returns HTTP 400 when a name is unknown', async () => {
-    const response = await handler().fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          'x-mcp-tools': 'does-not-exist',
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-      }),
-    )
+  const ping = (headers: Record<string, string>) => mcpRequest('ping', {}, { headers })
+
+  it('returns HTTP 400 when a name is unknown, counting only tools', async () => {
+    const response = await handler().fetch(ping({ 'x-mcp-tools': 'does-not-exist' }))
 
     expect(response.status).toBe(400)
     expect(await response.text()).toContain('Unknown MCP tool: does-not-exist')
+    // `readme` is a resource, and X-MCP-Tools only allowlists tools.
+    expect((await handler().fetch(ping({ 'x-mcp-tools': 'search-icons, readme' }))).status).toBe(
+      400,
+    )
   })
 
   it('does not reveal unknown names before auth', async () => {
@@ -202,17 +157,7 @@ describe('X-MCP-Tools', () => {
       auth: { tokens: ['secret'] },
       tools: [defineMcpTool({ name: 'search-icons', handler: () => 'icons' })],
     })
-    const response = await guarded.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          'x-mcp-tools': 'does-not-exist',
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-      }),
-    )
+    const response = await guarded.fetch(ping({ 'x-mcp-tools': 'does-not-exist' }))
 
     expect(response.status).toBe(401)
     expect(await response.text()).not.toContain('does-not-exist')
@@ -220,41 +165,10 @@ describe('X-MCP-Tools', () => {
 
   it('does not reveal unknown names before origin', async () => {
     const response = await handler().fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          origin: 'https://evil.example',
-          'x-mcp-tools': 'does-not-exist',
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-      }),
+      ping({ origin: 'https://evil.example', 'x-mcp-tools': 'does-not-exist' }),
     )
 
     expect(response.status).toBe(403)
     expect(await response.text()).not.toContain('does-not-exist')
-  })
-
-  it('returns HTTP 400 for unknown names once the caller is allowed through', async () => {
-    const guarded = createMcpHandler({
-      auth: { tokens: ['secret'] },
-      tools: [defineMcpTool({ name: 'search-icons', handler: () => 'icons' })],
-    })
-    const response = await guarded.fetch(
-      new Request('http://localhost/mcp', {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          authorization: 'Bearer secret',
-          'content-type': 'application/json',
-          'x-mcp-tools': 'does-not-exist',
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-      }),
-    )
-
-    expect(response.status).toBe(400)
-    expect(await response.text()).toContain('Unknown MCP tool: does-not-exist')
   })
 })

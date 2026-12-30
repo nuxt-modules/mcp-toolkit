@@ -9,10 +9,7 @@
     "GITHUB_SHA"
   ],
   "globalEnv": [
-    "AI_GATEWAY_API_KEY",
-    "STUDIO_SSO_URL",
-    "STUDIO_SSO_CLIENT_ID",
-    "STUDIO_SSO_CLIENT_SECRET"
+    "AI_GATEWAY_API_KEY"
   ],
   "globalDependencies": [".env"],
   "tasks": {
@@ -29,6 +26,19 @@
     "dev:prepare": {
       "dependsOn": ["^dev:prepare"],
       "outputs": ["dist/**", ".output/**", ".nuxt/**"]
+    },
+    "@nuxtjs/mcp-toolkit#dev:prepare": {
+      "dependsOn": ["nitro-mcp-toolkit#build"],
+      "outputs": ["dist/**", ".nuxt/**"]
+    },
+    "nitro-mcp-toolkit-playground#dev:prepare": {
+      "dependsOn": ["nitro-mcp-toolkit#build"],
+      "outputs": []
+    },
+    "nitro-mcp-toolkit-playground#dev": {
+      "dependsOn": ["nitro-mcp-toolkit#dev:prepare"],
+      "cache": false,
+      "persistent": true
     },
     "lint": {
       "dependsOn": ["dev:prepare"]
@@ -51,6 +61,9 @@
     },
     "typecheck": {
       "dependsOn": ["dev:prepare"]
+    },
+    "nitro-mcp-toolkit#typecheck": {
+      "dependsOn": ["build"]
     },
     "eval": {
       "cache": false

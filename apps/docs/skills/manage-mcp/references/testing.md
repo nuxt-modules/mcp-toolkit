@@ -1,240 +1,106 @@
-# Testing Guide
+# Testing — 1.0
 
-Comprehensive guide for testing MCP tools with Evalite.
+## Test the protocol contract first
 
-## Setup
+The shared testing helpers live in `@nuxtjs/mcp-toolkit/testing`. `createMcpTestClient` connects a real MCP SDK client to a handler in memory; `textOf` extracts text and `structuredOf<T>` reads typed `structuredContent`:
 
-### Installation
+```ts [test/mcp.test.ts]
+import { expect, it } from 'vitest'
+import { z } from 'zod'
+import { createMcpHandler, defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { createMcpTestClient, structuredOf } from '@nuxtjs/mcp-toolkit/testing'
 
-```bash
-pnpm add -D evalite vitest @ai-sdk/mcp ai
-```
+const handler = createMcpHandler({
+  tools: [defineMcpTool({
+    name: 'greet',
+    inputSchema: z.object({ name: z.string() }),
+    outputSchema: z.object({ greeting: z.string() }),
+    handler: ({ name }) => ({ greeting: `Hello ${name}!` }),
+  })],
+})
 
-### Configuration
-
-Add to `package.json`:
-
-```json
-{
-  "scripts": {
-    "eval": "evalite",
-    "eval:ui": "evalite watch",
-    "eval:verbose": "evalite --verbose"
-  }
+const eras: ('modern' | 'legacy')[] = ['modern', 'legacy']
+for (const era of eras) {
+  it(`returns typed output for ${era} clients`, async () => {
+    await using client = await createMcpTestClient(handler, { era })
+    const result = await client.callTool({ name: 'greet', arguments: { name: 'Ada' } })
+    expect(structuredOf<{ greeting: string }>(result)).toEqual({ greeting: 'Hello Ada!' })
+  })
 }
 ```
 
-Create `.env`:
+Install `vitest` and `@modelcontextprotocol/client@^2` as dev dependencies when using `createMcpTestClient`. Run the tests with `pnpm exec vitest run`.
 
-```bash
-# AI provider key
-OPENAI_API_KEY=your_key_here
+The helper closes the connection with `await using`. Its options include `era`, `headers`, `url`, and client capabilities. Set `era: 'legacy'` as well as modern mode when compatibility matters; one negotiated version does not prove the other.
 
-# MCP server endpoint
-MCP_URL=http://localhost:3000/mcp
-```
+For unit tests of one `defineMcpTool` definition, `invokeMcpTool(tool, args?, { era?, headers?, url?, context? })` runs it through the real MCP pipeline in memory without wiring a handler or installing `@modelcontextprotocol/client`.
 
-## Test Patterns
+For MCP Events, use `listMcpEvents`, `pollMcpEvent`, `streamMcpEvent`, `subscribeMcpEvent`, `unsubscribeMcpEvent`, `verifyMcpWebhookSignature`, and `createMockWebhookReceiver` (or `client.listEvents()`, `client.pollEvent()`, `client.streamEvent()`, `client.subscribeEvent()`, and `client.unsubscribeEvent()` on `createMcpTestClient`). Pass `{ era: 'legacy' }` to test `2025-*` Streamable HTTP clients. `auditMcpHandler` also audits `events/list` for missing descriptions, undocumented parameters, empty delivery modes, and non-strict filter schemas (`loose-event-input-schema`).
 
-### Testing Natural Language Variations
+## Audit catalog hygiene
 
-```typescript
-evalite('Natural Language', {
-  data: async () => [
-    {
-      input: 'Calculate BMI for height 1.75m weight 70kg',
-      expected: [{ toolName: 'bmi-calculator', input: { height: 1.75, weight: 70 } }],
-    },
-    {
-      input: 'What\'s the BMI of someone 1.75 meters tall weighing 70 kilograms?',
-      expected: [{ toolName: 'bmi-calculator', input: { height: 1.75, weight: 70 } }],
-    },
-    {
-      input: 'BMI for 70kg 1.75m person',
-      expected: [{ toolName: 'bmi-calculator', input: { height: 1.75, weight: 70 } }],
-    },
-  ],
-  task: async (input) => {
-    // ... task implementation
-  },
-  scorers: [toolCallAccuracy],
+`auditMcpHandler(handler, options?)` inspects the advertised catalog in memory without `@modelcontextprotocol/client`. It reports `tools/list` UTF-8 bytes and estimated tokens, checks descriptions (`maxDescriptionLength`, default `300`), behavioral `annotations`, parameter descriptions, root `type: "object"` and unreferenced `$defs`/`definitions`, validates prompt tool references (using optional `promptArguments`), and optionally executes `inputSchema.examples` and `_meta.inputExamples` (`executeExamples: 'read-only' | true`):
+
+```ts [test/audit.test.ts]
+import { expect, it } from 'vitest'
+import { auditMcpHandler } from '@nuxtjs/mcp-toolkit/testing'
+
+it('keeps the catalog lean and well-documented', async () => {
+  const report = await auditMcpHandler(handler, {
+    maxCatalogTokens: 4000,
+    executeExamples: 'read-only',
+    strict: true,
+  })
+  expect(report.issues).toEqual([])
+  expect(report.ok).toBe(true)
 })
 ```
 
-### Testing Tool Selection Accuracy
+## Test the Nuxt integration
 
-```typescript
-evalite('Tool Selection', {
-  data: async () => [
-    {
-      input: 'Create a new todo',
-      expected: [{ toolName: 'create-todo' }],
-    },
-    {
-      input: 'List all todos',
-      expected: [{ toolName: 'list-todos' }],
-    },
-    {
-      input: 'Delete todo 123',
-      expected: [{ toolName: 'delete-todo', input: { id: '123' } }],
-    },
-    {
-      input: 'Mark todo 456 as complete',
-      expected: [{ toolName: 'toggle-todo', input: { id: '456' } }],
-    },
-  ],
+Build a real Nuxt consumer for discovery, layers, middleware, generated imports, endpoint ownership, OAuth metadata, streaming, and disconnect behavior. An in-memory test of `fetch` does not exercise the native host route adapter.
+
+Use real HTTP requests to verify unauthenticated rejection, valid access, wrong audience/issuer, expired tokens, missing scopes, and concurrent user isolation. Provider login and client refresh also need tests with your actual authorization server and intended MCP clients.
+
+For modern input-required flows, test capability checks, accepted and declined input, resumed validation, state tampering/expiry, and reauthorization. Keep ordinary arguments available for older clients.
+
+## Evaluate model tool selection
+
+Model evals answer a different question: does a chosen model understand the advertised tools and select the right operation? Run them after deterministic protocol tests pass.
+
+Use `toAiSdkTools(handler, { era?, headers?, url? })` to bridge an in-memory handler directly into Vercel AI SDK's `generateText` and Evalite without starting a dev server or installing `@ai-sdk/mcp`:
+
+```ts [test/mcp.eval.ts]
+import { generateText, stepCountIs } from 'ai'
+import { evalite } from 'evalite'
+import { toolCallAccuracy } from 'evalite/scorers'
+import { toAiSdkTools } from '@nuxtjs/mcp-toolkit/testing'
+import { handler } from './setup'
+
+const model = process.env.EVAL_MODEL
+if (!model) throw new Error('Set EVAL_MODEL to a model available through your configured provider.')
+
+evalite('Greeting tool selection', {
+  data: async () => [{
+    input: 'Use the greeting tool to greet Ada.',
+    expected: [{ toolName: 'greet', input: { name: 'Ada' } }],
+  }],
   task: async (input) => {
-    // ... task implementation
-  },
-  scorers: [toolCallAccuracy],
-})
-```
-
-### Testing Multi-Step Workflows
-
-```typescript
-evalite('Multi-Step Workflows', {
-  data: async () => [
-    {
-      input: 'First list all items, then get details for item 123',
-      expected: [
-        { toolName: 'list-items' },
-        { toolName: 'get-item', input: { id: '123' } },
-      ],
-    },
-  ],
-  task: async (input) => {
-    const mcp = await createMCPClient({
-      transport: { type: 'http', url: MCP_URL },
+    const tools = await toAiSdkTools(handler)
+    const result = await generateText({
+      model,
+      prompt: input,
+      tools,
+      stopWhen: stepCountIs(3),
     })
-    try {
-      const result = await generateText({
-        model: 'openai/gpt-4o',
-        prompt: input,
-        tools: await mcp.tools(),
-        maxSteps: 5,  // Allow multiple tool calls
-      })
-      return result.toolCalls ?? []
-    }
-    finally {
-      await mcp.close()
-    }
+    return result.steps.flatMap(step => step.toolCalls)
   },
-  scorers: [toolCallAccuracy],
+  scorers: [({ output, expected }) => toolCallAccuracy({ actualCalls: output, expectedCalls: expected })],
 })
 ```
 
-### Testing Edge Cases
+Install `evalite`, `vitest`, and `ai`. Run with `pnpm exec evalite` or `pnpm exec evalite watch`. When evaluating a live remote HTTP server instead, use `createMCPClient` from `@ai-sdk/mcp` and close it in a `finally` block. Never run destructive production tools as an eval fixture.
 
-```typescript
-evalite('Edge Cases', {
-  data: async () => [
-    {
-      input: 'Calculate BMI with height 0',
-      expected: [{ toolName: 'bmi-calculator', input: { height: 0, weight: 70 } }],
-    },
-    {
-      input: 'Get item with no ID',
-      expected: [], // Should not call tool with missing required param
-    },
-  ],
-  task: async (input) => {
-    // ... task implementation
-  },
-  scorers: [toolCallAccuracy],
-})
-```
+Multi-step results inspect all steps rather than only the final response. Pin dependencies in your eval project and consult the [AI SDK MCP guide](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools) when upgrading.
 
-## Running Tests
-
-### Command Line
-
-```bash
-# Start MCP server
-pnpm dev
-
-# Run evals (in another terminal)
-pnpm eval
-
-# Verbose output
-pnpm eval:verbose
-```
-
-### With UI
-
-```bash
-# Start server
-pnpm dev
-
-# Launch UI (in another terminal)
-pnpm eval:ui
-```
-
-Visit `http://localhost:3006` to see results.
-
-## Debugging Failed Tests
-
-### Enable Verbose Logging
-
-```typescript
-evalite('Debug Test', {
-  data: async () => [...],
-  task: async (input) => {
-    console.log('Input:', input)
-    const result = await generateText({ ... })
-    console.log('Tool calls:', result.toolCalls)
-    return result.toolCalls ?? []
-  },
-  scorers: [toolCallAccuracy],
-})
-```
-
-### Check Tool Descriptions
-
-Tools with unclear descriptions may not be selected:
-
-```typescript
-// ❌ Poor description
-description: 'Does something'
-
-// ✅ Clear description
-description: 'Calculate Body Mass Index from height and weight'
-```
-
-### Verify Input Schemas
-
-```typescript
-inputSchema: {
-  // Always add .describe()
-  height: z.number().describe('Height in meters'),
-  weight: z.number().describe('Weight in kilograms'),
-}
-```
-
-## CI/CD Integration
-
-### GitHub Actions
-
-```yaml
-name: MCP Evals
-
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: pnpm/action-setup@v2
-      - uses: actions/setup-node@v3
-        with:
-          node-version: 20
-          cache: 'pnpm'
-
-      - run: pnpm install
-      - run: pnpm dev &
-      - run: sleep 10  # Wait for server
-      - run: pnpm eval
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-```
+Record model/provider, client revision, fixture inputs, expected calls, and failure examples. Evals complement contract tests; they do not establish protocol conformance or compatibility with every host.

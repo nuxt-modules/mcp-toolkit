@@ -7,22 +7,23 @@ defineProps({
     required: true,
   },
 })
+
 const { copy, copied } = useClipboard()
 </script>
 
 <template>
-  <label>
+  <div class="relative inline-flex items-center w-full sm:w-auto max-w-full">
     <UInput
       :model-value="value"
       size="lg"
-      disabled
-      class="w-68"
+      readonly
+      aria-label="Install command"
+      class="w-full sm:w-88"
+      :ui="{
+        base: 'font-mono text-xs sm:text-[13px] pr-10 cursor-copy select-all',
+      }"
+      @click="copy(value)"
     >
-      <div
-        class="absolute inset-0"
-        :class="[copied ? 'cursor-default' : 'cursor-copy']"
-        @click="copy(value)"
-      />
       <template #trailing>
         <UButton
           :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'"
@@ -31,10 +32,10 @@ const { copy, copied } = useClipboard()
           :padded="false"
           :ui="{ leadingIcon: 'size-4' }"
           :class="{ 'text-primary hover:text-primary/80': copied }"
-          aria-label="copy button"
-          @click="copy(value)"
+          :aria-label="copied ? 'Copied' : 'Copy command'"
+          @click.stop="copy(value)"
         />
       </template>
     </UInput>
-  </label>
+  </div>
 </template>

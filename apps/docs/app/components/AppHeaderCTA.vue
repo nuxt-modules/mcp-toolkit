@@ -6,7 +6,7 @@ const route = useRoute()
   <div class="hidden md:block">
     <UButton
       v-if="route.path === '/'"
-      to="/getting-started/installation"
+      :to="versionPath(DEFAULT_DOCS_VERSION, '/getting-started/installation')"
       label="Get Started"
       variant="ghost"
       trailing

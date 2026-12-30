@@ -1,182 +1,156 @@
-# Resource Examples
+# Resources — 1.0
 
-`defineMcpResource` exposes read-only data addressable by URI. The toolkit auto-discovers any file under `server/mcp/resources/`. Two shapes:
+Contents:
 
-- **File shorthand** — set `file: '…'` and the toolkit auto-generates the URI, MIME type, and handler.
-- **Standard / template** — set `uri` (string or `ResourceTemplate`) and a `handler`.
+- Publish one concrete URI
+- Return explicit content
+- Use request context
+- Declare a URI template
+- Read callback arguments
+- Protect every application callback
+- Put metadata on the definition
+- Return binary contents
+- Advertise client caching deliberately
+- Report read failures
 
-## File Shorthand (zero handler)
+## Publish one concrete URI
 
-```typescript [server/mcp/resources/readme.ts]
+```ts [server/mcp/resources/help.ts]
+import { defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
+
 export default defineMcpResource({
-  description: 'Project README file',
-  file: 'README.md', // URI auto-generated as file:///…/README.md
+  uri: 'docs://help',
+  description: 'How to use this MCP server',
+  mimeType: 'text/plain',
+  handler: () => 'Use the greet tool to greet someone by name.',
 })
 ```
 
-The MIME type is inferred from the extension (`.md` → `text/markdown`, `.json` → `application/json`, etc.). Override via `metadata.mimeType` if needed.
+This publishes `docs://help` under the name `help`. A URI identifies content in your application; it does not need to be a public HTTP URL or a filesystem path.
 
-## Static Resource (custom URI + handler)
+`name` and `title` are derived from the filename when omitted. Set them explicitly when a different spelling is useful. Duplicate concrete URIs and advertised names within one endpoint fail validation.
 
-```typescript [server/mcp/resources/config.ts]
+## Return explicit content
+
+```ts [server/mcp/resources/release-notes.ts]
+import { defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
+
 export default defineMcpResource({
-  description: 'Application configuration',
-  uri: 'config:///app',
-  metadata: { mimeType: 'application/json' },
-  handler: async (uri) => ({
+  uri: 'docs://release-notes',
+  description: 'Release notes for this application',
+  mimeType: 'text/markdown',
+  handler: uri => ({
     contents: [{
-      uri: uri.toString(),
-      mimeType: 'application/json',
-      text: JSON.stringify({
-        environment: process.env.NODE_ENV,
-        apiUrl: process.env.API_URL,
-        features: { darkMode: true, analytics: false },
-      }, null, 2),
+      uri: uri.href,
+      mimeType: 'text/markdown',
+      text: '# Release notes\n\nThe MCP endpoint supports typed results.',
     }],
   }),
 })
 ```
 
-## Database Resource (with caching)
+The contents URI is the requested address. Keep content MIME metadata accurate so clients can render it appropriately. See [file operations](https://mcp-toolkit.nuxt.dev/1.x/guides/files-as-resources) for a real file-backed resource.
 
-```typescript [server/mcp/resources/users.ts]
-import { useDrizzle } from '~/server/utils/drizzle'
-import { users as usersTable } from '~/server/db/schema'
+## Use request context
+
+A static handler receives `(uri, event)`. Read verified user or tenant identity from the current event, and apply it to every private data query. A shared definition must not capture a user's identity at initialization.
+
+See [templates](https://mcp-toolkit.nuxt.dev/1.x/core/resources/resource-templates) when the URI contains variables, or [metadata and errors](https://mcp-toolkit.nuxt.dev/1.x/core/resources/define-resources) for binary content and client cache hints.
+
+## Declare a URI template
+
+```ts [server/mcp/resources/guides.ts]
+import { defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
+import { z } from 'zod'
+
+const guides: Record<string, string> = {
+  installation: 'Install the module and add it to nuxt.config.ts.',
+  caching: 'Cache reusable application work with Nitro cached functions.',
+}
 
 export default defineMcpResource({
-  description: 'List recent users',
-  uri: 'db:///users',
-  metadata: { mimeType: 'application/json' },
-  cache: '1m',
-  handler: async (uri) => {
-    const users = await useDrizzle().select().from(usersTable).limit(100)
-    return {
-      contents: [{
-        uri: uri.toString(),
-        mimeType: 'application/json',
-        text: JSON.stringify(users, null, 2),
-      }],
-    }
+  uriTemplate: 'docs://guides/{slug}',
+  description: 'Read an application guide',
+  mimeType: 'text/plain',
+  list: () => Object.keys(guides).map(slug => ({
+    name: slug,
+    uri: `docs://guides/${slug}`,
+  })),
+  complete: ({ argument }) => ({
+    values: Object.keys(guides).filter(slug => slug.startsWith(argument.value)),
+  }),
+  handler: (_uri, variables) => {
+    const { slug } = z.object({ slug: z.string().min(1) }).parse(variables)
+    const guide = guides[slug]
+    if (guide === undefined) throw new Error('Guide not found')
+    return guide
   },
 })
 ```
 
-## Template Resource (URI variables)
+The toolkit compiles `uriTemplate` through the shared engine's template helper. Do not construct an SDK `ResourceTemplate` or use the old nested resource metadata contract.
 
-For URI patterns with placeholders, pass a `ResourceTemplate` from the SDK:
+## Read callback arguments
 
-```typescript [server/mcp/resources/user.ts]
-import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
+| Callback | Arguments | Return |
+| --- | --- | --- |
+| `handler` | `(uri, variables, event)` | Text or `{ contents }` |
+| `list` | `event` | Array of resource descriptors |
+| `complete` | `({ argument, arguments }, event)` | `{ values, total?, hasMore? }` |
+
+`argument` contains the variable name and current prefix. `arguments` contains any already-resolved values sent by the client. Use the current event when suggestions or enumeration depend on verified identity.
+
+`list` returns the descriptor array directly, rather than a nested `{ resources }` object. Listing a template and reading a member are separate operations. Validate application-specific identifiers before accessing a database or storage.
+
+## Protect every application callback
+
+A resource's `scopes` gate reads, template enumeration, and completion. Missing scopes prevent application callbacks from running. Unauthorized template enumeration fails `resources/list`; the toolkit does not quietly return a partial list. Static definition metadata remains visible after endpoint authentication.
+
+See [OAuth scopes](https://mcp-toolkit.nuxt.dev/1.x/authentication/scopes) and [resource organization](https://mcp-toolkit.nuxt.dev/1.x/servers/catalogs).
+
+## Put metadata on the definition
+
+`description`, `mimeType`, `icons`, `group`, `tags`, `scopes`, and `_meta` are top-level properties. MCP `_meta` carries extension metadata; use typed toolkit properties for groups, tags, and scopes.
+
+## Return binary contents
+
+```ts [server/mcp/resources/pixel.ts]
+import { defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
 
 export default defineMcpResource({
-  description: 'Fetch a user by ID',
-  uri: new ResourceTemplate('user:///{id}', { list: undefined }),
-  metadata: { mimeType: 'application/json' },
-  handler: async (uri, { id }) => {
-    const user = await getUser(String(id))
-    if (!user) {
-      throw createError({ statusCode: 404, message: `User ${id} not found` })
-    }
-    return {
-      contents: [{
-        uri: uri.toString(),
-        mimeType: 'application/json',
-        text: JSON.stringify(user, null, 2),
-      }],
-    }
-  },
+  uri: 'images://pixel',
+  description: 'A one-pixel PNG example',
+  mimeType: 'image/png',
+  handler: uri => ({
+    contents: [{
+      uri: uri.href,
+      mimeType: 'image/png',
+      blob: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+    }],
+  }),
 })
 ```
 
-The second handler argument is the parsed URI variables (`{ id }`). For collections, set `list: () => ({ resources: [...] })` on the template to advertise enumerable items.
+Use `text` for text contents and base64 `blob` for binary contents. Tool media helpers are for tool content blocks; resource contents use the resource result shape.
 
-## Resource with Annotations
+## Advertise client caching deliberately
 
-`metadata.annotations` lets clients prioritize and filter what they show:
+```ts [server/mcp/resources/cached-help.ts]
+import { defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
 
-```typescript
 export default defineMcpResource({
-  description: 'Project README',
-  file: 'README.md',
-  metadata: {
-    mimeType: 'text/markdown',
-    annotations: {
-      audience: ['user', 'assistant'], // who should see it
-      priority: 0.8,                    // 0-1, helps clients pick
-      lastModified: new Date().toISOString(),
-    },
-  },
+  uri: 'docs://help',
+  description: 'How to use this MCP server',
+  mimeType: 'text/plain',
+  cache: { ttlMs: 60_000, cacheScope: 'public' },
+  handler: () => 'Use the greet tool to greet someone by name.',
 })
 ```
 
-Anything else under `metadata` is forwarded as `_meta` in the listing response — handy for custom UI fields.
+Here `cache` is the shared engine's client cache-hint object. It uses milliseconds and does not memoize the handler. Public hints are appropriate only for content that can be reused across authorization contexts. Legacy clients may not understand these modern hints.
 
-## Conditional Visibility (`enabled`)
+To cache server work, use Nitro cached application functions with keys that include verified identity for private data. See [server caching](https://mcp-toolkit.nuxt.dev/1.x/advanced/runtime/caching).
 
-Hide a resource per request — runs after middleware so `event.context` is available:
+## Report read failures
 
-```typescript [server/mcp/resources/private-keys.ts]
-export default defineMcpResource({
-  description: 'Private API keys for the current user',
-  uri: 'config:///keys',
-  enabled: event => Boolean(event.context.user?.isAdmin),
-  metadata: { mimeType: 'application/json' },
-  handler: async (uri) => {
-    const event = useEvent()
-    const keys = await listKeys(event.context.user.id)
-    return {
-      contents: [{
-        uri: uri.toString(),
-        mimeType: 'application/json',
-        text: JSON.stringify(keys),
-      }],
-    }
-  },
-})
-```
-
-## Groups & Tags
-
-Auto-inferred from subfolders — `server/mcp/resources/admin/keys.ts` → `group: 'admin'`. Override explicitly:
-
-```typescript
-export default defineMcpResource({
-  group: 'admin',
-  tags: ['secret'],
-  description: 'Sensitive resource',
-  // ...
-})
-```
-
-`listMcpResources({ group: 'admin' })` and `getMcpResources({ tags: ['secret'] })` filter by these.
-
-## Binary Content
-
-Return `blob` (base64) instead of `text` for binary payloads:
-
-```typescript [server/mcp/resources/logo.ts]
-import { readFile } from 'node:fs/promises'
-
-export default defineMcpResource({
-  description: 'Project logo',
-  uri: 'asset:///logo',
-  metadata: { mimeType: 'image/png' },
-  handler: async (uri) => {
-    const buffer = await readFile('public/logo.png')
-    return {
-      contents: [{
-        uri: uri.toString(),
-        mimeType: 'image/png',
-        blob: buffer.toString('base64'),
-      }],
-    }
-  },
-})
-```
-
-## See also
-
-- [Resources docs](https://mcp-toolkit.nuxt.dev/resources/overview)
-- [Static resources & structure](https://mcp-toolkit.nuxt.dev/resources/static-and-structure)
-- [Templates & handlers](https://mcp-toolkit.nuxt.dev/resources/templates-and-handlers)
-- [Metadata, content & errors](https://mcp-toolkit.nuxt.dev/resources/content-metadata-errors)
+Throw when a read cannot be completed. Resources have no tool-style `isError` result; returning error text inside `contents` would present it as content. Keep public error messages appropriate for callers and record private diagnostics in application logs.

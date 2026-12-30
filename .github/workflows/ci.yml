@@ -59,6 +59,9 @@ jobs:
           - name: Set up pnpm and Node
             uses: ./.github/actions/setup
 
+      - name: Check release policy
+        run: pnpm test:release
+
       - name: Lint
         run: pnpm exec turbo run lint --affected
 
@@ -183,12 +186,11 @@ jobs:
         run: pnpm exec turbo run build --filter='./packages/*'
 
       # nitro-mcp-toolkit runs once below, under coverage, which enforces its
-      # thresholds. @nuxtjs/mcp-toolkit-playground is excluded for the same
-      # reason as in the examples job: nuxt-hub's PGlite migrations need a
-      # real database binding that doesn't exist in CI, and test's
-      # dependsOn: ["build"] would otherwise reach it.
+      # thresholds. Apps are left out: test's dependsOn: ["build"] reaches
+      # them even without a test script, which rebuilt the docs site here, and
+      # the playground's nuxt-hub build needs a database CI doesn't have.
       - name: Test affected packages
-        run: pnpm exec turbo run test --affected --filter='!nitro-mcp-toolkit' --filter='!@nuxtjs/mcp-toolkit-playground'
+        run: pnpm exec turbo run test --affected --filter='./packages/*' --filter='!nitro-mcp-toolkit'
 
       - name: Prepare nitro-mcp-toolkit dist
         run: pnpm exec turbo run dev:prepare --filter=nitro-mcp-toolkit
@@ -209,12 +211,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Decided before setup, which is most of this job's time
+      - name: Check whether nitro-mcp-toolkit changed
+        id: nitro
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}"...HEAD -- packages/nitro-mcp-toolkit pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json .node-version .github/workflows/ci.yml .github/actions/setup | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "nitro-mcp-toolkit untouched, Windows tests skipped"
+          fi
+
       - uses: ./.github/actions/setup
+        if: steps.nitro.outputs.changed == 'true'
         with:
           filters: --filter=nitro-mcp-toolkit
 
-      # A no-op finishes almost instantly when nitro-mcp-toolkit isn't affected
       - name: Test
+        if: steps.nitro.outputs.changed == 'true'
         run: pnpm exec turbo run test --affected --filter=nitro-mcp-toolkit
 
   package:
@@ -250,9 +264,9 @@ jobs:
       - name: Audit published surface
         run: pnpm run lint:package
 
-      - name: Verify packed consumer on Node, Bun and Deno
+      - name: Verify packed consumer on Node, Bun, Deno and workerd
         env:
-          MCP_TEST_RUNTIMES: bun,deno
+          MCP_TEST_RUNTIMES: bun,deno,workerd
         run: npm exec --yes --package=bun@1.4.0 --package=deno@2.9.6 -- pnpm run test:package
 
   publish:

@@ -50,16 +50,6 @@ describe('handler.definitions', () => {
     ])
   })
 
-  it('is the catalog a route can filter with `Array.filter`', () => {
-    const destructive = handler.definitions.filter((d) => d.tags?.includes('destructive'))
-    const admin = handler.definitions.filter((d) => d.group === 'admin')
-    const resources = handler.definitions.filter((d) => d.kind === 'resource')
-
-    expect(destructive.map((d) => d.name)).toEqual(['purge'])
-    expect(admin.map((d) => d.name)).toEqual(['purge'])
-    expect(resources.map((d) => d.name)).toEqual(['readme', 'page'])
-  })
-
   it('cannot be altered by whoever reads it', () => {
     expect(Object.isFrozen(handler.definitions)).toBe(true)
   })

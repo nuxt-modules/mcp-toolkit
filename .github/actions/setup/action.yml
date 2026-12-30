@@ -26,22 +26,51 @@ runs:
   steps:
     - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
 
+    # Restoring node_modules skips both the pnpm store download and the link
+    # step. Only main and v1 save it, so pull requests read their base's entry
+    # instead of each filling the 10 GB repo quota with their own. The key
+    # covers every manifest: a hit skips the install, and with it the
+    # --frozen-lockfile check that a package.json agrees with the lockfile.
+    # Windows keeps a plain install.
+    - name: Restore node_modules
+      id: modules
+      if: inputs.install == 'true' && runner.os != 'Windows'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          node_modules
+          apps/*/node_modules
+          packages/*/node_modules
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version || hashFiles('.node-version') }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'apps/*/package.json', 'packages/*/package.json') }}-${{ inputs.filters }}
+
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version-file: .node-version
         node-version: ${{ inputs.node-version }}
         registry-url: ${{ inputs.registry-url }}
-        cache: pnpm
+        # Nothing reads the store on a node_modules hit. Windows skips it too:
+        # linking is the slow part there, and saving the store took up to 26s.
+        cache: ${{ steps.modules.outputs.cache-hit != 'true' && runner.os != 'Windows' && 'pnpm' || '' }}
 
     - name: Install dependencies
       id: install
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && steps.modules.outputs.cache-hit != 'true'
       # The registry flakes often enough to be worth one retry
       continue-on-error: true
       shell: bash
       run: pnpm install --frozen-lockfile ${{ inputs.filters }}
 
     - name: Install dependencies (retry)
-      if: inputs.install == 'true' && steps.install.outcome == 'failure'
+      if: inputs.install == 'true' && steps.modules.outputs.cache-hit != 'true' && steps.install.outcome == 'failure'
       shell: bash
       run: pnpm install --frozen-lockfile ${{ inputs.filters }}
+
+    - name: Save node_modules
+      if: inputs.install == 'true' && runner.os != 'Windows' && steps.modules.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v1')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          node_modules
+          apps/*/node_modules
+          packages/*/node_modules
+        key: ${{ steps.modules.outputs.cache-primary-key }}

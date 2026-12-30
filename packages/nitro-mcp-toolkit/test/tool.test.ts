@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { createMcpHandler, defineMcpTool } from '../src/runtime/index.ts'
+import {
+  createMcpHandler,
+  defineMcpObserver,
+  defineMcpTool,
+  toolResult,
+} from '../src/runtime/index.ts'
 import { createMcpTestClient } from '../src/testing/index.ts'
 import type { CallToolResult } from '../src/runtime/index.ts'
 
@@ -8,9 +13,10 @@ function serve(...tools: ReturnType<typeof defineMcpTool>[]) {
   return createMcpHandler({ name: 'test', version: '1.0.0', tools })
 }
 
-describe('onToolCall', () => {
-  it('reports each call once it settles, a thrown error as an isError result', async () => {
-    const calls: { name: string; isError: boolean; durationMs: number; path: string }[] = []
+describe('observers', () => {
+  it('reports each tool call once, keeping the error a throwing handler raised', async () => {
+    const thrown = new Error('failed')
+    const ends: { name: string; outcome: string; error: unknown; path: string }[] = []
 
     await using client = await createMcpTestClient(
       createMcpHandler({
@@ -19,29 +25,97 @@ describe('onToolCall', () => {
           defineMcpTool({
             name: 'fail',
             handler: () => {
-              throw new Error('failed')
+              throw thrown
             },
           }),
+          defineMcpTool({
+            name: 'soft',
+            handler: () => ({ content: [{ type: 'text', text: 'no' }], isError: true }),
+          }),
         ],
-        onToolCall: ({ name, result, durationMs, event }) => {
-          calls.push({
-            name,
-            isError: 'isError' in result && result.isError === true,
-            durationMs,
-            path: event.url.pathname,
-          })
-        },
+        observers: [
+          defineMcpObserver({
+            name: 'test',
+            operation: (op) => ({
+              end: ({ outcome, error, durationMs }) => {
+                expect(durationMs).toBeGreaterThanOrEqual(0)
+                ends.push({ name: op.name, outcome, error, path: op.event.url.pathname })
+              },
+            }),
+          }),
+        ],
       }),
     )
 
     await client.callTool({ name: 'ping' })
-    await client.callTool({ name: 'fail' })
+    const failed = await client.callTool({ name: 'fail' })
+    await client.callTool({ name: 'soft' })
 
-    expect(calls.map(({ name, isError, path }) => ({ name, isError, path }))).toEqual([
-      { name: 'ping', isError: false, path: '/mcp' },
-      { name: 'fail', isError: true, path: '/mcp' },
+    expect(failed.isError).toBe(true)
+    expect(ends).toEqual([
+      { name: 'ping', outcome: 'success', error: undefined, path: '/mcp' },
+      { name: 'fail', outcome: 'error', error: thrown, path: '/mcp' },
+      { name: 'soft', outcome: 'tool_error', error: undefined, path: '/mcp' },
     ])
-    for (const call of calls) expect(call.durationMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('keeps an observer that throws away from the client', async () => {
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      await using client = await createMcpTestClient(
+        createMcpHandler({
+          tools: [defineMcpTool({ name: 'ping', handler: () => 'pong' })],
+          observers: [
+            defineMcpObserver({
+              name: 'broken',
+              request: () => {
+                throw new Error('request hook')
+              },
+              operation: () => ({
+                end: () => Promise.reject(new Error('end hook')),
+              }),
+            }),
+          ],
+        }),
+      )
+      const result = await client.callTool({ name: 'ping' })
+      expect(result.content).toEqual([{ type: 'text', text: 'pong' }])
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    } finally {
+      console.error = original
+    }
+    expect(errors.length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('limits.maxBatchSize', () => {
+  it('refuses a legacy batch over the limit before calling any tool', async () => {
+    let calls = 0
+    const handler = createMcpHandler({
+      limits: { maxBatchSize: 1 },
+      tools: [defineMcpTool({ name: 'ping', handler: () => String(++calls) })],
+    })
+    const call = (id: number) => ({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name: 'ping', arguments: {} },
+    })
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+        },
+        body: JSON.stringify([call(1), call(2)]),
+      }),
+    )
+    expect(response.status).toBe(413)
+    expect(calls).toBe(0)
   })
 })
 
@@ -124,7 +198,7 @@ describe('defineMcpTool', () => {
       expect(result.content).toEqual([{ type: 'text', text: expected }])
     })
 
-    it('serializes a plain object as JSON text', async () => {
+    it('sends a plain object as compact JSON text and structuredContent', async () => {
       await using client = await createMcpTestClient(
         serve(
           defineMcpTool({
@@ -135,8 +209,8 @@ describe('defineMcpTool', () => {
       )
 
       const result = await client.callTool({ name: 'value' })
-      expect(result.content).toEqual([{ type: 'text', text: '{\n  "a": 1\n}' }])
-      expect(result.structuredContent).toBeUndefined()
+      expect(result.content).toEqual([{ type: 'text', text: '{"a":1}' }])
+      expect(result.structuredContent).toEqual({ a: 1 })
     })
 
     it('passes a full result through untouched', async () => {
@@ -173,7 +247,51 @@ describe('defineMcpTool', () => {
 
     const result = await client.callTool({ name: 'bmi', arguments: { weightKg: 70, heightM: 2 } })
     expect(result.structuredContent).toEqual({ bmi: 17.5 })
-    expect(result.content).toEqual([{ type: 'text', text: '{\n  "bmi": 17.5\n}' }])
+    expect(result.content).toEqual([{ type: 'text', text: '{"bmi":17.5}' }])
+  })
+
+  it('sends the value its output schema parsed, with defaults and pipes applied', async () => {
+    await using client = await createMcpTestClient(
+      serve(
+        defineMcpTool({
+          name: 'profile',
+          outputSchema: z.object({
+            name: z.string(),
+            tags: z.array(z.string()).default([]),
+            age: z.string().pipe(z.coerce.number()),
+          }),
+          handler: () => ({ name: 'Ada', age: '36' }),
+        }),
+      ),
+    )
+
+    const result = await client.callTool({ name: 'profile' })
+    expect(result.structuredContent).toEqual({ name: 'Ada', tags: [], age: 36 })
+    expect(result.content).toEqual([{ type: 'text', text: '{"name":"Ada","tags":[],"age":36}' }])
+  })
+
+  it('sends the parsed value of an explicit result, keeping its own content', async () => {
+    await using client = await createMcpTestClient(
+      serve(
+        defineMcpTool({
+          name: 'explicit',
+          outputSchema: z.object({ tags: z.array(z.string()).default([]) }),
+          handler: () =>
+            toolResult({ content: [{ type: 'text', text: 'none' }], structuredContent: {} }),
+        }),
+        defineMcpTool({
+          name: 'bare',
+          outputSchema: z.object({ tags: z.array(z.string()).default([]) }),
+          handler: () => toolResult({ content: [], structuredContent: {} }),
+        }),
+      ),
+    )
+
+    const explicit = await client.callTool({ name: 'explicit' })
+    expect(explicit.structuredContent).toEqual({ tags: [] })
+    expect(explicit.content).toEqual([{ type: 'text', text: 'none' }])
+    const bare = await client.callTool({ name: 'bare' })
+    expect(bare.content).toEqual([{ type: 'text', text: '{"tags":[]}' }])
   })
 
   // An output schema is a promise about the return shape, so it must win over
@@ -213,13 +331,15 @@ describe('defineMcpTool', () => {
     )
   })
 
-  it('turns a thrown error into an error result rather than failing the request', async () => {
+  it('turns a thrown error into an error result that keeps its message on the server', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const error = new Error('SELECT * FROM users failed')
     await using client = await createMcpTestClient(
       serve(
         defineMcpTool({
           name: 'boom',
           handler: () => {
-            throw new Error('it broke')
+            throw error
           },
         }),
       ),
@@ -227,6 +347,37 @@ describe('defineMcpTool', () => {
 
     const result = await client.callTool({ name: 'boom' })
     expect(result.isError).toBe(true)
-    expect(result.content).toEqual([{ type: 'text', text: 'it broke' }])
+    expect(result.content).toEqual([
+      {
+        type: 'text',
+        text: expect.stringMatching(
+          /^\[500\] mcp\.TOOL_FAILED: The tool "boom" failed on the server\.\nWhy: .+\nFix: .+\nMore info: https:\/\/mcp-toolkit\.nuxt\.dev\/1\.x\/reference\/errors#mcptool_failed$/,
+        ),
+      },
+    ])
+    expect(JSON.stringify(result.content)).not.toContain('SELECT')
+    expect(logged).toHaveBeenCalledWith('[nitro-mcp-toolkit] The tool "boom" failed:', error)
+    logged.mockRestore()
+  })
+
+  it('sends the message of a thrown error in development', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await using client = await createMcpTestClient(
+      serve(
+        defineMcpTool({
+          name: 'boom',
+          handler: () => {
+            throw new Error('SELECT * FROM users failed')
+          },
+        }),
+      ),
+    )
+
+    expect((await client.callTool({ name: 'boom' })).content).toEqual([
+      { type: 'text', text: 'SELECT * FROM users failed' },
+    ])
+    logged.mockRestore()
+    vi.unstubAllEnvs()
   })
 })
