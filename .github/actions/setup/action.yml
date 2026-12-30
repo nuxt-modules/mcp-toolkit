@@ -24,7 +24,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
     # Restoring node_modules skips both the pnpm store download and the link
     # step. Only main and v1 save it, so pull requests read their base's entry
@@ -43,7 +43,7 @@ runs:
           packages/*/node_modules
         key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version || hashFiles('.node-version') }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'apps/*/package.json', 'packages/*/package.json') }}-${{ inputs.filters }}
 
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .node-version
         node-version: ${{ inputs.node-version }}

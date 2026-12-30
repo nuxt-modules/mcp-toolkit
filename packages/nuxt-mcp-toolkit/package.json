@@ -142,20 +142,20 @@
     }
   },
   "devDependencies": {
-    "@nuxt/devtools": "^3.4.4",
+    "@nuxt/devtools": "^3.4.5",
     "@nuxt/eslint-config": "^1.17.0",
-    "@nuxt/module-builder": "^1.0.3",
+    "@nuxt/module-builder": "^1.0.4",
     "@nuxt/schema": "^4.7.1",
-    "@nuxt/test-utils": "^4.3.4",
+    "@nuxt/test-utils": "^4.5.0",
     "@types/node": "latest",
-    "eslint": "^10.14.0",
-    "evlog": "^2.38.0",
+    "eslint": "^10.17.0",
+    "evlog": "^2.41.0",
     "nuxt": "^4.7.1",
-    "nuxt-llms": "^0.3.1",
+    "nuxt-llms": "^0.3.3",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2",
-    "vue": "^3.5.44",
-    "vue-tsc": "^3.3.14",
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.5",
     "zod": "^4.1.13"
   },
   "publishConfig": {
