@@ -19,16 +19,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "h3": "2.0.8",
+    "h3": "2.1.2",
     "nitro-mcp-toolkit": "workspace:*",
     "zod": "^4.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.6.0",
-    "nitro": "3.0.261103-rc",
-    "oxfmt": "^0.75.0",
-    "oxlint": "^1.90.0",
-    "rolldown": "^1.2.19",
+    "nitro": "3.0.26122300",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "rolldown": "^1.6.0",
     "typescript": "~6.0.3"
   }
 }

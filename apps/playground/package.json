@@ -21,25 +21,25 @@
     "db:migrate": "nuxt db migrate"
   },
   "dependencies": {
-    "@ai-sdk/mcp": "^2.0.88",
-    "@better-auth/api-key": "^1.7.14",
-    "@electric-sql/pglite": "^0.5.14",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "@nuxt/ui": "^4.12.0",
-    "@nuxthub/core": "^0.10.12",
+    "@ai-sdk/mcp": "^2.0.122",
+    "@better-auth/api-key": "^1.7.32",
+    "@electric-sql/pglite": "^0.6.4",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@nuxt/ui": "^4.13.3",
+    "@nuxthub/core": "^0.10.17",
     "@nuxtjs/mcp-toolkit": "workspace:*",
-    "ai": "^7.0.159",
-    "better-auth": "^1.7.14",
+    "ai": "^7.1.21",
+    "better-auth": "^1.7.32",
     "drizzle-orm": "^0.45.4",
-    "evlog": "^2.38.0",
+    "evlog": "^2.41.0",
     "nuxt": "^4.7.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@iconify-json/lucide": "^1.2.149",
-    "@iconify-json/simple-icons": "^1.2.101",
+    "@iconify-json/lucide": "^1.2.170",
+    "@iconify-json/simple-icons": "^1.2.108",
     "@nuxt/eslint-config": "^1.17.0",
     "drizzle-kit": "^0.31.11",
-    "eslint": "^10.14.0"
+    "eslint": "^10.17.0"
   }
 }
