@@ -11,7 +11,7 @@ pnpm install
 pnpm dev
 ```
 
-The template depends on the `@nuxtjs/mcp-toolkit` 1.0 beta and Nuxt 4.7 or later; `package.json` is the source of truth for both versions. For the 0.x template, copy from the `v0` branch (`…/apps/mcp-starter#v0`).
+The template depends on `@nuxtjs/mcp-toolkit` 1.x and Nuxt 4.7 or later; `package.json` is the source of truth for both versions. For the 0.x template, copy from the `v0` branch (`…/apps/mcp-starter#v0`).
 
 The site serves at `http://localhost:3000`; connect an MCP client to `http://localhost:3000/mcp`. See [connection](https://mcp-toolkit.nuxt.dev/getting-started/connection) and [OAuth](https://mcp-toolkit.nuxt.dev/getting-started/oauth). Configure authentication before exposing private data.
 
