@@ -1,6 +1,6 @@
 {
   "name": "nitro-mcp-toolkit",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Framework-agnostic MCP server toolkit built directly on Nitro v3 and h3-mcp.",
   "keywords": [
     "ai",
@@ -84,22 +84,23 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@modelcontextprotocol/client": "2.4.0",
     "@valibot/to-json-schema": "^1.8.0",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "h3": "2.0.8",
-    "nitro": "3.0.260610-beta",
+    "nitro": "3.0.261103-rc",
     "obuild": "^0.4.45",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.90.0",
     "publint": "^0.3.25",
+    "rolldown": "^1.2.19",
     "typescript": "~6.0.3",
     "valibot": "^1.5.0",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "zod": "^4.2.0"
   },
   "peerDependencies": {
     "@modelcontextprotocol/client": "^2.0.0",
     "h3": "^2.0.1-rc.27",
-    "nitro": "3.0.260610-beta || ^3.0.0"
+    "nitro": "3.0.260610-beta || ^3.0.261103-rc || ^3.0.0"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/client": {

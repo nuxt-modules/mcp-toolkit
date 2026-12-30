@@ -181,7 +181,13 @@ export default defineHandler(() =>
 
 Each entry carries `kind`, `name`, `title`, `description`, `group`, `tags`, any `scopes` it requires, the `uri` of a resource, and the `file` it was discovered in. There is no filtering API on purpose: every field is a plain value, so `Array.filter` covers groups, tags and kinds at once.
 
-`mcp` is always typed. Extra names such as `adminMcp` are generated into `node_modules/.nitro/types` when you run `nitro prepare` or `nitro dev`. A handler mounted by hand exposes the same `definitions`, read off your own route.
+Only `mcp` is typed there: Nitro 3 release candidates no longer generate types, so the module cannot add the other names. Import another server from its handler id instead, which is typed for every route:
+
+```ts
+import adminMcp from '#mcp/admin-mcp/handler'
+```
+
+A handler mounted by hand exposes the same `definitions`, read off your own route.
 
 ## Tools
 
@@ -711,7 +717,7 @@ Thrown tool error messages, and `HTTPError.data`, are returned to the caller. Ca
 
 ## Distribution checks
 
-The optional Nitro peer accepts the tested `3.0.260610-beta` and stable `3.x`. `pnpm test:package` packs the package, installs it with ordinary npm peer resolution outside the workspace, checks a runtime-only install, checks public declarations, and builds the real playground with both protocol eras and its protected admin endpoint. It uses Node 24 or later to run TypeScript directly. Set `MCP_TEST_RUNTIMES=bun,deno` to run the same smoke checks with those executables on `PATH`. CI runs the tested Bun and Deno versions as well. Declaration checking currently uses `skipLibCheck` because the upstream H3 declarations reference optional host-runtime types.
+The optional Nitro peer accepts the tested `3.0.260610-beta` and `3.0.261103-rc` (the release Nuxt 4.7 requires), and stable `3.x`. `pnpm test:package` packs the package, installs it with ordinary npm peer resolution outside the workspace, checks a runtime-only install, checks public declarations, and builds the real playground with both protocol eras and its protected admin endpoint. It uses Node 24 or later to run TypeScript directly. Set `MCP_TEST_RUNTIMES=bun,deno` to run the same smoke checks with those executables on `PATH`. CI runs the tested Bun and Deno versions as well. Declaration checking currently uses `skipLibCheck` because the upstream H3 declarations reference optional host-runtime types.
 
 For catalog comparisons between Git revisions, run `pnpm bench:nitro <baseline-ref> [candidate-ref]`. See [the benchmark workflow and methodology](https://github.com/nuxt-modules/mcp-toolkit/tree/main/packages/nitro-mcp-toolkit/benchmarks).
 

@@ -10,6 +10,18 @@ export default defineAppConfig({
   github: {
     rootDir: 'apps/docs',
   },
+  seo: {
+    schema: {
+      type: 'SoftwareApplication',
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Node.js',
+      price: 0,
+      sameAs: [
+        'https://github.com/nuxt-modules/mcp-toolkit',
+        'https://www.npmjs.com/package/@nuxtjs/mcp-toolkit',
+      ],
+    },
+  },
   assistant: {
     faqQuestions: [
       {
@@ -50,6 +62,11 @@ export default defineAppConfig({
     contentToc: {
       defaultVariants: {
         highlightVariant: 'circuit',
+      },
+    },
+    pageAside: {
+      slots: {
+        root: 'lg:self-start',
       },
     },
     contentSurround: {

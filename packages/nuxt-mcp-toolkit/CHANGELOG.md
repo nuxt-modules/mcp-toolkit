@@ -1,5 +1,27 @@
 # @nuxtjs/mcp-toolkit
 
+## 0.24.6
+
+### Patch Changes
+
+- [#486](https://github.com/nuxt-modules/mcp-toolkit/pull/486) [`680b128`](https://github.com/nuxt-modules/mcp-toolkit/commit/680b128ee42e0675c426843ac15f7179b6a5ef9e) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Send `useMcpElicitation()` requests on the stream of the request being handled, so `form()`, `confirm()` and `url()` no longer hang. They previously went to the client's standalone SSE stream, which the client opens only after `connect()` returns, and which a client may not open at all: a request sent before that stream existed was dropped, and the tool call waited until it timed out.
+
+## 0.24.5
+
+### Patch Changes
+
+- [#438](https://github.com/nuxt-modules/mcp-toolkit/pull/438) [`3d2ec30`](https://github.com/nuxt-modules/mcp-toolkit/commit/3d2ec3065834f93d1e737efc8b213bc4346666a2) Thanks [@HugoRCD](https://github.com/HugoRCD)! - Declare `@nuxt/devtools-kit` as a dependency. The development-only DevTools launcher imports it, and with pnpm's strict layout an app could not resolve it from the module, so `nuxt dev` reported `Cannot find package '@nuxt/devtools-kit'` and the MCP Inspector tab never appeared.
+
+## 0.24.4
+
+### Patch Changes
+
+- [#418](https://github.com/nuxt-modules/mcp-toolkit/pull/418) [`8a94b32`](https://github.com/nuxt-modules/mcp-toolkit/commit/8a94b3289de1f31c72a832f95112799d251005d8) Thanks [@HugoRCD](https://github.com/HugoRCD)! - The module only aliases `h3` to the copy `nitropack` uses when Nuxt builds the server with Nitro v2. On Nuxt 5 (Nitro v3) with `nitropack` still installed, the alias made the build fail on `h3/rules`, or, with `nitroLegacy.h3`, made Nuxt remove it and warn with `NUXT_B9015`.
+
+- [#419](https://github.com/nuxt-modules/mcp-toolkit/pull/419) [`1a04a4a`](https://github.com/nuxt-modules/mcp-toolkit/commit/1a04a4a3af281c3adc8d82b2d6d99d01dacfe8bd) Thanks [@onmax](https://github.com/onmax)! - The module no longer aliases `h3` to nitropack's copy when Nuxt 4.7 opts into Nitro v3. Nuxt 4.7's `@nuxt/nitro-server` still depends on `nitropack`, so the alias reached Nitro v3 builds, where Nuxt removed it and warned with `NUXT_B9015`, or kept it when `nitroLegacy` was off.
+
+- [#408](https://github.com/nuxt-modules/mcp-toolkit/pull/408) [`c4f0414`](https://github.com/nuxt-modules/mcp-toolkit/commit/c4f04142349fd9a82ea9b110cf5c0b8f4974fd38) Thanks [@onmax](https://github.com/onmax)! - The module registers its server templates in a fixed order, so the key order of `nuxt.options.nitro.virtual` stays the same between identical builds.
+
 ## 0.24.3
 
 ### Patch Changes

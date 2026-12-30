@@ -41,6 +41,8 @@ try {
     '--no-audit',
     '--no-fund',
     `nitro@${metadata.devDependencies.nitro}`,
+    // Nitro 3 release candidates ship no bundler; apps install one.
+    `rolldown@${metadata.devDependencies.rolldown}`,
   ])
 
   await cp(join(root, 'apps/nitro-playground'), join(temporary, 'playground'), {

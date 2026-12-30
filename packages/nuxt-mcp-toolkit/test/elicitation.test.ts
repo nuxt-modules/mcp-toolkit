@@ -26,6 +26,7 @@ interface ConnectedClient {
 async function createElicitClient(opts: {
   capabilities?: Record<string, unknown>
   initialResponder?: ElicitResponder
+  withoutStandaloneStream?: boolean
 } = {}): Promise<ConnectedClient> {
   const responses: Array<unknown> = []
   let responder: ElicitResponder | null = opts.initialResponder ?? null
@@ -46,7 +47,11 @@ async function createElicitClient(opts: {
     })
   }
 
-  await client.connect(new StreamableHTTPClientTransport(createMcpUrl()))
+  await client.connect(new StreamableHTTPClientTransport(createMcpUrl(), {
+    fetch: opts.withoutStandaloneStream
+      ? (input, init) => init?.method === 'GET' ? Promise.resolve(new Response(null, { status: 405 })) : fetch(input, init)
+      : undefined,
+  }))
 
   return {
     client,
@@ -137,6 +142,19 @@ describe('useMcpElicitation', async () => {
     const params = conn.responses[0] as { mode?: string, requestedSchema: { properties: Record<string, unknown> } }
     expect(params.mode).toBe('form')
     expect(Object.keys(params.requestedSchema.properties).sort()).toEqual(['channel', 'name'])
+  })
+
+  it('form() reaches a client that has not opened the standalone SSE stream', async () => {
+    const conn = await createElicitClient({
+      capabilities: { elicitation: {} },
+      initialResponder: () => ({ action: 'accept', content: { name: 'Ada', channel: 'beta' } }),
+      withoutStandaloneStream: true,
+    })
+    opened.push(conn.client)
+
+    const result = await conn.client.callTool({ name: 'ask_form', arguments: {} }, undefined, { timeout: 5_000 })
+
+    expect(JSON.parse(readText(result))).toEqual({ action: 'accept', content: { name: 'Ada', channel: 'beta' } })
   })
 
   it('form() returns the action without content when the user declines', async () => {

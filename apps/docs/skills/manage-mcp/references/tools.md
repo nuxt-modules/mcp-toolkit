@@ -103,10 +103,11 @@ import { z } from 'zod'
 import { readFile, access } from 'node:fs/promises'
 
 export default defineMcpTool({
-  description: 'Read the contents of a project file',
+  description: 'Read one of the public project files',
   annotations: { readOnlyHint: true, openWorldHint: false },
   inputSchema: {
-    path: z.string().describe('Path relative to project root'),
+    // Never accept a free-form path: it can reach .env or files outside the project.
+    path: z.enum(['README.md', 'CHANGELOG.md']).describe('Public project file'),
   },
   handler: async ({ path }) => {
     try {

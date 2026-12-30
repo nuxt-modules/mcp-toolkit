@@ -1,6 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'pathe'
-import { renderServers, renderServerTypes } from './template.ts'
+import { renderServers } from './template.ts'
 import type { Nitro } from 'nitro/types'
 
 export const SERVERS_SPECIFIER = 'nitro-mcp-toolkit/servers'
@@ -13,8 +11,6 @@ export interface McpServerInstance {
 }
 
 const instances = new WeakMap<Nitro, McpServerInstance[]>()
-const watching = new WeakSet<Nitro>()
-const pendingPatch = new WeakMap<Nitro, ReturnType<typeof setTimeout>>()
 
 /** `/admin/mcp` becomes `admin-mcp`, so two instances get distinct module ids. */
 export function slugify(route: string): string {
@@ -30,55 +26,6 @@ export function slugify(route: string): string {
 export function exportName(slug: string): string {
   const camel = slug.replace(/-([a-z0-9])/gi, (_, character: string) => character.toUpperCase())
   return /^[A-Za-z_$]/.test(camel) ? camel : `_${camel}`
-}
-
-function typesDir(nitro: Nitro): string {
-  return join(
-    nitro.options.rootDir,
-    nitro.options.typescript.generatedTypesDir || 'node_modules/.nitro/types',
-  )
-}
-
-async function writeServerTypes(nitro: Nitro): Promise<void> {
-  const list = instances.get(nitro)
-  if (!list?.length) return
-
-  const dir = typesDir(nitro)
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, 'mcp-servers.d.ts'), renderServerTypes(list))
-}
-
-async function patchNitroDts(nitro: Nitro): Promise<boolean> {
-  const dts = join(typesDir(nitro), 'nitro.d.ts')
-  const reference = '/// <reference path="./mcp-servers.d.ts" />'
-
-  try {
-    const current = await readFile(dts, 'utf8')
-    if (!current.includes(reference)) {
-      await writeFile(dts, `${reference}\n${current}`)
-    }
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT'
-  }
-}
-
-function schedulePatch(nitro: Nitro, attempt = 0): void {
-  const previous = pendingPatch.get(nitro)
-  if (previous !== undefined) clearTimeout(previous)
-
-  pendingPatch.set(
-    nitro,
-    setTimeout(
-      () => {
-        pendingPatch.delete(nitro)
-        void patchNitroDts(nitro).then((done) => {
-          if (!done && attempt < 5) schedulePatch(nitro, attempt + 1)
-        })
-      },
-      attempt === 0 ? 0 : 20,
-    ),
-  )
 }
 
 /**
@@ -108,18 +55,6 @@ export function registerServer(
   instances.set(nitro, list)
 
   nitro.options.virtual[SERVERS_SPECIFIER] = () => renderServers(list)
-
-  if (!watching.has(nitro)) {
-    watching.add(nitro)
-    nitro.hooks.hook('close', () => {
-      const timer = pendingPatch.get(nitro)
-      if (timer !== undefined) clearTimeout(timer)
-    })
-    nitro.hooks.hook('types:extend', async () => {
-      await writeServerTypes(nitro)
-      schedulePatch(nitro)
-    })
-  }
 
   return registered
 }
